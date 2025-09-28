@@ -1,0 +1,71 @@
+"""
+Constants
+Contains all constant values used throughout the application.
+"""
+
+# Transaction categories
+INCOME_CATEGORIES = [
+    "Salary", "Freelance", "Investment", "Business", "Other Income"
+]
+
+EXPENSE_CATEGORIES = [
+    "Food & Dining", "Transportation", "Shopping", "Entertainment", 
+    "Bills & Utilities", "Healthcare", "Education", "Travel", "Other Expenses"
+]
+
+# Subtype mappings
+INCOME_SUBTYPES = {
+    "Salary": ["Base Pay", "Overtime", "Bonus", "Commission"],
+    "Freelance": ["Consulting", "Design", "Writing", "Development", "Other"],
+    "Investment": ["Dividends", "Interest", "Capital Gains", "Rental Income"],
+    "Business": ["Sales", "Services", "Products", "Other Revenue"],
+    "Other Income": ["Gifts", "Refunds", "Cashback", "Other"]
+}
+
+EXPENSE_SUBTYPES = {
+    "Food & Dining": ["Groceries", "Restaurant", "Fast Food", "Coffee", "Delivery"],
+    "Transportation": ["Gas", "Public Transit", "Uber/Taxi", "Parking", "Maintenance"],
+    "Shopping": ["Clothing", "Electronics", "Home & Garden", "Books", "Other"],
+    "Entertainment": ["Movies", "Games", "Sports", "Hobbies", "Subscriptions"],
+    "Bills & Utilities": ["Electricity", "Gas", "Water", "Internet", "Phone", "Insurance"],
+    "Healthcare": ["Doctor", "Dentist", "Pharmacy", "Health Insurance", "Gym"],
+    "Education": ["Tuition", "Books", "Courses", "Training", "Certification"],
+    "Travel": ["Flights", "Hotels", "Car Rental", "Tours", "Food & Dining"],
+    "Other Expenses": ["Gifts", "Donations", "Fees", "Miscellaneous"]
+}
+
+# Date range options
+DATE_RANGES = [
+    "All Time", "Last 30 Days", "Last 90 Days", "Last 6 Months", "Last Year"
+]
+
+# Visualization styles
+SEABORN_STYLES = [
+    "whitegrid", "darkgrid", "white", "dark", "ticks"
+]
+
+COLOR_PALETTES = [
+    "husl", "Set2", "viridis", "muted", "bright", "pastel", "dark"
+]
+
+# Chart colors
+INCOME_COLOR = '#2E8B57'  # Sea Green
+EXPENSE_COLOR = '#CD5C5C'  # Indian Red
+BALANCE_COLOR = '#4472C4'  # Blue
+
+# File formats for export
+EXPORT_FORMATS = [
+    ("PNG files", "*.png"),
+    ("PDF files", "*.pdf"), 
+    ("SVG files", "*.svg")
+]
+
+CSV_FORMATS = [
+    ("CSV files", "*.csv"),
+    ("All files", "*.*")
+]
+
+HTML_FORMATS = [
+    ("HTML files", "*.html"),
+    ("All files", "*.*")
+]
