@@ -5,7 +5,7 @@ Entry point for the finance dashboard application.
 """
 
 import tkinter as tk
-from src.dashboard_main import FinanceDashboard
+from dashboard import FinanceDashboard
 
 def main():
     """Main function to start the finance dashboard application"""

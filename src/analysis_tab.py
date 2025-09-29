@@ -8,8 +8,8 @@ from tkinter import ttk
 import pandas as pd
 from typing import Dict
 
-from .constants import DATE_RANGES
-from .utils import format_currency
+from constants import DATE_RANGES
+from utils import format_currency
 
 
 class AnalysisTab:

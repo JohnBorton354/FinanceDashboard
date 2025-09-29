@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 from datetime import datetime
 
-from .constants import DATE_RANGES, SEABORN_STYLES, COLOR_PALETTES, EXPORT_FORMATS
+from constants import DATE_RANGES, SEABORN_STYLES, COLOR_PALETTES, EXPORT_FORMATS
 
 
 class VisualizationTab:
@@ -209,50 +209,20 @@ class VisualizationTab:
         
         df = self.filtered_df.copy()
         df['month_year'] = df['date'].dt.to_period('M').astype(str)
-        df['week'] = df['date'].dt.to_period('W').astype(str)
         
-        # 1. Monthly Income vs Expenses with trend lines
+        # 1. Monthly Income vs Expenses (simple bar chart)
         monthly_data = df.groupby(['month_year', 'type'])['amount'].sum().unstack(fill_value=0)
         if not monthly_data.empty:
-            monthly_data.plot(kind='bar', ax=self.trends_ax1, width=0.8, alpha=0.8)
+            monthly_data.plot(kind='bar', ax=self.trends_ax1, width=0.8, alpha=0.8, color=['#2E8B57', '#CD5C5C'])
             
-            # Add trend lines
-            if 'Income' in monthly_data.columns and len(monthly_data) > 1:
-                z = np.polyfit(range(len(monthly_data)), monthly_data['Income'], 1)
-                p = np.poly1d(z)
-                self.trends_ax1.plot(range(len(monthly_data)), p(range(len(monthly_data))),
-                                   "--", color='green', alpha=0.8, linewidth=2, label='Income Trend')
-            
-            if 'Expense' in monthly_data.columns and len(monthly_data) > 1:
-                z = np.polyfit(range(len(monthly_data)), monthly_data['Expense'], 1)
-                p = np.poly1d(z)
-                self.trends_ax1.plot(range(len(monthly_data)), p(range(len(monthly_data))),
-                                   "--", color='red', alpha=0.8, linewidth=2, label='Expense Trend')
-            
-            self.trends_ax1.set_title('Monthly Trends with Forecast', fontsize=14, fontweight='bold')
+            self.trends_ax1.set_title('Monthly Income vs Expenses', fontsize=14, fontweight='bold')
             self.trends_ax1.set_xlabel('Month')
             self.trends_ax1.set_ylabel('Amount ($)')
             self.trends_ax1.legend()
             self.trends_ax1.tick_params(axis='x', rotation=45)
         
-        # 2. Weekly spending pattern heatmap
-        df['day_of_week'] = df['date'].dt.day_name()
-        df['week_number'] = df['date'].dt.isocalendar().week
-        
-        expense_df = df[df['type'] == 'Expense']
-        if not expense_df.empty:
-            weekly_pivot = expense_df.groupby(['week_number', 'day_of_week'])['amount'].sum().unstack(fill_value=0)
-            
-            # Reorder days
-            day_order = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
-            weekly_pivot = weekly_pivot.reindex(columns=[d for d in day_order if d in weekly_pivot.columns])
-            
-            if not weekly_pivot.empty:
-                sns.heatmap(weekly_pivot, ax=self.trends_ax2, cmap='Reds', annot=True, fmt='.0f',
-                           cbar_kws={'label': 'Amount ($)'})
-                self.trends_ax2.set_title('Weekly Spending Heatmap', fontsize=14, fontweight='bold')
-                self.trends_ax2.set_xlabel('Day of Week')
-                self.trends_ax2.set_ylabel('Week Number')
+        # 2. Sankey Diagram for Financial Flow
+        self._create_sankey_diagram(df, self.trends_ax2)
         
         # 3. Category spending over time
         expense_categories = df[df['type'] == 'Expense'].groupby(['month_year', 'category'])['amount'].sum().unstack(fill_value=0)
@@ -282,6 +252,137 @@ class VisualizationTab:
         
         self.trends_fig.tight_layout()
         self.trends_canvas.draw()
+    
+    def _create_sankey_diagram(self, df, ax):
+        """Create a Sankey-style diagram showing money flow from income to expenses"""
+        try:
+            # Get income and expense data
+            income_data = df[df['type'] == 'Income'].groupby('category')['amount'].sum()
+            expense_data = df[df['type'] == 'Expense'].groupby('category')['amount'].sum()
+            
+            if income_data.empty or expense_data.empty:
+                ax.text(0.5, 0.5, 'Need both income and expense data\nfor flow diagram', 
+                       ha='center', va='center', transform=ax.transAxes, fontsize=12,
+                       bbox=dict(boxstyle="round,pad=0.3", facecolor="lightgray", alpha=0.8))
+                return
+            
+            # Calculate total income and expenses
+            total_income = income_data.sum()
+            total_expenses = expense_data.sum()
+            
+            # Create flow visualization
+            ax.set_xlim(0, 10)
+            ax.set_ylim(0, 10)
+            
+            # Draw income sources (left side)
+            income_colors = sns.color_palette("Greens", len(income_data))
+            y_income = np.linspace(8, 2, len(income_data))
+            
+            income_positions = {}
+            for i, (category, amount) in enumerate(income_data.items()):
+                # Bar size proportional to amount
+                bar_height = (amount / total_income) * 4
+                
+                # Draw income bar
+                rect = plt.Rectangle((0.5, y_income[i] - bar_height/2), 2, bar_height,
+                                   facecolor=income_colors[i], alpha=0.8, edgecolor='darkgreen')
+                ax.add_patch(rect)
+                
+                # Add label
+                ax.text(0.3, y_income[i], f'{category}\n${amount:,.0f}', 
+                       ha='right', va='center', fontsize=9, fontweight='bold')
+                
+                income_positions[category] = (2.5, y_income[i])
+            
+            # Draw expense categories (right side)
+            expense_colors = sns.color_palette("Reds", len(expense_data))
+            y_expense = np.linspace(8, 2, len(expense_data))
+            
+            expense_positions = {}
+            for i, (category, amount) in enumerate(expense_data.items()):
+                # Bar size proportional to amount
+                bar_height = (amount / total_expenses) * 4
+                
+                # Draw expense bar
+                rect = plt.Rectangle((7.5, y_expense[i] - bar_height/2), 2, bar_height,
+                                   facecolor=expense_colors[i], alpha=0.8, edgecolor='darkred')
+                ax.add_patch(rect)
+                
+                # Add label
+                ax.text(9.7, y_expense[i], f'{category}\n${amount:,.0f}', 
+                       ha='left', va='center', fontsize=9, fontweight='bold')
+                
+                expense_positions[category] = (7.5, y_expense[i])
+            
+            # Draw flow lines from income to expenses
+            # Simplified: draw proportional flows
+            total_flow = min(total_income, total_expenses)
+            
+            # Calculate flow from each income source to expense categories
+            for inc_cat, inc_amount in income_data.items():
+                inc_x, inc_y = income_positions[inc_cat]
+                inc_proportion = inc_amount / total_income
+                
+                for exp_cat, exp_amount in expense_data.items():
+                    exp_x, exp_y = expense_positions[exp_cat]
+                    exp_proportion = exp_amount / total_expenses
+                    
+                    # Flow amount is proportional to both income and expense
+                    flow_amount = total_flow * inc_proportion * exp_proportion
+                    
+                    # Draw curved flow line
+                    if flow_amount > total_flow * 0.01:  # Only draw significant flows
+                        # Create bezier curve points
+                        x_points = [inc_x, inc_x + 1, exp_x - 1, exp_x]
+                        y_points = [inc_y, inc_y, exp_y, exp_y]
+                        
+                        # Line width proportional to flow
+                        line_width = max(1, (flow_amount / total_flow) * 20)
+                        
+                        # Draw the curve
+                        t = np.linspace(0, 1, 100)
+                        
+                        # Bezier curve calculation
+                        x_curve = ((1-t)**3 * x_points[0] + 
+                                  3*(1-t)**2*t * x_points[1] + 
+                                  3*(1-t)*t**2 * x_points[2] + 
+                                  t**3 * x_points[3])
+                        
+                        y_curve = ((1-t)**3 * y_points[0] + 
+                                  3*(1-t)**2*t * y_points[1] + 
+                                  3*(1-t)*t**2 * y_points[2] + 
+                                  t**3 * y_points[3])
+                        
+                        ax.plot(x_curve, y_curve, color='gray', alpha=0.3, 
+                               linewidth=line_width, solid_capstyle='round')
+            
+            # Add title and labels
+            ax.set_title('Financial Flow: Income → Expenses', fontsize=14, fontweight='bold', pad=20)
+            ax.text(1.5, 9, 'INCOME SOURCES', ha='center', fontsize=12, fontweight='bold', color='green')
+            ax.text(8.5, 9, 'EXPENSE CATEGORIES', ha='center', fontsize=12, fontweight='bold', color='red')
+            
+            # Add net flow indicator
+            net_flow = total_income - total_expenses
+            net_color = 'green' if net_flow >= 0 else 'red'
+            net_text = 'SURPLUS' if net_flow >= 0 else 'DEFICIT'
+            
+            ax.text(5, 1, f'Net Flow: ${net_flow:,.0f} ({net_text})', 
+                   ha='center', fontsize=12, fontweight='bold', color=net_color,
+                   bbox=dict(boxstyle="round,pad=0.5", facecolor='white', alpha=0.8))
+            
+            # Remove axes
+            ax.set_xticks([])
+            ax.set_yticks([])
+            ax.spines['top'].set_visible(False)
+            ax.spines['right'].set_visible(False)
+            ax.spines['bottom'].set_visible(False)
+            ax.spines['left'].set_visible(False)
+            
+        except Exception as e:
+            print(f"Error creating Sankey diagram: {e}")
+            ax.text(0.5, 0.5, f'Error creating flow diagram:\n{str(e)}', 
+                   ha='center', va='center', transform=ax.transAxes, fontsize=10,
+                   bbox=dict(boxstyle="round,pad=0.3", facecolor="lightyellow", alpha=0.8))
     
     def _update_categories_charts(self):
         """Update the categories tab charts"""

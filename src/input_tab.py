@@ -8,7 +8,7 @@ from tkinter import ttk, messagebox
 from datetime import datetime
 from typing import Callable
 
-from .constants import INCOME_CATEGORIES, EXPENSE_CATEGORIES, INCOME_SUBTYPES, EXPENSE_SUBTYPES
+from constants import INCOME_CATEGORIES, EXPENSE_CATEGORIES, INCOME_SUBTYPES, EXPENSE_SUBTYPES
 
 
 class InputTab:

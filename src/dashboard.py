@@ -8,11 +8,11 @@ from tkinter import ttk
 import matplotlib.pyplot as plt
 import seaborn as sns
 
-from .data_manager import DataManager
-from .input_tab import InputTab
-from .import_tab import ImportTab
-from .analysis_tab import AnalysisTab
-from .visualization_tab import VisualizationTab
+from data_manager import DataManager
+from input_tab import InputTab
+from import_tab import ImportTab
+from analysis_tab import AnalysisTab
+from visualization_tab import VisualizationTab
 
 
 class FinanceDashboard:

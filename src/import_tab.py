@@ -10,7 +10,7 @@ import os
 from datetime import datetime
 from typing import List, Dict, Callable
 
-from .utils import DateParser
+from utils import DateParser
 
 
 class ImportTab:
