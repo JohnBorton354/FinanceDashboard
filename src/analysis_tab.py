@@ -113,9 +113,9 @@ class AnalysisTab:
             col = (i % 3) * 3
             
             ttk.Label(summary_frame, text=f"{label}:", 
-                     font=('Arial', 10, 'bold')).grid(row=row, column=col, sticky='w', pady=2)
+                     font=('Arial', 12, 'bold')).grid(row=row, column=col, sticky='w', pady=2)
             
-            self.summary_labels[key] = ttk.Label(summary_frame, text="$0.00", font=('Arial', 10))
+            self.summary_labels[key] = ttk.Label(summary_frame, text="$0.00", font=('Arial', 12))
             self.summary_labels[key].grid(row=row, column=col+1, sticky='w', padx=(10, 30))
     
     def create_breakdown_section(self):
@@ -132,6 +132,10 @@ class AnalysisTab:
         income_frame = ttk.Frame(breakdown_notebook)
         breakdown_notebook.add(income_frame, text="Income Analysis")
         
+        style = ttk.Style()
+        style.configure("Treeview.Heading", font=('Arial', 12, 'underline'))
+        style.configure("Treeview.Column", font=('Arial', 10))
+
         self.income_tree = ttk.Treeview(income_frame, columns=('Category', 'Subtype', 'Amount', 'Count', 'Percentage'), 
                                        show='headings', height=12)
         self.income_tree.heading('Category', text='Category')
@@ -264,6 +268,7 @@ class AnalysisTab:
             filtered_df = filtered_df[filtered_df['subtype'] == self.subtype_filter_var.get()]
         
         return filtered_df
+    
     def update_display(self):
         """Update the analysis display"""
         try:
@@ -335,7 +340,7 @@ class AnalysisTab:
             text=f"{savings_rate:.1f}%", foreground=rate_color)
     
     def _update_detailed_breakdown(self, df: pd.DataFrame, transaction_type: str, tree: ttk.Treeview):
-        """Update detailed breakdown showing categories and subtypes"""
+        """Update detailed breakdown showing categories with expandable subtypes"""
         # Clear existing items
         for item in tree.get_children():
             tree.delete(item)
@@ -345,41 +350,59 @@ class AnalysisTab:
         if type_df.empty:
             return
         
-        # Group by category and subtype
+        total_amount = type_df['amount'].sum()
+        
+        # Group by category first
+        category_grouped = type_df.groupby('category').agg({
+            'amount': ['sum', 'count']
+        }).round(2)
+        category_grouped.columns = ['total_amount', 'count']
+        category_grouped = category_grouped.reset_index()
+        category_grouped['percentage'] = (category_grouped['total_amount'] / total_amount * 100).round(1)
+        category_grouped = category_grouped.sort_values('total_amount', ascending=False)
+        
+        # Insert categories and their subtypes
         if 'subtype' in df.columns:
-            # Create grouping that handles empty subtypes
-            type_df = type_df.copy()
-            type_df['subtype_display'] = type_df['subtype'].apply(lambda x: x if x.strip() else "No Subtype")
-            
-            grouped = type_df.groupby(['category', 'subtype_display']).agg({
-                'amount': ['sum', 'count']
-            }).round(2)
-            
-            # Flatten column names
-            grouped.columns = ['total_amount', 'count']
-            grouped = grouped.reset_index()
+            for _, cat_row in category_grouped.iterrows():
+                category = cat_row['category']
+                
+                # Insert category as parent
+                parent_id = tree.insert('', 'end', values=(
+                    category,
+                    '',  # No subtype for parent
+                    format_currency(cat_row['total_amount']),
+                    int(cat_row['count']),
+                    f"{cat_row['percentage']:.1f}%"
+                ), tags=('category',))
+                
+                # Get subtypes for this category
+                cat_df = type_df[type_df['category'] == category].copy()
+                cat_df['subtype_display'] = cat_df['subtype'].apply(lambda x: x if x.strip() else "No Subtype")
+                
+                subtype_grouped = cat_df.groupby('subtype_display').agg({
+                    'amount': ['sum', 'count']
+                }).round(2)
+                subtype_grouped.columns = ['total_amount', 'count']
+                subtype_grouped = subtype_grouped.reset_index()
+                subtype_grouped['percentage'] = (subtype_grouped['total_amount'] / cat_row['total_amount'] * 100).round(1)
+                subtype_grouped = subtype_grouped.sort_values('total_amount', ascending=False)
+                
+                # Insert subtypes as children
+                for _, sub_row in subtype_grouped.iterrows():
+                    tree.insert(parent_id, 'end', values=(
+                        '',  # No category for child
+                        sub_row['subtype_display'],
+                        format_currency(sub_row['total_amount']),
+                        int(sub_row['count']),
+                        f"{sub_row['percentage']:.1f}%"
+                    ), tags=('subtype',))
         else:
-            # If no subtype column, group by category only
-            grouped = type_df.groupby('category').agg({
-                'amount': ['sum', 'count']
-            }).round(2)
-            grouped.columns = ['total_amount', 'count']
-            grouped = grouped.reset_index()
-            grouped['subtype_display'] = "N/A"
-        
-        # Calculate percentages
-        total_amount = grouped['total_amount'].sum()
-        grouped['percentage'] = (grouped['total_amount'] / total_amount * 100).round(1)
-        
-        # Sort by total amount descending
-        grouped = grouped.sort_values('total_amount', ascending=False)
-        
-        # Insert into tree
-        for _, row in grouped.iterrows():
-            tree.insert('', 'end', values=(
-                row['category'],
-                row['subtype_display'] if 'subtype_display' in row else "N/A",
-                format_currency(row['total_amount']),
-                int(row['count']),
-                f"{row['percentage']:.1f}%"
-            ))
+            # No subtypes available, just show categories
+            for _, cat_row in category_grouped.iterrows():
+                tree.insert('', 'end', values=(
+                    cat_row['category'],
+                    'N/A',
+                    format_currency(cat_row['total_amount']),
+                    int(cat_row['count']),
+                    f"{cat_row['percentage']:.1f}%"
+                ))

@@ -21,10 +21,10 @@ class FinanceDashboard:
     def __init__(self, root):
         self.root = root
         self.root.title("Personal Finance Dashboard")
-        self.root.geometry("1200x800")
+        self.root.geometry("1280x960")
         
         # Set seaborn style
-        sns.set_style("whitegrid")
+        sns.set_style("darkgrid")
         sns.set_palette("husl")
         plt.style.use('seaborn-v0_8')
         
@@ -36,11 +36,11 @@ class FinanceDashboard:
         self.notebook.pack(fill='both', expand=True, padx=10, pady=10)
         
         # Initialize tabs
-        self.input_tab = InputTab(self.notebook, self.data_manager, self.refresh_all_tabs)
-        self.import_tab = ImportTab(self.notebook, self.data_manager, self.refresh_all_tabs)
         self.analysis_tab = AnalysisTab(self.notebook, self.data_manager)
         self.visualization_tab = VisualizationTab(self.notebook, self.data_manager)
-        
+        self.input_tab = InputTab(self.notebook, self.data_manager, self.refresh_all_tabs)
+        self.import_tab = ImportTab(self.notebook, self.data_manager, self.refresh_all_tabs)
+
         # Initial refresh of all tabs
         self.refresh_all_tabs()
     

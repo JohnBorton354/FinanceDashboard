@@ -12,6 +12,8 @@ def main():
     """Main function to start the finance dashboard application"""
     root = tb.Window(themename="darkly")
     root.title("Dark Mode Notebook")
+
+    root.iconbitmap("./dashImage.ico") # Replace with the path to your .ico file
     
     # Set window icon and other properties if needed
     root.resizable(True, True)

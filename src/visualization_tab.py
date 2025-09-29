@@ -2,6 +2,9 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from matplotlib.patches import FancyBboxPatch, FancyArrowPatch
+from matplotlib.path import Path
+import matplotlib.patches as mpatches
 import seaborn as sns
 import pandas as pd
 import numpy as np
@@ -36,22 +39,21 @@ class VisualizationTab:
         self.category_var = tk.StringVar(value="All")
         self.category_menu = ttk.OptionMenu(ctrl_frame, self.category_var, "All")
         self.category_menu.pack(side=tk.LEFT, padx=(0, 15))
+        self.category_var.trace('w', lambda *args: self.update_all_visualizations())
 
         # Subtype filter
         ttk.Label(ctrl_frame, text="Subtype:").pack(side=tk.LEFT, padx=(0, 5))
         self.subtype_var = tk.StringVar(value="All")
         self.subtype_menu = ttk.OptionMenu(ctrl_frame, self.subtype_var, "All")
         self.subtype_menu.pack(side=tk.LEFT, padx=(0, 15))
+        self.subtype_var.trace('w', lambda *args: self.update_all_visualizations())
 
         # Date range filter
         ttk.Label(ctrl_frame, text="Date Range:").pack(side=tk.LEFT, padx=(0, 5))
         self.range_var = tk.StringVar(value="all")
         ttk.OptionMenu(ctrl_frame, self.range_var,
                        "all", "last_30d", "last_90d", "ytd").pack(side=tk.LEFT, padx=(0, 15))
-
-        # Update button
-        ttk.Button(ctrl_frame, text="Update Charts",
-                   command=self.update_all_visualizations).pack(side=tk.LEFT, padx=5)
+        self.range_var.trace('w', lambda *args: self.update_all_visualizations())
 
         # Export button
         ttk.Button(ctrl_frame, text="Export PDF",
@@ -78,6 +80,15 @@ class VisualizationTab:
     def _create_visualization_tabs(self):
         self.viz_notebook = ttk.Notebook(self.frame)
         self.viz_notebook.pack(fill='both', expand=True, padx=10, pady=5)
+        style = ttk.Style()
+        style.configure('Dark.TFrame', background='#333333')
+
+        # Tab 4: Flow (Enhanced Sankey)
+        sankey_frame = ttk.Frame(self.viz_notebook, style='Dark.TFrame')
+        self.viz_notebook.add(sankey_frame, text="Flow")
+        self.sankey_fig, self.ax_sankey = plt.subplots(1, 1, figsize=(14, 10))
+        self.sankey_canvas = FigureCanvasTkAgg(self.sankey_fig, sankey_frame)
+        self.sankey_canvas.get_tk_widget().pack(fill='both', expand=True)
 
         # Tab 1: Trends
         trends_frame = ttk.Frame(self.viz_notebook)
@@ -100,12 +111,6 @@ class VisualizationTab:
         self.analysis_canvas = FigureCanvasTkAgg(self.analysis_fig, analysis_frame)
         self.analysis_canvas.get_tk_widget().pack(fill='both', expand=True)
 
-        # Tab 4: Flow (Bezier Sankey)
-        sankey_frame = ttk.Frame(self.viz_notebook)
-        self.viz_notebook.add(sankey_frame, text="Flow")
-        self.sankey_fig, self.ax_sankey = plt.subplots(1, 1, figsize=(12, 8))
-        self.sankey_canvas = FigureCanvasTkAgg(self.sankey_fig, sankey_frame)
-        self.sankey_canvas.get_tk_widget().pack(fill='both', expand=True)
 
     # ---------------- UPDATE ---------------- #
     def update_all_visualizations(self):
@@ -205,72 +210,192 @@ class VisualizationTab:
         self.ax_dayofweek.set_title("Spending by Day of Week")
         self.ax_dayofweek.tick_params(axis="x", rotation=45)
 
-    # ---------------- FLOW (Bezier Sankey) ---------------- #
+    # ---------------- ENHANCED SANKEY DIAGRAM ---------------- #
     def _update_sankey(self, df):
         self.ax_sankey.clear()
 
-        income = df[df["type"] == "Income"].groupby("category")["amount"].sum()
-        expense = df[df["type"] == "Expense"].groupby("category")["amount"].sum()
+        income = df[df["type"] == "Income"].groupby("category")["amount"].sum().sort_values(ascending=False)
+        expense = df[df["type"] == "Expense"].groupby("category")["amount"].sum().sort_values(ascending=False)
 
         if income.empty or expense.empty:
             self.ax_sankey.text(0.5, 0.5, "Need income and expense data", ha="center", va="center")
             return
 
-        # Normalize
-        total_income, total_expense = income.sum(), expense.sum()
-        income_frac, expense_frac = income / total_income, expense / total_expense
+        # Calculate totals and proportions
+        total_income = income.sum()
+        total_expense = expense.sum()
 
-        # Layout positions (cumulative)
-        income_y = np.cumsum(income_frac) - income_frac / 2
-        expense_y = np.cumsum(expense_frac) - expense_frac / 2
+        evener = 0.05
+        
+        # Vertical spacing calculation
+        income_heights = (income / total_income + evener)
+        income_heights = income_heights/income_heights.sum()
+        expense_heights = (expense / total_expense + evener)
+        expense_heights = expense_heights/expense_heights.sum()
 
-        # Draw flows
-        for i, (inc_cat, inc_val) in enumerate(income.items()):
-            for j, (exp_cat, exp_val) in enumerate(expense.items()):
-                flow = min(inc_val / total_income, exp_val / total_expense) * 0.5
-                if flow <= 0:
-                    continue
-                x = [0.1, 0.4, 0.6, 0.9]
-                y = [income_y.iloc[i], income_y.iloc[i], expense_y.iloc[j], expense_y.iloc[j]]
-                self.ax_sankey.plot(
-                    x, y,
-                    color="green",
-                    alpha=0.4,
-                    linewidth=flow * 25,
+        # Calculate positions (centered vertically)
+        income_positions = []
+        expense_positions = []
+        
+        y_start_income = 0.5 - income_heights.sum() / 2
+        y_start_expense = 0.5 - expense_heights.sum() / 2
+        
+        current_y = y_start_income
+        for height in income_heights:
+            income_positions.append(current_y + height / 2)
+            current_y += height
+        
+        current_y = y_start_expense
+        for height in expense_heights:
+            expense_positions.append(current_y + height / 2)
+            current_y += height
+
+        # Color schemes
+        income_colors = plt.cm.Greens(np.linspace(0.4, 0.8, len(income)))
+        expense_colors = plt.cm.Reds(np.linspace(0.4, 0.8, len(expense)))
+
+        def getFontSize(percValue):
+            if percValue < 0.1:
+                return 8
+            elif percValue < 0.25:
+                return 10
+            elif percValue < 0.5:
+                return 12
+            elif percValue < 0.75:
+                return 14
+            elif percValue <= 1:
+                return 16
+
+        # Draw income nodes (left side)
+        for i, (cat, amount) in enumerate(income.items()):
+            height = income_heights.iloc[i]
+            y_bottom = income_positions[i] - height / 2
+            
+            rect = FancyBboxPatch(
+                (0.05, y_bottom), 0.15, height,
+                boxstyle="round,pad=0.01",
+                facecolor=income_colors[i],
+                edgecolor='darkgreen',
+                linewidth=2,
+                alpha=0.8,
+                zorder=10
+            )
+            self.ax_sankey.add_patch(rect)
+            
+            # Label with amount
+            self.ax_sankey.text(
+                0.125, income_positions[i],
+                f"{cat}\n${amount:,.0f}",
+                ha='center', va='center',
+                fontsize=getFontSize(height), fontweight='bold',
+                color='white',
+                zorder=11
+            )
+
+        # Draw expense nodes (right side)
+        for j, (cat, amount) in enumerate(expense.items()):
+            height = expense_heights.iloc[j]
+            y_bottom = expense_positions[j] - height / 2
+            
+            rect = FancyBboxPatch(
+                (0.80, y_bottom), 0.15, height,
+                boxstyle="round,pad=0.01",
+                facecolor=expense_colors[j],
+                edgecolor='darkred',
+                linewidth=2,
+                alpha=0.8,
+                zorder=10
+            )
+            self.ax_sankey.add_patch(rect)
+            
+            # Label with amount
+            self.ax_sankey.text(
+                0.875, expense_positions[j],
+                f"{cat}\n${amount:,.0f}",
+                ha='center', va='center',
+                fontsize=getFontSize(height), fontweight='bold',
+                color='white',
+                zorder=11
+            )
+
+        # Draw flows between income and expense
+        for i, (inc_cat, inc_amount) in enumerate(income.items()):
+            inc_height = income_heights.iloc[i]
+            inc_y = income_positions[i]
+            
+            for j, (exp_cat, exp_amount) in enumerate(expense.items()):
+                exp_height = expense_heights.iloc[j]
+                exp_y = expense_positions[j]
+
+                # Flow proportional to smaller of the two
+                flow_proportion = min(inc_amount / total_income, exp_amount / total_expense)
+                flow_height = flow_proportion * 0.3  # Scale for visibility
+                
+                # if flow_height < 0.01:
+                #     continue
+                
+                # Create curved path for flow
+                x_start, x_end = 0.20, 0.80
+                y_start_top = inc_y + inc_height * 0.3
+                y_start_bot = inc_y - inc_height * 0.3
+                y_end_top = exp_y + exp_height * 0.3
+                y_end_bot = exp_y - exp_height * 0.3
+                
+                # Bezier curve control points
+                ctrl_x = 0.5
+                
+                verts = [
+                    (x_start, y_start_top),
+                    (ctrl_x, y_start_top),
+                    (ctrl_x, y_end_top),
+                    (x_end, y_end_top),
+                    (x_end, y_end_bot),
+                    (ctrl_x, y_end_bot),
+                    (ctrl_x, y_start_bot),
+                    (x_start, y_start_bot),
+                    (x_start, y_start_top)
+                ]
+                
+                codes = [
+                    Path.MOVETO,
+                    Path.CURVE4, Path.CURVE4, Path.CURVE4,
+                    Path.LINETO,
+                    Path.CURVE4, Path.CURVE4, Path.CURVE4,
+                    Path.CLOSEPOLY
+                ]
+                
+                path = Path(verts, codes)
+                patch = mpatches.PathPatch(
+                    path,
+                    facecolor='steelblue',
+                    alpha=0.15,
+                    edgecolor='none',
                     zorder=1
                 )
+                self.ax_sankey.add_patch(patch)
 
-        # Prevent overlapping labels with buffer spacing
-        def spread_positions(y_positions, min_gap=0.05):
-            y_sorted = sorted(y_positions)
-            for idx in range(1, len(y_sorted)):
-                if y_sorted[idx] - y_sorted[idx - 1] < min_gap:
-                    y_sorted[idx] = y_sorted[idx - 1] + min_gap
-            # Normalize back into [0,1]
-            shift = min(y_sorted)
-            scale = max(y_sorted) - shift
-            return [(y - shift) / scale for y in y_sorted] if scale > 0 else y_sorted
-
-        income_y_spread = spread_positions(list(income_y))
-        expense_y_spread = spread_positions(list(expense_y))
-
-        # Left labels (income)
-        for i, cat in enumerate(income.index):
-            self.ax_sankey.text(0.05, income_y_spread[i], cat,
-                                ha="right", va="center",
-                                fontsize=10, color="green")
-
-        # Right labels (expense)
-        for j, cat in enumerate(expense.index):
-            self.ax_sankey.text(0.95, expense_y_spread[j], cat,
-                                ha="left", va="center",
-                                fontsize=10, color="red")
+        # Add summary text
+        net_flow = total_income - total_expense
+        flow_color = 'green' if net_flow >= 0 else 'red'
+        summary_text = f"Total Income: ${total_income:,.2f}\nTotal Expenses: ${total_expense:,.2f}\nNet: ${net_flow:,.2f}"
+        
+        self.ax_sankey.text(
+            0.5, 0.95,
+            summary_text,
+            ha='center', va='top',
+            fontsize=11,
+            bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8),
+            fontweight='bold'
+        )
 
         # Final layout
         self.ax_sankey.set_xlim(0, 1)
         self.ax_sankey.set_ylim(0, 1)
         self.ax_sankey.axis("off")
-        self.ax_sankey.set_title("Income → Expense Flow (Bezier Sankey)", fontsize=14, fontweight="bold")
+        self.ax_sankey.set_title(
+            "Income → Expense Flow",
+            fontsize=16, fontweight="bold", pad=20
+        )
 
     # ---------------- UTILITIES ---------------- #
     def _clear_charts(self):
