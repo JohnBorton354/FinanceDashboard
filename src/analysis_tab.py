@@ -25,6 +25,9 @@ class AnalysisTab:
         
         # Initialize variables
         self.date_range_var = tk.StringVar(value="All Time")
+        self.type_filter_var = tk.StringVar(value="All")
+        self.category_filter_var = tk.StringVar(value="All")
+        self.subtype_filter_var = tk.StringVar(value="All")
         self.summary_labels = {}
         
         # Create the interface
@@ -32,24 +35,63 @@ class AnalysisTab:
         self.create_summary_section()
         self.create_breakdown_section()
         
+        # Initialize filter options
+        self._initialize_filters()
+        
         # Update display
         self.update_display()
     
     def create_controls(self):
         """Create analysis controls"""
-        control_frame = ttk.LabelFrame(self.frame, text="Analysis Controls", padding="10")
+        control_frame = ttk.LabelFrame(self.frame, text="Analysis Filters", padding="10")
         control_frame.pack(fill='x', padx=10, pady=5)
         
         # Date range selector
-        ttk.Label(control_frame, text="Date Range:").pack(side='left', padx=5)
-        date_combo = ttk.Combobox(control_frame, textvariable=self.date_range_var,
-                                 values=DATE_RANGES, width=15, state="readonly")
-        date_combo.pack(side='left', padx=5)
+        date_frame = ttk.Frame(control_frame)
+        date_frame.pack(side='left', padx=5)
+        ttk.Label(date_frame, text="Date Range:").pack(side='top')
+        date_combo = ttk.Combobox(date_frame, textvariable=self.date_range_var,
+                                 values=DATE_RANGES, width=12, state="readonly")
+        date_combo.pack(side='top')
         date_combo.bind('<<ComboboxSelected>>', lambda e: self.update_display())
         
-        # Refresh button
-        ttk.Button(control_frame, text="Refresh Analysis", 
-                  command=self.update_display).pack(side='right', padx=5)
+        # Transaction type filter
+        type_frame = ttk.Frame(control_frame)
+        type_frame.pack(side='left', padx=15)
+        ttk.Label(type_frame, text="Transaction Type:").pack(side='top')
+        self.type_filter_var = tk.StringVar(value="All")
+        type_combo = ttk.Combobox(type_frame, textvariable=self.type_filter_var,
+                                 values=["All", "Income", "Expense"], width=12, state="readonly")
+        type_combo.pack(side='top')
+        type_combo.bind('<<ComboboxSelected>>', lambda e: self._update_category_filter())
+        
+        # Category filter
+        category_frame = ttk.Frame(control_frame)
+        category_frame.pack(side='left', padx=15)
+        ttk.Label(category_frame, text="Category:").pack(side='top')
+        self.category_filter_var = tk.StringVar(value="All")
+        self.category_combo = ttk.Combobox(category_frame, textvariable=self.category_filter_var,
+                                          width=15, state="readonly")
+        self.category_combo.pack(side='top')
+        self.category_combo.bind('<<ComboboxSelected>>', lambda e: self._update_subtype_filter())
+        
+        # Subtype filter
+        subtype_frame = ttk.Frame(control_frame)
+        subtype_frame.pack(side='left', padx=15)
+        ttk.Label(subtype_frame, text="Subtype:").pack(side='top')
+        self.subtype_filter_var = tk.StringVar(value="All")
+        self.subtype_combo = ttk.Combobox(subtype_frame, textvariable=self.subtype_filter_var,
+                                         width=15, state="readonly")
+        self.subtype_combo.pack(side='top')
+        self.subtype_combo.bind('<<ComboboxSelected>>', lambda e: self.update_display())
+        
+        # Reset and refresh buttons
+        button_frame = ttk.Frame(control_frame)
+        button_frame.pack(side='right', padx=5)
+        ttk.Button(button_frame, text="Reset Filters", 
+                  command=self.reset_filters).pack(side='top', pady=2)
+        ttk.Button(button_frame, text="Refresh", 
+                  command=self.update_display).pack(side='top', pady=2)
     
     def create_summary_section(self):
         """Create financial summary section"""
@@ -67,8 +109,8 @@ class AnalysisTab:
         ]
         
         for i, (label, key) in enumerate(summary_items):
-            row = i // 2
-            col = (i % 2) * 2
+            row = i // 3
+            col = (i % 3) * 3
             
             ttk.Label(summary_frame, text=f"{label}:", 
                      font=('Arial', 10, 'bold')).grid(row=row, column=col, sticky='w', pady=2)
@@ -81,20 +123,24 @@ class AnalysisTab:
         breakdown_frame = ttk.LabelFrame(self.frame, text="Category Breakdown", padding="10")
         breakdown_frame.pack(fill='both', expand=True, padx=10, pady=5)
         
+        # Remove the subtype breakdown tab for simplicity
         # Create notebook for income/expense breakdown
         breakdown_notebook = ttk.Notebook(breakdown_frame)
         breakdown_notebook.pack(fill='both', expand=True)
         
         # Income breakdown
         income_frame = ttk.Frame(breakdown_notebook)
-        breakdown_notebook.add(income_frame, text="Income Categories")
+        breakdown_notebook.add(income_frame, text="Income Analysis")
         
-        self.income_tree = ttk.Treeview(income_frame, columns=('Category', 'Amount', 'Percentage'), 
-                                       show='headings', height=10)
+        self.income_tree = ttk.Treeview(income_frame, columns=('Category', 'Subtype', 'Amount', 'Count', 'Percentage'), 
+                                       show='headings', height=12)
         self.income_tree.heading('Category', text='Category')
+        self.income_tree.heading('Subtype', text='Subtype')
         self.income_tree.heading('Amount', text='Amount')
+        self.income_tree.heading('Count', text='Count')
         self.income_tree.heading('Percentage', text='Percentage')
         self.income_tree.column('Amount', anchor='e')
+        self.income_tree.column('Count', anchor='e')
         self.income_tree.column('Percentage', anchor='e')
         
         income_scrollbar = ttk.Scrollbar(income_frame, orient='vertical', command=self.income_tree.yview)
@@ -104,51 +150,131 @@ class AnalysisTab:
         
         # Expense breakdown
         expense_frame = ttk.Frame(breakdown_notebook)
-        breakdown_notebook.add(expense_frame, text="Expense Categories")
+        breakdown_notebook.add(expense_frame, text="Expense Analysis")
         
-        self.expense_tree = ttk.Treeview(expense_frame, columns=('Category', 'Amount', 'Percentage'), 
-                                        show='headings', height=10)
+        self.expense_tree = ttk.Treeview(expense_frame, columns=('Category', 'Subtype', 'Amount', 'Count', 'Percentage'), 
+                                        show='headings', height=12)
         self.expense_tree.heading('Category', text='Category')
+        self.expense_tree.heading('Subtype', text='Subtype')
         self.expense_tree.heading('Amount', text='Amount')
+        self.expense_tree.heading('Count', text='Count')
         self.expense_tree.heading('Percentage', text='Percentage')
         self.expense_tree.column('Amount', anchor='e')
+        self.expense_tree.column('Count', anchor='e')
         self.expense_tree.column('Percentage', anchor='e')
         
         expense_scrollbar = ttk.Scrollbar(expense_frame, orient='vertical', command=self.expense_tree.yview)
         self.expense_tree.configure(yscrollcommand=expense_scrollbar.set)
         self.expense_tree.pack(side='left', fill='both', expand=True)
         expense_scrollbar.pack(side='right', fill='y')
-        
-        # Subtype breakdown (if subtypes exist)
-        subtype_frame = ttk.Frame(breakdown_notebook)
-        breakdown_notebook.add(subtype_frame, text="Subtype Analysis")
-        
-        self.subtype_tree = ttk.Treeview(subtype_frame, columns=('Type', 'Category', 'Subtype', 'Amount', 'Count'), 
-                                        show='headings', height=10)
-        self.subtype_tree.heading('Type', text='Type')
-        self.subtype_tree.heading('Category', text='Category')
-        self.subtype_tree.heading('Subtype', text='Subtype')
-        self.subtype_tree.heading('Amount', text='Total Amount')
-        self.subtype_tree.heading('Count', text='Count')
-        self.subtype_tree.column('Amount', anchor='e')
-        self.subtype_tree.column('Count', anchor='e')
-        
-        subtype_scrollbar = ttk.Scrollbar(subtype_frame, orient='vertical', command=self.subtype_tree.yview)
-        self.subtype_tree.configure(yscrollcommand=subtype_scrollbar.set)
-        self.subtype_tree.pack(side='left', fill='both', expand=True)
-        subtype_scrollbar.pack(side='right', fill='y')
     
+    def _initialize_filters(self):
+        """Initialize filter dropdowns with available options"""
+        try:
+            df = self.data_manager.get_transactions_df()
+            if df.empty:
+                return
+            
+            # Initialize category filter
+            self._update_category_filter()
+            
+        except Exception as e:
+            print(f"Error initializing filters: {e}")
+    
+    def _update_category_filter(self):
+        """Update category filter based on transaction type"""
+        try:
+            df = self.data_manager.get_transactions_df()
+            if df.empty:
+                return
+            
+            transaction_type = self.type_filter_var.get()
+            
+            if transaction_type == "All":
+                categories = ["All"] + sorted(df['category'].unique().tolist())
+            else:
+                filtered_df = df[df['type'] == transaction_type]
+                categories = ["All"] + sorted(filtered_df['category'].unique().tolist())
+            
+            self.category_combo['values'] = categories
+            self.category_filter_var.set("All")
+            self._update_subtype_filter()
+            self.update_display()
+            
+        except Exception as e:
+            print(f"Error updating category filter: {e}")
+    
+    def _update_subtype_filter(self):
+        """Update subtype filter based on category"""
+        try:
+            df = self.data_manager.get_transactions_df()
+            if df.empty or 'subtype' not in df.columns:
+                self.subtype_combo['values'] = ["All"]
+                self.subtype_filter_var.set("All")
+                return
+            
+            category = self.category_filter_var.get()
+            transaction_type = self.type_filter_var.get()
+            
+            # Filter dataframe
+            filtered_df = df.copy()
+            if transaction_type != "All":
+                filtered_df = filtered_df[filtered_df['type'] == transaction_type]
+            if category != "All":
+                filtered_df = filtered_df[filtered_df['category'] == category]
+            
+            # Get subtypes (excluding empty ones)
+            subtypes = ["All"] + sorted([st for st in filtered_df['subtype'].unique() if st.strip()])
+            
+            self.subtype_combo['values'] = subtypes
+            self.subtype_filter_var.set("All")
+            self.update_display()
+            
+        except Exception as e:
+            print(f"Error updating subtype filter: {e}")
+    
+    def reset_filters(self):
+        """Reset all filters to default values"""
+        self.date_range_var.set("All Time")
+        self.type_filter_var.set("All")
+        self.category_filter_var.set("All")
+        self.subtype_filter_var.set("All")
+        self._update_category_filter()
+    
+    def _apply_filters(self, df):
+        """Apply all current filters to the dataframe"""
+        if df.empty:
+            return df
+        
+        # Apply date filter
+        filtered_df = self.data_manager.filter_by_date_range(df, self.date_range_var.get())
+        
+        # Apply type filter
+        if self.type_filter_var.get() != "All":
+            filtered_df = filtered_df[filtered_df['type'] == self.type_filter_var.get()]
+        
+        # Apply category filter
+        if self.category_filter_var.get() != "All":
+            filtered_df = filtered_df[filtered_df['category'] == self.category_filter_var.get()]
+        
+        # Apply subtype filter
+        if (self.subtype_filter_var.get() != "All" and 
+            'subtype' in filtered_df.columns and 
+            not filtered_df.empty):
+            filtered_df = filtered_df[filtered_df['subtype'] == self.subtype_filter_var.get()]
+        
+        return filtered_df
     def update_display(self):
         """Update the analysis display"""
         try:
-            # Get filtered data
+            # Get and filter data
             df = self.data_manager.get_transactions_df()
             if df.empty:
                 self._clear_display()
                 return
             
-            # Apply date filter
-            filtered_df = self.data_manager.filter_by_date_range(df, self.date_range_var.get())
+            # Apply all filters
+            filtered_df = self._apply_filters(df)
             if filtered_df.empty:
                 self._clear_display()
                 return
@@ -156,10 +282,9 @@ class AnalysisTab:
             # Update summary
             self._update_summary(filtered_df)
             
-            # Update category breakdowns
-            self._update_category_breakdown(filtered_df, 'Income', self.income_tree)
-            self._update_category_breakdown(filtered_df, 'Expense', self.expense_tree)
-            self._update_subtype_breakdown(filtered_df)
+            # Update detailed breakdowns
+            self._update_detailed_breakdown(filtered_df, 'Income', self.income_tree)
+            self._update_detailed_breakdown(filtered_df, 'Expense', self.expense_tree)
             
         except Exception as e:
             print(f"Error updating analysis: {e}")
@@ -175,7 +300,7 @@ class AnalysisTab:
                 self.summary_labels[key].config(text="$0.00", foreground='black')
         
         # Clear trees
-        for tree in [self.income_tree, self.expense_tree, self.subtype_tree]:
+        for tree in [self.income_tree, self.expense_tree]:
             for item in tree.get_children():
                 tree.delete(item)
     
@@ -195,10 +320,10 @@ class AnalysisTab:
             text=format_currency(summary['net_income'], show_sign=True), foreground=net_color)
         
         self.summary_labels['avg_monthly_income'].config(
-            text=format_currency(summary['avg_monthly_income']), foreground='black')
+            text=format_currency(summary['avg_monthly_income']), foreground='green')
         
         self.summary_labels['avg_monthly_expenses'].config(
-            text=format_currency(summary['avg_monthly_expenses']), foreground='black')
+            text=format_currency(summary['avg_monthly_expenses']), foreground='red')
         
         # Calculate and display savings rate
         savings_rate = 0
@@ -209,57 +334,52 @@ class AnalysisTab:
         self.summary_labels['savings_rate'].config(
             text=f"{savings_rate:.1f}%", foreground=rate_color)
     
-    def _update_category_breakdown(self, df: pd.DataFrame, transaction_type: str, tree: ttk.Treeview):
-        """Update category breakdown for income or expenses"""
+    def _update_detailed_breakdown(self, df: pd.DataFrame, transaction_type: str, tree: ttk.Treeview):
+        """Update detailed breakdown showing categories and subtypes"""
         # Clear existing items
         for item in tree.get_children():
             tree.delete(item)
         
-        # Get category breakdown
-        category_breakdown = self.data_manager.get_category_breakdown(transaction_type, df)
-        if category_breakdown.empty:
+        # Filter by transaction type
+        type_df = df[df['type'] == transaction_type]
+        if type_df.empty:
             return
         
-        total_amount = category_breakdown.sum()
+        # Group by category and subtype
+        if 'subtype' in df.columns:
+            # Create grouping that handles empty subtypes
+            type_df = type_df.copy()
+            type_df['subtype_display'] = type_df['subtype'].apply(lambda x: x if x.strip() else "No Subtype")
+            
+            grouped = type_df.groupby(['category', 'subtype_display']).agg({
+                'amount': ['sum', 'count']
+            }).round(2)
+            
+            # Flatten column names
+            grouped.columns = ['total_amount', 'count']
+            grouped = grouped.reset_index()
+        else:
+            # If no subtype column, group by category only
+            grouped = type_df.groupby('category').agg({
+                'amount': ['sum', 'count']
+            }).round(2)
+            grouped.columns = ['total_amount', 'count']
+            grouped = grouped.reset_index()
+            grouped['subtype_display'] = "N/A"
         
-        for category, amount in category_breakdown.items():
-            percentage = (amount / total_amount * 100) if total_amount > 0 else 0
-            tree.insert('', 'end', values=(
-                category,
-                format_currency(amount),
-                f"{percentage:.1f}%"
-            ))
-    
-    def _update_subtype_breakdown(self, df: pd.DataFrame):
-        """Update subtype breakdown"""
-        # Clear existing items
-        for item in self.subtype_tree.get_children():
-            self.subtype_tree.delete(item)
-        
-        # Check if subtypes exist
-        if 'subtype' not in df.columns:
-            return
-        
-        # Get subtype breakdown
-        subtype_data = df[df['subtype'] != ''].groupby(['type', 'category', 'subtype']).agg({
-            'amount': ['sum', 'count']
-        }).round(2)
-        
-        if subtype_data.empty:
-            return
-        
-        # Flatten column names
-        subtype_data.columns = ['total_amount', 'count']
-        subtype_data = subtype_data.reset_index()
+        # Calculate percentages
+        total_amount = grouped['total_amount'].sum()
+        grouped['percentage'] = (grouped['total_amount'] / total_amount * 100).round(1)
         
         # Sort by total amount descending
-        subtype_data = subtype_data.sort_values('total_amount', ascending=False)
+        grouped = grouped.sort_values('total_amount', ascending=False)
         
-        for _, row in subtype_data.iterrows():
-            self.subtype_tree.insert('', 'end', values=(
-                row['type'],
+        # Insert into tree
+        for _, row in grouped.iterrows():
+            tree.insert('', 'end', values=(
                 row['category'],
-                row['subtype'],
+                row['subtype_display'] if 'subtype_display' in row else "N/A",
                 format_currency(row['total_amount']),
-                int(row['count'])
+                int(row['count']),
+                f"{row['percentage']:.1f}%"
             ))

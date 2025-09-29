@@ -3,13 +3,15 @@
 Personal Finance Dashboard - Main Application
 Entry point for the finance dashboard application.
 """
-
 import tkinter as tk
+from tkinter import ttk
+import ttkbootstrap as tb # Assuming ttkbootstrap is installed
 from dashboard import FinanceDashboard
 
 def main():
     """Main function to start the finance dashboard application"""
-    root = tk.Tk()
+    root = tb.Window(themename="darkly")
+    root.title("Dark Mode Notebook")
     
     # Set window icon and other properties if needed
     root.resizable(True, True)

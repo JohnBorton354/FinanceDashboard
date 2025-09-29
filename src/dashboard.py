@@ -49,6 +49,6 @@ class FinanceDashboard:
         try:
             self.input_tab.update_display()
             self.analysis_tab.update_display()
-            self.visualization_tab.update_display()
+            #self.visualization_tab.update_display()
         except Exception as e:
             print(f"Error refreshing tabs: {e}")
