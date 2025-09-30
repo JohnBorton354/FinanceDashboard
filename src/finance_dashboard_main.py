@@ -17,7 +17,6 @@ def main():
     
     # Set window icon and other properties if needed
     root.resizable(True, True)
-    
     # Create and run the application
     app = FinanceDashboard(root)
     
