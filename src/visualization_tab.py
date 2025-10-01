@@ -502,7 +502,8 @@ class VisualizationTab:
         legend = self.ax_subtype_trend.legend(
             loc='upper left',
             fontsize=9,
-            framealpha=0.9
+            framealpha=0.9,
+            bbox_to_anchor=(1, 0, 0.5, 1)
         )
         for text in legend.get_texts():
             text.set_color('wheat')
@@ -535,52 +536,37 @@ class VisualizationTab:
                 break
 
     # ---------------- ENHANCED SANKEY DIAGRAM ---------------- #
+
     def _update_sankey(self, df):
         self.ax_sankey.clear()
 
         self.sankey_fig.patch.set_facecolor("#1e1e1e")
         self.ax_sankey.set_facecolor("#1e1e1e")
 
+        # Layer 1: Income sources (by category)
         income = df[df["type"] == "Income"].groupby("category")["amount"].sum().sort_values(ascending=True)
+        
+        # Layer 4: Expense categories
         expense = df[df["type"] == "Expense"].groupby("category")["amount"].sum().sort_values(ascending=True)
 
-        if income.empty or expense.empty:
-            self.ax_sankey.text(0.5, 0.5, "Need income and expense data", ha="center", va="center", color='wheat')
+        if income.empty:
+            self.ax_sankey.text(0.5, 0.5, "Need income data", ha="center", va="center", color='wheat')
             return
 
-        # Calculate totals and proportions
+        # Calculate totals
         total_income = income.sum()
-        total_expense = expense.sum()
+        total_expense = expense.sum() if not expense.empty else 0
+        savings = total_income - total_expense
         
-        # Add small offset to prevent zero-height boxes
-        evener = 0.05
+        # Layer 2: Combined income (single node)
+        combined_income = pd.Series({'Total Income': total_income})
         
-        # Vertical spacing calculation
-        income_heights = (income / total_income + evener)
-        income_heights = income_heights / income_heights.sum()
-        expense_heights = (expense / total_expense + evener)
-        expense_heights = expense_heights / expense_heights.sum()
-        
-        # Calculate positions (centered vertically)
-        income_positions = []
-        expense_positions = []
-        
-        y_start_income = 0.5 - income_heights.sum() / 2
-        y_start_expense = 0.5 - expense_heights.sum() / 2
-        
-        current_y = y_start_income
-        for height in income_heights:
-            income_positions.append(current_y + height / 2)
-            current_y += height
-        
-        current_y = y_start_expense
-        for height in expense_heights:
-            expense_positions.append(current_y + height / 2)
-            current_y += height
-
-        # Color schemes
-        income_colors = plt.cm.Greens(np.linspace(0.4, 0.8, len(income)))
-        expense_colors = plt.cm.Reds(np.linspace(0.4, 0.8, len(expense)))
+        # Layer 3: Allocation split (Savings vs Expenses)
+        allocation_layer = pd.Series({
+            'Savings': savings,
+            'Expenses': total_expense
+        })
+        allocation_layer = allocation_layer[allocation_layer > 0].sort_values(ascending=True)
 
         def get_font_size(height):
             """Dynamic font sizing based on box height"""
@@ -593,121 +579,260 @@ class VisualizationTab:
             else:
                 return 14
 
-        # Draw income nodes (left side)
+        def create_node_positions(data, total, evener=0.02):
+            """Calculate normalized heights and positions for nodes"""
+            heights = (data / total + evener)
+            heights = heights / heights.sum()
+            
+            positions = []
+            y_start = 0.5 - heights.sum() / 2
+            current_y = y_start
+            
+            for height in heights:
+                positions.append(current_y + height / 2)
+                current_y += height
+            
+            return heights, positions
+
+        def draw_flow(x_start, y_start, h_start, x_end, y_end, h_end, color, alpha=0.2):
+            """Draw a curved flow between two nodes"""
+            y_start_top = y_start + h_start * 0.4
+            y_start_bot = y_start - h_start * 0.4
+            y_end_top = y_end + h_end * 0.4
+            y_end_bot = y_end - h_end * 0.4
+            
+            ctrl_x = (x_start + x_end) / 2
+            
+            verts = [
+                (x_start, y_start_top),
+                (ctrl_x, y_start_top),
+                (ctrl_x, y_end_top),
+                (x_end, y_end_top),
+                (x_end, y_end_bot),
+                (ctrl_x, y_end_bot),
+                (ctrl_x, y_start_bot),
+                (x_start, y_start_bot),
+                (x_start, y_start_top)
+            ]
+            
+            codes = [
+                Path.MOVETO,
+                Path.CURVE4, Path.CURVE4, Path.CURVE4,
+                Path.LINETO,
+                Path.CURVE4, Path.CURVE4, Path.CURVE4,
+                Path.CLOSEPOLY
+            ]
+            
+            path = Path(verts, codes)
+            patch = mpatches.PathPatch(
+                path,
+                facecolor=color,
+                alpha=alpha,
+                edgecolor='none',
+                zorder=1
+            )
+            self.ax_sankey.add_patch(patch)
+
+        # Calculate positions for all four layers
+        income_heights, income_positions = create_node_positions(income, total_income)
+        
+        # Layer 2: Single combined income node (full height proportional)
+        combined_height = 0.8  # Use most of vertical space
+        combined_position = 0.5
+        
+        # Layer 3: Allocation split
+        allocation_heights, allocation_positions = create_node_positions(allocation_layer, total_income)
+        
+        # Layer 4: Expense categories
+        if not expense.empty:
+            expense_heights, expense_positions = create_node_positions(expense, total_expense)
+        else:
+            expense_heights, expense_positions = pd.Series(), []
+
+        # Color schemes
+        income_colors = plt.cm.Greens(np.linspace(0.5, 0.85, len(income)))
+        allocation_colors = {'Savings': '#4CAF50', 'Expenses': '#FF6B6B'}
+        expense_colors = plt.cm.Reds(np.linspace(0.5, 0.85, len(expense))) if not expense.empty else []
+
+        # === LAYER 1: Income Sources (Far Left) ===
+        x_layer1 = 0.03
         for i, (cat, amount) in enumerate(income.items()):
             height = income_heights.iloc[i]
             y_bottom = income_positions[i] - height / 2
             
             rect = FancyBboxPatch(
-                (0.05, y_bottom), 0.15, height,
-                boxstyle="round,pad=0.01",
+                (x_layer1, y_bottom), 0.10, height,
+                boxstyle="round,pad=0.008",
                 facecolor=income_colors[i],
                 edgecolor='darkgreen',
-                linewidth=2,
-                alpha=0.8,
+                linewidth=1.8,
+                alpha=0.85,
                 zorder=10
             )
             self.ax_sankey.add_patch(rect)
             
-            # Label with amount
             self.ax_sankey.text(
-                0.125, income_positions[i],
+                x_layer1 + 0.05, income_positions[i],
                 f"{cat}\n${amount:,.0f}",
                 ha='center', va='center',
-                fontsize=get_font_size(height), fontweight='bold',
+                fontsize=get_font_size(height), 
+                fontweight='bold',
                 color='white',
                 zorder=11
             )
 
-        # Draw expense nodes (right side)
-        for j, (cat, amount) in enumerate(expense.items()):
-            height = expense_heights.iloc[j]
-            y_bottom = expense_positions[j] - height / 2
-            
-            rect = FancyBboxPatch(
-                (0.80, y_bottom), 0.15, height,
-                boxstyle="round,pad=0.01",
-                facecolor=expense_colors[j],
-                edgecolor='darkred',
-                linewidth=2,
-                alpha=0.8,
-                zorder=10
-            )
-            self.ax_sankey.add_patch(rect)
-            
-            # Label with amount
-            self.ax_sankey.text(
-                0.875, expense_positions[j],
-                f"{cat}\n${amount:,.0f}",
-                ha='center', va='center',
-                fontsize=get_font_size(height), fontweight='bold',
-                color='white',
-                zorder=11
-            )
-
-        # Draw flows between income and expense
-        for i, (inc_cat, inc_amount) in enumerate(income.items()):
-            inc_height = income_heights.iloc[i]
-            inc_y = income_positions[i]
-            
-            for j, (exp_cat, exp_amount) in enumerate(expense.items()):
-                exp_height = expense_heights.iloc[j]
-                exp_y = expense_positions[j]
-                
-                # Flow proportional to smaller of the two
-                flow_proportion = min(inc_amount / total_income, exp_amount / total_expense)
-                
-                # Create curved path for flow
-                x_start, x_end = 0.20, 0.80
-                y_start_top = inc_y + inc_height * 0.3
-                y_start_bot = inc_y - inc_height * 0.3
-                y_end_top = exp_y + exp_height * 0.3
-                y_end_bot = exp_y - exp_height * 0.3
-                
-                # Bezier curve control points
-                ctrl_x = 0.5
-                
-                verts = [
-                    (x_start, y_start_top),
-                    (ctrl_x, y_start_top),
-                    (ctrl_x, y_end_top),
-                    (x_end, y_end_top),
-                    (x_end, y_end_bot),
-                    (ctrl_x, y_end_bot),
-                    (ctrl_x, y_start_bot),
-                    (x_start, y_start_bot),
-                    (x_start, y_start_top)
-                ]
-                
-                codes = [
-                    Path.MOVETO,
-                    Path.CURVE4, Path.CURVE4, Path.CURVE4,
-                    Path.LINETO,
-                    Path.CURVE4, Path.CURVE4, Path.CURVE4,
-                    Path.CLOSEPOLY
-                ]
-                
-                path = Path(verts, codes)
-                patch = mpatches.PathPatch(
-                    path,
-                    facecolor='steelblue',
-                    alpha=0.15,
-                    edgecolor='none',
-                    zorder=1
-                )
-                self.ax_sankey.add_patch(patch)
-
-        # Add summary text
-        net_flow = total_income - total_expense
-        summary_text = f"Total Income: ${total_income:,.2f}\nTotal Expenses: ${total_expense:,.2f}\nNet: ${net_flow:,.2f}"
+        # === LAYER 2: Combined Income Pool (Left-Center) ===
+        x_layer2 = 0.26
+        combined_y_bottom = combined_position - combined_height / 2
+        
+        rect = FancyBboxPatch(
+            (x_layer2, combined_y_bottom), 0.14, combined_height,
+            boxstyle="round,pad=0.01",
+            facecolor='#2E7D32',
+            edgecolor='#1B5E20',
+            linewidth=3,
+            alpha=0.9,
+            zorder=10
+        )
+        self.ax_sankey.add_patch(rect)
         
         self.ax_sankey.text(
-            0.5, 0.05,
+            x_layer2 + 0.07, combined_position,
+            f"Total\nIncome\n${total_income:,.0f}",
+            ha='center', va='center',
+            fontsize=14,
+            fontweight='bold',
+            color='white',
+            zorder=11
+        )
+
+        # === LAYER 3: Allocation Split (Right-Center) ===
+        x_layer3 = 0.54
+        allocation_data = list(allocation_layer.items())
+        
+        for i, (label, amount) in enumerate(allocation_data):
+            height = allocation_heights.iloc[i]
+            y_bottom = allocation_positions[i] - height / 2
+            
+            color = allocation_colors.get(label, '#808080')
+            
+            rect = FancyBboxPatch(
+                (x_layer3, y_bottom), 0.14, height,
+                boxstyle="round,pad=0.01",
+                facecolor=color,
+                edgecolor='white',
+                linewidth=2.5,
+                alpha=0.9,
+                zorder=10
+            )
+            self.ax_sankey.add_patch(rect)
+            
+            percentage = (amount / total_income * 100) if total_income > 0 else 0
+            self.ax_sankey.text(
+                x_layer3 + 0.07, allocation_positions[i],
+                f"{label}\n${amount:,.0f}\n({percentage:.1f}%)",
+                ha='center', va='center',
+                fontsize=get_font_size(height) + 1,
+                fontweight='bold',
+                color='white',
+                zorder=11
+            )
+
+        # === LAYER 4: Expense Categories (Far Right) ===
+        x_layer4 = 0.82
+        if not expense.empty:
+            for i, (cat, amount) in enumerate(expense.items()):
+                height = expense_heights.iloc[i]
+                y_bottom = expense_positions[i] - height / 2
+                
+                rect = FancyBboxPatch(
+                    (x_layer4, y_bottom), 0.15, height,
+                    boxstyle="round,pad=0.008",
+                    facecolor=expense_colors[i],
+                    edgecolor='darkred',
+                    linewidth=1.8,
+                    alpha=0.85,
+                    zorder=10
+                )
+                self.ax_sankey.add_patch(rect)
+                
+                self.ax_sankey.text(
+                    x_layer4 + 0.075, expense_positions[i],
+                    f"{cat}\n${amount:,.0f}",
+                    ha='center', va='center',
+                    fontsize=get_font_size(height),
+                    fontweight='bold',
+                    color='white',
+                    zorder=11
+                )
+
+        # === FLOWS: Layer 1 → Layer 2 (Income Sources → Combined Income) ===
+        for i, (inc_cat, inc_amount) in enumerate(income.items()):
+            draw_flow(
+                x_layer1 + 0.10, income_positions[i], income_heights.iloc[i],
+                x_layer2, combined_position, combined_height,
+                color='#66BB6A',
+                alpha=0.12
+            )
+
+        # === FLOWS: Layer 2 → Layer 3 (Combined Income → Allocation) ===
+        for j, (label, amount) in enumerate(allocation_data):
+            draw_flow(
+                x_layer2 + 0.14, combined_position, combined_height,
+                x_layer3, allocation_positions[j], allocation_heights.iloc[j],
+                color='#4CAF50' if label == 'Savings' else '#FFA726',
+                alpha=0.18
+            )
+
+        # === FLOWS: Layer 3 → Layer 4 (Expenses → Categories) ===
+        if not expense.empty:
+            # Find expenses entry in allocation layer
+            exp_idx = [i for i, (label, _) in enumerate(allocation_data) if label == 'Expenses']
+            
+            if exp_idx:
+                exp_idx = exp_idx[0]
+                
+                for j, (exp_cat, exp_amount) in enumerate(expense.items()):
+                    draw_flow(
+                        x_layer3 + 0.14, allocation_positions[exp_idx], allocation_heights.iloc[exp_idx],
+                        x_layer4, expense_positions[j], expense_heights.iloc[j],
+                        color='#EF5350',
+                        alpha=0.16
+                    )
+
+        # === Layer Labels ===
+        label_y = 0.96
+        self.ax_sankey.text(0.08, label_y, "Income\nSources", ha='center', va='top',
+                        fontsize=10, fontweight='bold', color='#4CAF50',
+                        bbox=dict(boxstyle='round', facecolor='white', alpha=0.8, pad=0.4))
+        
+        self.ax_sankey.text(0.33, label_y, "Combined\nIncome", ha='center', va='top',
+                        fontsize=10, fontweight='bold', color='#2E7D32',
+                        bbox=dict(boxstyle='round', facecolor='white', alpha=0.8, pad=0.4))
+        
+        self.ax_sankey.text(0.61, label_y, "Budget\nAllocation", ha='center', va='top',
+                        fontsize=10, fontweight='bold', color='#2196F3',
+                        bbox=dict(boxstyle='round', facecolor='white', alpha=0.8, pad=0.4))
+        
+        if not expense.empty:
+            self.ax_sankey.text(0.895, label_y, "Expense\nCategories", ha='center', va='top',
+                            fontsize=10, fontweight='bold', color='#FF6B6B',
+                            bbox=dict(boxstyle='round', facecolor='white', alpha=0.8, pad=0.4))
+
+        # === Summary Stats ===
+        savings_rate = (savings / total_income * 100) if total_income > 0 else 0
+        summary_text = (f"Total Income: ${total_income:,.0f}  |  "
+                    f"Expenses: ${total_expense:,.0f}  |  "
+                    f"Savings: ${savings:,.0f} ({savings_rate:.1f}%)")
+        
+        self.ax_sankey.text(
+            0.5, 0.01,
             summary_text,
             ha='center', va='bottom',
-            fontsize=12,
-            bbox=dict(boxstyle='round', facecolor='white', alpha=0.8),
-            fontweight='bold'
+            fontsize=11,
+            bbox=dict(boxstyle='round', facecolor='white', alpha=0.95, pad=0.8),
+            fontweight='bold',
+            zorder=20
         )
 
         # Final layout
@@ -715,8 +840,8 @@ class VisualizationTab:
         self.ax_sankey.set_ylim(0, 1)
         self.ax_sankey.axis("off")
         self.ax_sankey.set_title(
-            "Income → Expense Flow",
-            fontsize=16, fontweight="bold", pad=20, color="wheat"
+            "Sankey Plot of Income Flow",
+            fontsize=13, fontweight="bold", pad=12, color="wheat"
         )
 
     # ---------------- UTILITIES ---------------- #

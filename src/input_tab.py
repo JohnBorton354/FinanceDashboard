@@ -96,11 +96,11 @@ class InputTab:
         for col in columns:
             self.transaction_tree.heading(col, text=col)
             if col == 'Amount':
-                self.transaction_tree.column(col, width=100, anchor='e')
+                self.transaction_tree.column(col, width=100, anchor='center')
             elif col in ['Date', 'Subtype']:
-                self.transaction_tree.column(col, width=100)
+                self.transaction_tree.column(col, width=100, anchor = 'center')
             else:
-                self.transaction_tree.column(col, width=120)
+                self.transaction_tree.column(col, width=120, anchor = 'center')
         
         # Scrollbar
         scrollbar = ttk.Scrollbar(list_frame, orient='vertical', command=self.transaction_tree.yview)
@@ -237,8 +237,10 @@ class InputTab:
         # Add transactions (most recent first)
         for transaction in sorted(self.data_manager.transactions, key=lambda x: x['date'], reverse=True):
             amount_str = f"${transaction['amount']:.2f}"
+            tag = "Income"
             if transaction['type'] == 'Expense':
                 amount_str = f"-{amount_str}"
+                tag = "Expense"
             
             self.transaction_tree.insert('', 'end', values=(
                 transaction['date'],
@@ -246,5 +248,9 @@ class InputTab:
                 transaction['category'],
                 transaction.get('subtype', ''),
                 amount_str,
-                transaction['description']
+                transaction['description'],
+                tag
             ))
+        
+        self.transaction_tree.tag_configure('Income', background="#03310e")
+        self.transaction_tree.tag_configure('Expense', background="#530b0b")
