@@ -173,6 +173,10 @@ class VisualizationTab:
         self.ax_income_expense.clear()
         self.ax_balance.clear()
 
+        self.trends_fig.patch.set_facecolor("#1e1e1e")
+        self.ax_income_expense.set_facecolor("#1e1e1e")
+        self.ax_balance.set_facecolor("#471e1e")
+
         monthly = df.groupby([df["date"].dt.to_period("M"), "type"])["amount"].sum().unstack(fill_value=0)
         monthly.index = monthly.index.to_timestamp()
 
@@ -193,6 +197,12 @@ class VisualizationTab:
     def _update_categories(self, df):
         self.ax_donut.clear()
         self.ax_subtype.clear()
+
+        # Dark background
+        self.cat_fig.patch.set_facecolor("#1e1e1e")
+        self.ax_donut.set_facecolor("#1e1e1e")
+        self.ax_subtype.set_facecolor("#1e1e1e")
+
 
         expenses = df[df["type"] == "Expense"]
         if expenses.empty:
@@ -236,7 +246,7 @@ class VisualizationTab:
         centre_circle = plt.Circle((0, 0), 0.70, fc="white")
         self.ax_donut.add_artist(centre_circle)
         self.ax_donut.set_title("Expenses by Category\n(Click to view subtypes)", 
-                               fontsize=12, fontweight='bold')
+                               fontsize=12, fontweight='bold',color = 'wheat')
         
         # Store category data for click handling
         self.category_wedges = wedges
@@ -298,7 +308,7 @@ class VisualizationTab:
         else:
             # Show instruction message
             self.ax_subtype.text(0.5, 0.5, "👈 Click a category\nto view subtypes", 
-                        ha="center", va="center", fontsize=14, color="gray", style='italic')
+                        ha="center", va="center", fontsize=14, color="wheat", style='italic')
             self.ax_subtype.set_title("Subtype Breakdown", fontsize=12, fontweight='bold')
         
         # Add total at bottom of category chart
@@ -331,6 +341,10 @@ class VisualizationTab:
     # ---------------- ANALYSIS ---------------- #
     def _update_analysis(self, df):
         self.ax_dayofweek.clear()
+
+        
+        self.ax_dayofweek.patch.set_facecolor("#1e1e1e")  # figure background
+        self.ax_dayofweek.set_facecolor("#1e1e1e")         # axis background
         
         if df.empty:
             self.ax_dayofweek.text(0.5, 0.5, "No data available", ha="center", va="center")
@@ -369,8 +383,11 @@ class VisualizationTab:
     def _update_sankey(self, df):
         self.ax_sankey.clear()
 
-        income = df[df["type"] == "Income"].groupby("category")["amount"].sum().sort_values(ascending=False)
-        expense = df[df["type"] == "Expense"].groupby("category")["amount"].sum().sort_values(ascending=False)
+        self.sankey_fig.patch.set_facecolor("#1e1e1e")  # figure background
+        self.ax_sankey.set_facecolor("#1e1e1e")         # axis background
+
+        income = df[df["type"] == "Income"].groupby("category")["amount"].sum().sort_values(ascending=True)
+        expense = df[df["type"] == "Expense"].groupby("category")["amount"].sum().sort_values(ascending=True)
 
         if income.empty or expense.empty:
             self.ax_sankey.text(0.5, 0.5, "Need income and expense data", ha="center", va="center")
@@ -379,7 +396,14 @@ class VisualizationTab:
         # Calculate totals and proportions
         total_income = income.sum()
         total_expense = expense.sum()
+
+        # if total_expense > total_income:
+        #     income.loc[len(income)] = {"Debt", total_expense-total_income}
+        # elif total_income > total_expense:
+        #     expense.loc[len(expense)] = {"Savings",total_income-total_expense}
         
+        # print(income)
+        # print(expense)
         # Add small offset to prevent zero-height boxes
         evener = 0.05
         
@@ -530,11 +554,11 @@ class VisualizationTab:
         summary_text = f"Total Income: ${total_income:,.2f}\nTotal Expenses: ${total_expense:,.2f}\nNet: ${net_flow:,.2f}"
         
         self.ax_sankey.text(
-            0.5, 0.95,
+            0.5, 0,
             summary_text,
-            ha='center', va='top',
-            fontsize=11,
-            bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8),
+            ha='center', va='bottom',
+            fontsize=12,
+            bbox=dict(boxstyle='round', facecolor='white', alpha=0.8),
             fontweight='bold'
         )
 
@@ -544,7 +568,7 @@ class VisualizationTab:
         self.ax_sankey.axis("off")
         self.ax_sankey.set_title(
             "Income → Expense Flow",
-            fontsize=16, fontweight="bold", pad=20
+            fontsize=16, fontweight="bold", pad=20, color="wheat"
         )
 
     # ---------------- UTILITIES ---------------- #

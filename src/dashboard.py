@@ -8,11 +8,14 @@ from tkinter import ttk
 import matplotlib.pyplot as plt
 import seaborn as sns
 
+#from tksidebar import Sidebook
+
 from data_manager import DataManager
 from input_tab import InputTab
 from import_tab import ImportTab
 from analysis_tab import AnalysisTab
 from visualization_tab import VisualizationTab
+from home_tab import HomeTab
 
 
 class FinanceDashboard:
@@ -32,17 +35,29 @@ class FinanceDashboard:
         self.data_manager = DataManager()
         
         # Create main notebook for tabs
-        self.notebook = ttk.Notebook(root)
-        self.notebook.pack(fill='both', expand=True, padx=10, pady=10)
+        self.sidebook = ttk.Notebook(root)
+        self.sidebook.pack(side = 'left',fill='both', expand=True, padx=10, pady=10)
+
+        style = ttk.Style()
+        style.configure("TNotebook.Tab", 
+                background="lightblue",  # Background color of tabs
+                foreground="black",      # Text color of tabs
+                font=("Arial", 12))      # Font for tab text
+        
+        style.map("TNotebook.Tab", 
+          background=[("selected", "blue")],  # Background color of the selected tab
+          foreground=[("selected", "white")]) # Text color of the selected tab
         
         # Initialize tabs
-        self.analysis_tab = AnalysisTab(self.notebook, self.data_manager)
-        self.visualization_tab = VisualizationTab(self.notebook, self.data_manager)
-        self.input_tab = InputTab(self.notebook, self.data_manager, self.refresh_all_tabs)
-        self.import_tab = ImportTab(self.notebook, self.data_manager, self.refresh_all_tabs)
+        self.home_tab = HomeTab(self.sidebook, self.data_manager)
+        self.visualization_tab = VisualizationTab(self.sidebook, self.data_manager)
+        self.analysis_tab = AnalysisTab(self.sidebook, self.data_manager)
+        self.import_tab = ImportTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
+        self.input_tab = InputTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
 
         # Initial refresh of all tabs
         self.refresh_all_tabs()
+        self.sidebook.select(0)
     
     def refresh_all_tabs(self):
         """Refresh all tabs with updated data"""
