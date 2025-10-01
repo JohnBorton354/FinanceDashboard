@@ -35,53 +35,149 @@ class VisualizationTab:
         ctrl_frame = ttk.Frame(self.frame)
         ctrl_frame.pack(fill='x', padx=10, pady=5)
 
-        # Category filter
-        ttk.Label(ctrl_frame, text="Category:").pack(side=tk.LEFT, padx=(0, 5))
-        self.category_var = tk.StringVar(value="All")
-        self.category_menu = ttk.OptionMenu(ctrl_frame, self.category_var, "All")
-        self.category_menu.pack(side=tk.LEFT, padx=(0, 15))
-        self.category_var.trace('w', lambda *args: self.update_all_visualizations())
+        # Date range - Start date
+        ttk.Label(ctrl_frame, text="From:").pack(side=tk.LEFT, padx=(0, 5))
+        self.start_date_var = tk.StringVar()
+        start_date_frame = ttk.Frame(ctrl_frame)
+        start_date_frame.pack(side=tk.LEFT, padx=(0, 5))
+        self.start_date_entry = ttk.Entry(start_date_frame, textvariable=self.start_date_var, width=12)
+        self.start_date_entry.pack(side=tk.LEFT)
+        ttk.Button(start_date_frame, text="📅", width=3, 
+                  command=lambda: self._open_calendar('start')).pack(side=tk.LEFT, padx=(2, 0))
+        
+        # Date range - End date
+        ttk.Label(ctrl_frame, text="To:").pack(side=tk.LEFT, padx=(10, 5))
+        self.end_date_var = tk.StringVar()
+        end_date_frame = ttk.Frame(ctrl_frame)
+        end_date_frame.pack(side=tk.LEFT, padx=(0, 15))
+        self.end_date_entry = ttk.Entry(end_date_frame, textvariable=self.end_date_var, width=12)
+        self.end_date_entry.pack(side=tk.LEFT)
+        ttk.Button(end_date_frame, text="📅", width=3,
+                  command=lambda: self._open_calendar('end')).pack(side=tk.LEFT, padx=(2, 0))
+        
+        # Quick date range presets
+        ttk.Label(ctrl_frame, text="Quick Range:").pack(side=tk.LEFT, padx=(0, 5))
+        preset_options = ["Custom", "Last 7 Days", "Last 30 Days", "Last 90 Days", 
+                         "Last 6 Months", "Last Year", "YTD", "All Time"]
+        self.preset_var = tk.StringVar(value="All Time")
+        ttk.OptionMenu(ctrl_frame, self.preset_var, preset_options[0], *preset_options,
+                      command=self._apply_date_preset).pack(side=tk.LEFT, padx=(0, 15))
 
-        # Subtype filter
-        ttk.Label(ctrl_frame, text="Subtype:").pack(side=tk.LEFT, padx=(0, 5))
-        self.subtype_var = tk.StringVar(value="All")
-        self.subtype_menu = ttk.OptionMenu(ctrl_frame, self.subtype_var, "All")
-        self.subtype_menu.pack(side=tk.LEFT, padx=(0, 15))
-        self.subtype_var.trace('w', lambda *args: self.update_all_visualizations())
-
-        # Date range filter
-        ttk.Label(ctrl_frame, text="Date Range:").pack(side=tk.LEFT, padx=(0, 5))
-        self.range_var = tk.StringVar(value="all")
-        ttk.OptionMenu(ctrl_frame, self.range_var,
-                       "all", "last_30d", "last_90d", "ytd").pack(side=tk.LEFT, padx=(0, 15))
-        self.range_var.trace('w', lambda *args: self.update_all_visualizations())
-
-        # Breakdown by subtype toggle
-        self.breakdown_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(ctrl_frame, text="Show Subtypes",
-                       variable=self.breakdown_var,
-                       command=self.update_all_visualizations).pack(side=tk.LEFT, padx=15)
+        # Apply button
+        ttk.Button(ctrl_frame, text="Apply Filter",
+                  command=self.update_all_visualizations).pack(side=tk.LEFT, padx=5)
 
         # Export button
         ttk.Button(ctrl_frame, text="Export PDF",
                    command=self.export_pdf).pack(side=tk.LEFT, padx=5)
+    
+    def _open_calendar(self, date_type):
+        """Open a calendar dialog for date selection"""
+        try:
+            from tkcalendar import Calendar
+        except ImportError:
+            messagebox.showerror("Missing Package", 
+                               "tkcalendar package is required for calendar picker.\n"
+                               "Install with: pip install tkcalendar\n\n"
+                               "You can still enter dates manually in YYYY-MM-DD format.")
+            return
+        
+        # Create calendar window
+        cal_window = tk.Toplevel(self.frame)
+        cal_window.title(f"Select {'Start' if date_type == 'start' else 'End'} Date")
+        cal_window.geometry("300x320")
+        
+        # Get current date from entry or use today
+        current_date = None
+        try:
+            date_str = self.start_date_var.get() if date_type == 'start' else self.end_date_var.get()
+            if date_str:
+                current_date = pd.to_datetime(date_str)
+        except:
+            pass
+        
+        if current_date is None:
+            current_date = pd.Timestamp.today()
+        
+        # Create calendar widget with proper datetime object
+        cal = Calendar(cal_window, 
+                      selectmode='day', 
+                      year=current_date.year, 
+                      month=current_date.month, 
+                      day=current_date.day,
+                      date_pattern='yyyy-mm-dd',
+                      showweeknumbers=False)
+        cal.pack(fill="both", expand=True, padx=10, pady=10)
+        
+        def select_date():
+            selected = cal.get_date()
+            if date_type == 'start':
+                self.start_date_var.set(selected)
+            else:
+                self.end_date_var.set(selected)
+            cal_window.destroy()
+            self.preset_var.set("Custom")
+        
+        def cancel():
+            cal_window.destroy()
+        
+        # Add buttons
+        button_frame = ttk.Frame(cal_window)
+        button_frame.pack(pady=5)
+        ttk.Button(button_frame, text="Select", command=select_date).pack(side=tk.LEFT, padx=5)
+        ttk.Button(button_frame, text="Cancel", command=cancel).pack(side=tk.LEFT, padx=5)
+        
+        # Center the window
+        cal_window.transient(self.frame)
+        cal_window.grab_set()
+        
+        # Center on screen
+        cal_window.update_idletasks()
+        x = (cal_window.winfo_screenwidth() // 2) - (cal_window.winfo_width() // 2)
+        y = (cal_window.winfo_screenheight() // 2) - (cal_window.winfo_height() // 2)
+        cal_window.geometry(f"+{x}+{y}")
 
     def _refresh_category_menus(self, df):
-        """Refresh category and subtype dropdowns dynamically from data"""
-        categories = ["All"] + sorted(df["category"].dropna().unique().tolist())
-        subtypes = ["All"] + sorted(df["subtype"].dropna().unique().tolist())
-
-        # Update category menu
-        self.category_menu["menu"].delete(0, "end")
-        for cat in categories:
-            self.category_menu["menu"].add_command(label=cat,
-                                                   command=lambda v=cat: self.category_var.set(v))
-
-        # Update subtype menu
-        self.subtype_menu["menu"].delete(0, "end")
-        for sub in subtypes:
-            self.subtype_menu["menu"].add_command(label=sub,
-                                                  command=lambda v=sub: self.subtype_var.set(v))
+        """No longer needed - removed category/subtype filters"""
+        pass
+    
+    def _apply_date_preset(self, selection):
+        """Apply quick date range presets"""
+        today = pd.Timestamp.today()
+        
+        if selection == "Last 7 Days":
+            start = today - pd.Timedelta(days=7)
+            end = today
+        elif selection == "Last 30 Days":
+            start = today - pd.Timedelta(days=30)
+            end = today
+        elif selection == "Last 90 Days":
+            start = today - pd.Timedelta(days=90)
+            end = today
+        elif selection == "Last 6 Months":
+            start = today - pd.DateOffset(months=6)
+            end = today
+        elif selection == "Last Year":
+            start = today - pd.DateOffset(years=1)
+            end = today
+        elif selection == "YTD":
+            start = pd.Timestamp(today.year, 1, 1)
+            end = today
+        elif selection == "All Time":
+            # Get date range from data
+            df = self.transaction_manager.get_transactions_df()
+            if not df.empty:
+                start = df['date'].min()
+                end = df['date'].max()
+            else:
+                start = today - pd.DateOffset(years=1)
+                end = today
+        else:  # Custom
+            return
+        
+        self.start_date_var.set(start.strftime("%Y-%m-%d"))
+        self.end_date_var.set(end.strftime("%Y-%m-%d"))
+        self.update_all_visualizations()
 
     # ---------------- VISUALIZATION TABS ---------------- #
     def _create_visualization_tabs(self):
@@ -101,12 +197,13 @@ class VisualizationTab:
         cat_frame = ttk.Frame(self.viz_notebook)
         self.viz_notebook.add(cat_frame, text="Categories")
         
-        # Create 2x2 grid for category visualizations
-        self.cat_fig = plt.figure(figsize=(16, 12))
-        gs = self.cat_fig.add_gridspec(2, 2, hspace=0.2, wspace=1)
-        self.ax_donut = self.cat_fig.add_subplot(gs[0, :])
-        self.ax_subtype = self.cat_fig.add_subplot(gs[1, 0])
-        self.ax_subtype_trend = self.cat_fig.add_subplot(gs[1, 1])
+        # Create layout with larger category donut
+        self.cat_fig = plt.figure(figsize=(14, 10))
+        gs = self.cat_fig.add_gridspec(2, 3, hspace=0.3, wspace=0.3, 
+                                       height_ratios=[1.2, 1], width_ratios=[2, 1, 0.3])
+        self.ax_donut = self.cat_fig.add_subplot(gs[0, 0])
+        self.ax_subtype = self.cat_fig.add_subplot(gs[0, 1:])
+        self.ax_subtype_trend = self.cat_fig.add_subplot(gs[1, :])
         
         self.cat_canvas = FigureCanvasTkAgg(self.cat_fig, cat_frame)
         self.cat_canvas.get_tk_widget().pack(fill='both', expand=True)
@@ -124,9 +221,6 @@ class VisualizationTab:
         # Store df for click handler
         self.current_df = df
 
-        # Update dropdowns if needed
-        self._refresh_category_menus(df)
-
         # Update plots
         self._update_categories(df)
         self._update_sankey(df)
@@ -139,21 +233,22 @@ class VisualizationTab:
         if df.empty:
             return df
 
-        # Date filter
-        if self.range_var.get() == "last_30d":
-            df = df[df["date"] >= pd.Timestamp.today() - pd.Timedelta(days=30)]
-        elif self.range_var.get() == "last_90d":
-            df = df[df["date"] >= pd.Timestamp.today() - pd.Timedelta(days=90)]
-        elif self.range_var.get() == "ytd":
-            df = df[df["date"].dt.year == pd.Timestamp.today().year]
-
-        # Category filter
-        if self.category_var.get() != "All":
-            df = df[df["category"] == self.category_var.get()]
-
-        # Subtype filter
-        if self.subtype_var.get() != "All":
-            df = df[df["subtype"] == self.subtype_var.get()]
+        # Date filter - custom range
+        start_str = self.start_date_var.get().strip()
+        end_str = self.end_date_var.get().strip()
+        
+        try:
+            if start_str:
+                start_date = pd.to_datetime(start_str)
+                df = df[df["date"] >= start_date]
+            
+            if end_str:
+                end_date = pd.to_datetime(end_str)
+                df = df[df["date"] <= end_date]
+        except Exception as e:
+            messagebox.showwarning("Invalid Date", 
+                                  f"Invalid date format. Please use YYYY-MM-DD format.\n{str(e)}")
+            return pd.DataFrame()
 
         return df
 
@@ -187,7 +282,7 @@ class VisualizationTab:
         # Combine small categories into "Other"
         if not small_categories.empty:
             main_categories = main_categories.copy()
-            main_categories["Other"] = small_categories.sum()
+            main_categories["Other (<1%)"] = small_categories.sum()
         
         main_categories = main_categories.sort_values(ascending=False)
         
@@ -196,7 +291,7 @@ class VisualizationTab:
         
         # Use autopct with function to only show percentages >= 5%
         def autopct_format(pct):
-            return f'{pct:.1f}%' if pct >= 2.5 else ''
+            return f'{pct:.1f}%' if pct >= 5 else ''
         
         wedges, texts, autotexts = self.ax_donut.pie(
             main_categories, 
@@ -220,18 +315,20 @@ class VisualizationTab:
         
         # Create legend with better positioning
         legend_labels = [f'{cat}: ${amt:,.0f}' for cat, amt in main_categories.items()]
-
-        self.ax_donut.legend(
+        legend = self.ax_donut.legend(
             wedges, 
             legend_labels,
             title="Categories",
             loc="center left",
             bbox_to_anchor=(1, 0, 0.5, 1),
             fontsize=9,
-            title_fontsize=10,
-            labelcolor="wheat"
+            title_fontsize=10
         )
-        self.ax_donut.get_legend().get_title().set_color('wheat')
+        # Set legend text color to wheat
+        for text in legend.get_texts():
+            text.set_color('wheat')
+        legend.get_title().set_color('wheat')
+        
         self.ax_donut.set_title("Expenses by Category\n(Click to view subtypes)", 
                                fontsize=12, fontweight='bold', color='wheat', pad=10)
         
@@ -284,20 +381,20 @@ class VisualizationTab:
                     
                     # Create legend for subtypes
                     legend_labels2 = [f'{sub}: ${amt:,.0f}' for sub, amt in main_subtypes.items()]
-
-                    self.ax_subtype.legend(
+                    legend2 = self.ax_subtype.legend(
                         wedges2,
                         legend_labels2,
                         title="Subtypes",
                         loc="center left",
                         bbox_to_anchor=(1, 0, 0.5, 1),
                         fontsize=9,
-                        title_fontsize=10,
-                        labelcolor="wheat"
+                        title_fontsize=10
                     )
+                    # Set legend text color to wheat
+                    for text in legend2.get_texts():
+                        text.set_color('wheat')
+                    legend2.get_title().set_color('wheat')
                     
-                    self.ax_subtype.get_legend().get_title().set_color('wheat')
-
                     self.ax_subtype.set_title(f"Subtypes - {self.selected_category}\n${subtype_total:,.2f}", 
                                              fontsize=12, fontweight='bold', color='wheat', pad=10)
                     
@@ -333,7 +430,7 @@ class VisualizationTab:
                           bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
 
     def _update_subtype_trend(self, category_expenses):
-        """Create a trend chart for subtypes of the selected category"""
+        """Create a rolling average trend chart for subtypes of the selected category"""
         self.ax_subtype_trend.clear()
         self.ax_subtype_trend.set_facecolor("#1e1e1e")
         
@@ -342,58 +439,74 @@ class VisualizationTab:
                                       ha="center", va="center", fontsize=11, color='wheat')
             return
         
-        # Group by month and subtype
-        category_expenses = category_expenses.copy()
-        category_expenses['month'] = category_expenses['date'].dt.to_period('M')
+        # Sort by date
+        category_expenses = category_expenses.sort_values('date').copy()
         
-        monthly_subtypes = category_expenses.groupby(['month', 'subtype'])['amount'].sum().unstack(fill_value=0)
+        # Get unique subtypes
+        subtypes = category_expenses['subtype'].dropna().unique()
         
-        if monthly_subtypes.empty:
-            self.ax_subtype_trend.text(0.5, 0.5, "No monthly data available", 
+        if len(subtypes) == 0:
+            self.ax_subtype_trend.text(0.5, 0.5, "No subtype data available", 
                                       ha="center", va="center", fontsize=11, color='wheat')
             return
         
-        # Convert period index to timestamp for plotting
-        monthly_subtypes.index = monthly_subtypes.index.to_timestamp()
+        # Calculate rolling window size (30 days or 10% of data, whichever is smaller)
+        total_days = (category_expenses['date'].max() - category_expenses['date'].min()).days
+        window_days = min(30, max(7, total_days // 10))
         
-        # Plot each subtype
-        colors = plt.cm.tab10(np.linspace(0, 1, len(monthly_subtypes.columns)))
-        for i, subtype in enumerate(monthly_subtypes.columns):
-            self.ax_subtype_trend.plot(
-                monthly_subtypes.index, 
-                monthly_subtypes[subtype],
-                marker='o',
-                linewidth=2,
-                label=subtype,
-                color=colors[i],
-                alpha=0.8
-            )
+        # Plot each subtype with rolling average
+        colors = plt.cm.tab10(np.linspace(0, 1, len(subtypes)))
+        
+        for i, subtype in enumerate(subtypes):
+            subtype_data = category_expenses[category_expenses['subtype'] == subtype].copy()
+            
+            if subtype_data.empty:
+                continue
+            
+            # Create daily cumulative sum
+            subtype_data = subtype_data.set_index('date')
+            daily_sum = subtype_data['amount'].resample('D').sum().fillna(0)
+            
+            # Calculate rolling average
+            rolling_avg = daily_sum.rolling(window=window_days, min_periods=1, center=True).mean()
+            
+            # Plot only non-zero values for cleaner visualization
+            mask = rolling_avg > 0
+            if mask.sum() > 0:
+                self.ax_subtype_trend.plot(
+                    rolling_avg.index[mask], 
+                    rolling_avg[mask],
+                    linewidth=2.5,
+                    label=subtype,
+                    color=colors[i],
+                    alpha=0.85
+                )
         
         # Styling
         self.ax_subtype_trend.set_title(
-            f"Monthly Spending Trends - {self.selected_category}", 
+            f"Spending Trends (Rolling {window_days}-Day Average) - {self.selected_category}", 
             fontsize=12, 
             fontweight='bold', 
             color='wheat',
             pad=10
         )
-        self.ax_subtype_trend.set_xlabel("Month", fontsize=10, color='wheat')
-        self.ax_subtype_trend.set_ylabel("Amount ($)", fontsize=10, color='wheat')
+        self.ax_subtype_trend.set_xlabel("Date", fontsize=10, color='wheat')
+        self.ax_subtype_trend.set_ylabel("Daily Average ($)", fontsize=10, color='wheat')
         self.ax_subtype_trend.tick_params(colors='white', labelsize=9)
         self.ax_subtype_trend.grid(True, alpha=0.3, linestyle='--', color='gray')
         
         # Rotate x-axis labels
         plt.setp(self.ax_subtype_trend.xaxis.get_majorticklabels(), rotation=45, ha='right')
         
-        # Legend
-        self.ax_subtype_trend.legend(
+        # Legend with wheat colored text
+        legend = self.ax_subtype_trend.legend(
             loc='upper left',
             fontsize=9,
             framealpha=0.9
         )
+        for text in legend.get_texts():
+            text.set_color('wheat')
         
-        self.ax_subtype_trend.get_legend().get_title().set_color('wheat')
-
         # Style spines
         for spine in self.ax_subtype_trend.spines.values():
             spine.set_color('white')
