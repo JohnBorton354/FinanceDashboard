@@ -48,6 +48,22 @@ class CategoryMapper:
         # Create a normalized key from description
         key = self._normalize_description(description)
         
+        # Check if this description already exists with different category/subtype
+        if key in self.mappings:
+            existing = self.mappings[key]
+            # If mapping conflict detected, mark as ambiguous and don't use for prediction
+            if (existing['category'] != category or 
+                existing['subtype'] != subtype or 
+                existing['type'] != transaction_type):
+                self.mappings[key] = {
+                    'category': None,
+                    'subtype': None,
+                    'type': None,
+                    'ambiguous': True,
+                    'original_description': description
+                }
+                return
+        
         # Store the mapping
         self.mappings[key] = {
             'category': category,
@@ -78,29 +94,16 @@ class CategoryMapper:
         # Exact match
         if key in self.mappings:
             mapping = self.mappings[key]
+            # Don't predict if marked as ambiguous
+            if mapping.get('ambiguous'):
+                return None
             if mapping['type'] == transaction_type:
                 return {
                     'category': mapping['category'],
                     'subtype': mapping['subtype']
                 }
         
-        # Partial match - look for similar descriptions
-        for mapped_key, mapping in self.mappings.items():
-            if mapping['type'] == transaction_type:
-                # Check if key words match
-                key_words = set(key.split())
-                mapped_words = set(mapped_key.split())
-                
-                # If significant overlap, use this mapping
-                if key_words and mapped_words:
-                    overlap = len(key_words & mapped_words)
-                    if overlap / len(key_words) > 0.6:  # 60% word overlap
-                        return {
-                            'category': mapping['category'],
-                            'subtype': mapping['subtype'],
-                            'confidence': 'partial'
-                        }
-        
+        # Don't do partial matching - only use exact matches to avoid ambiguity
         return None
     
     def _normalize_description(self, description: str) -> str:
@@ -210,9 +213,8 @@ class ImportTab:
         preview_scrollbar.pack(side='right', fill='y')
         
         # Add tags for color coding
-        self.preview_tree.tag_configure('identified', background="#287c3c")
-        self.preview_tree.tag_configure('unidentified', background="#8d1821")
-        self.preview_tree.tag_configure('partial', background="#9e9d42")
+        self.preview_tree.tag_configure('identified', background="#03310e")
+        self.preview_tree.tag_configure('unidentified', background="#530b0b")
     
     def create_control_buttons(self):
         """Create the control buttons"""
@@ -274,16 +276,9 @@ class ImportTab:
             
             # Validate required columns
             required_columns = {'date', 'type', 'amount', 'description'}
-
-            if len(rows[0].keys()) == 1:
-                available_columns = set(str((rows[0].keys())).split(delimiter=delimiter))
-            else:
-                available_columns = set(rows[0].keys())
-            print(available_columns)
+            available_columns = set(rows[0].keys())
             missing_columns = required_columns - available_columns
             
-            print(missing_columns)
-
             if missing_columns:
                 messagebox.showerror("Error", f"Missing required columns: {', '.join(missing_columns)}")
                 self.import_status_var.set(f"Error: Missing columns - {', '.join(missing_columns)}")
@@ -305,7 +300,10 @@ class ImportTab:
             for i, row in enumerate(rows):
                 try:
                     # Validate and parse date
+
                     date_str = row['date'].strip()
+                    if date_str == '':
+                        continue
                     parsed_date = date_parser.parse_date(date_str)
                     
                     # Validate type
@@ -314,7 +312,11 @@ class ImportTab:
                         raise ValueError(f"Invalid type: {transaction_type}")
                     
                     # Validate amount
-                    amount = float(row['amount'])
+                    try:
+                        amount = float(row['amount'])
+                    except:
+                        continue
+                    
                     if amount <= 0:
                         raise ValueError(f"Amount must be positive: {amount}")
                     
@@ -332,13 +334,8 @@ class ImportTab:
                         if prediction:
                             category = prediction['category']
                             subtype = prediction['subtype']
-                            if prediction.get('confidence') == 'partial':
-                                status = 'Auto (Partial)'
-                                tag = 'partial'
-                                partial_count += 1
-                            else:
-                                status = 'Auto-Identified'
-                                tag = 'identified'
+                            status = 'Auto-Identified'
+                            tag = 'identified'
                             identified_count += 1
                         else:
                             status = 'NEEDS REVIEW'
@@ -366,7 +363,7 @@ class ImportTab:
                     invalid_rows.append(f"Row {i+2}: {str(e)}")
             
             # Display preview
-            for row in valid_rows[:100]:  # Show first 100 rows
+            for row in valid_rows[:1000]:  # Show first 100 rows
                 self.preview_tree.insert('', 'end', 
                     values=(
                         row['date'],
@@ -400,7 +397,7 @@ class ImportTab:
                     error_msg += f"\n... and {len(invalid_rows) - 10} more errors"
                 messagebox.showwarning("Data Validation Warnings", error_msg)
             
-            # Notify about unidentified transactions
+           # Notify about unidentified transactions
             if unidentified_count > 0:
                 messagebox.showinfo("Review Required", 
                     f"{unidentified_count} transactions need manual category assignment.\n\n"
@@ -430,7 +427,7 @@ class ImportTab:
         confirm_msg = f"Import {len(self.csv_preview_data)} transactions?"
         if needs_review > 0:
             confirm_msg += f"\n\nNote: {needs_review} transactions have '???' as category and need review."
-        confirm_msg += "\n\nThis will add to your existing data."
+            confirm_msg += "\n\nUnidentified transactions will not be imported."
         
         if not messagebox.askyesno("Confirm Import", confirm_msg):
             return
@@ -439,6 +436,13 @@ class ImportTab:
             # Convert preview data to transaction format
             transactions_to_import = []
             for row in self.csv_preview_data:
+
+                if row['category'] == "???": 
+                    continue
+                try:
+                    row['amount'] = float(row['amount'])
+                except:
+                    continue
                 transaction = {
                     "date": row['date'],
                     "type": row['type'],
@@ -479,11 +483,11 @@ class ImportTab:
             messagebox.showinfo("No Unidentified Transactions", 
                 "All transactions have been identified!\nNo export needed.")
             return
-        
+        csv_file = self.csv_file_var.get().strip()
         filename = filedialog.asksaveasfilename(
             title="Save Unidentified Transactions",
             defaultextension=".csv",
-            initialfile=f"unidentified_transactions_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+            initialfile=f"{csv_file}_unidentifiedTransactions.csv",
             filetypes=[("CSV files", "*.csv"), ("All files", "*.*")]
         )
         

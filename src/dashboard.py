@@ -40,13 +40,13 @@ class FinanceDashboard:
 
         style = ttk.Style()
         style.configure("TNotebook.Tab", 
-                background="lightblue",  # Background color of tabs
-                foreground="black",      # Text color of tabs
+                background="#426CA3",  # Background color of tabs
+                foreground="#BABCCF",      # Text color of tabs
                 font=("Arial", 12))      # Font for tab text
         
         style.map("TNotebook.Tab", 
-          background=[("selected", "blue")],  # Background color of the selected tab
-          foreground=[("selected", "white")]) # Text color of the selected tab
+          background=[("selected", "#17238F")],  # Background color of the selected tab
+          foreground=[("selected", "#c6c9db")]) # Text color of the selected tab
         
         # Initialize tabs
         self.home_tab = HomeTab(self.sidebook, self.data_manager)
@@ -64,6 +64,7 @@ class FinanceDashboard:
         try:
             self.input_tab.update_display()
             self.analysis_tab.update_display()
-            #self.visualization_tab.update_display()
+            self.visualization_tab.update_all_visualizations()
+            self.home_tab.update_dashboard()
         except Exception as e:
             print(f"Error refreshing tabs: {e}")

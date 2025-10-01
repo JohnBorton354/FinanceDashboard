@@ -90,36 +90,29 @@ class VisualizationTab:
         style = ttk.Style()
         style.configure('Dark.TFrame', background='#333333')
 
-        # Tab 1: Flow (Enhanced Sankey) - moved to first position
+        # Tab 1: Flow (Enhanced Sankey)
         sankey_frame = ttk.Frame(self.viz_notebook, style='Dark.TFrame')
         self.viz_notebook.add(sankey_frame, text="Flow")
         self.sankey_fig, self.ax_sankey = plt.subplots(1, 1, figsize=(14, 10))
         self.sankey_canvas = FigureCanvasTkAgg(self.sankey_fig, sankey_frame)
         self.sankey_canvas.get_tk_widget().pack(fill='both', expand=True)
 
-        # Tab 2: Trends
-        trends_frame = ttk.Frame(self.viz_notebook)
-        self.viz_notebook.add(trends_frame, text="Trends")
-        self.trends_fig, (self.ax_income_expense, self.ax_balance) = plt.subplots(2, 1, figsize=(12, 10))
-        self.trends_canvas = FigureCanvasTkAgg(self.trends_fig, trends_frame)
-        self.trends_canvas.get_tk_widget().pack(fill='both', expand=True)
-
-        # Tab 3: Categories
+        # Tab 2: Categories (with subtype breakdown)
         cat_frame = ttk.Frame(self.viz_notebook)
         self.viz_notebook.add(cat_frame, text="Categories")
-        self.cat_fig, (self.ax_donut, self.ax_subtype) = plt.subplots(1, 2, figsize=(14, 7))
+        
+        # Create 2x2 grid for category visualizations
+        self.cat_fig = plt.figure(figsize=(16, 12))
+        gs = self.cat_fig.add_gridspec(2, 2, hspace=0.2, wspace=1)
+        self.ax_donut = self.cat_fig.add_subplot(gs[0, :])
+        self.ax_subtype = self.cat_fig.add_subplot(gs[1, 0])
+        self.ax_subtype_trend = self.cat_fig.add_subplot(gs[1, 1])
+        
         self.cat_canvas = FigureCanvasTkAgg(self.cat_fig, cat_frame)
         self.cat_canvas.get_tk_widget().pack(fill='both', expand=True)
         
         # Connect click event for interactive pie chart
         self.cat_fig.canvas.mpl_connect('button_press_event', self._on_pie_click)
-
-        # Tab 4: Analysis
-        analysis_frame = ttk.Frame(self.viz_notebook)
-        self.viz_notebook.add(analysis_frame, text="Analysis")
-        self.analysis_fig, self.ax_dayofweek = plt.subplots(1, 1, figsize=(10, 6))
-        self.analysis_canvas = FigureCanvasTkAgg(self.analysis_fig, analysis_frame)
-        self.analysis_canvas.get_tk_widget().pack(fill='both', expand=True)
 
     # ---------------- UPDATE ---------------- #
     def update_all_visualizations(self):
@@ -135,14 +128,10 @@ class VisualizationTab:
         self._refresh_category_menus(df)
 
         # Update plots
-        self._update_trends(df)
         self._update_categories(df)
-        self._update_analysis(df)
         self._update_sankey(df)
 
-        self.trends_canvas.draw()
         self.cat_canvas.draw()
-        self.analysis_canvas.draw()
         self.sankey_canvas.draw()
 
     def _get_filtered_data(self):
@@ -168,46 +157,23 @@ class VisualizationTab:
 
         return df
 
-    # ---------------- TRENDS ---------------- #
-    def _update_trends(self, df):
-        self.ax_income_expense.clear()
-        self.ax_balance.clear()
-
-        self.trends_fig.patch.set_facecolor("#1e1e1e")
-        self.ax_income_expense.set_facecolor("#1e1e1e")
-        self.ax_balance.set_facecolor("#471e1e")
-
-        monthly = df.groupby([df["date"].dt.to_period("M"), "type"])["amount"].sum().unstack(fill_value=0)
-        monthly.index = monthly.index.to_timestamp()
-
-        # Income vs Expenses
-        monthly.plot(ax=self.ax_income_expense, marker="o")
-        self.ax_income_expense.set_title("Monthly Income vs Expenses")
-        self.ax_income_expense.set_ylabel("Amount")
-
-        # Running Balance
-        balance = df.groupby("date").apply(
-            lambda x: x.apply(lambda row: row["amount"] if row["type"] == "Income" else -row["amount"], axis=1).sum()
-        ).cumsum()
-        balance.plot(ax=self.ax_balance, color="blue")
-        self.ax_balance.set_title("Running Balance")
-        self.ax_balance.set_ylabel("Balance")
-
     # ---------------- CATEGORIES (INTERACTIVE) ---------------- #
     def _update_categories(self, df):
         self.ax_donut.clear()
         self.ax_subtype.clear()
+        self.ax_subtype_trend.clear()
 
         # Dark background
         self.cat_fig.patch.set_facecolor("#1e1e1e")
         self.ax_donut.set_facecolor("#1e1e1e")
         self.ax_subtype.set_facecolor("#1e1e1e")
-
+        self.ax_subtype_trend.set_facecolor("#1e1e1e")
 
         expenses = df[df["type"] == "Expense"]
         if expenses.empty:
             self.ax_donut.text(0.5, 0.5, "No expenses data", ha="center", va="center")
             self.ax_subtype.text(0.5, 0.5, "No expenses data", ha="center", va="center")
+            self.ax_subtype_trend.text(0.5, 0.5, "No expenses data", ha="center", va="center")
             return
 
         # First pie chart - Categories with <1% combined into "Other"
@@ -221,32 +187,53 @@ class VisualizationTab:
         # Combine small categories into "Other"
         if not small_categories.empty:
             main_categories = main_categories.copy()
-            main_categories["Other (<1%)"] = small_categories.sum()
+            main_categories["Other"] = small_categories.sum()
         
         main_categories = main_categories.sort_values(ascending=False)
         
         # Create donut chart with better colors
         colors = plt.cm.Set3(np.linspace(0, 1, len(main_categories)))
+        
+        # Use autopct with function to only show percentages >= 5%
+        def autopct_format(pct):
+            return f'{pct:.1f}%' if pct >= 2.5 else ''
+        
         wedges, texts, autotexts = self.ax_donut.pie(
             main_categories, 
-            labels=main_categories.index,
-            autopct='%1.1f%%', 
+            labels=None,  # Don't show labels on pie
+            autopct=autopct_format, 
             startangle=90, 
             pctdistance=0.85,
             colors=colors,
-            textprops={'fontsize': 10}
+            textprops={'fontsize': 9}
         )
         
-        # Make percentage text bold and white
+        # Make percentage text bold and black
         for autotext in autotexts:
-            autotext.set_color('white')
+            autotext.set_color('black')
             autotext.set_fontweight('bold')
             autotext.set_fontsize(9)
         
+        # Add center circle for donut effect
         centre_circle = plt.Circle((0, 0), 0.70, fc="white")
         self.ax_donut.add_artist(centre_circle)
+        
+        # Create legend with better positioning
+        legend_labels = [f'{cat}: ${amt:,.0f}' for cat, amt in main_categories.items()]
+
+        self.ax_donut.legend(
+            wedges, 
+            legend_labels,
+            title="Categories",
+            loc="center left",
+            bbox_to_anchor=(1, 0, 0.5, 1),
+            fontsize=9,
+            title_fontsize=10,
+            labelcolor="wheat"
+        )
+        self.ax_donut.get_legend().get_title().set_color('wheat')
         self.ax_donut.set_title("Expenses by Category\n(Click to view subtypes)", 
-                               fontsize=12, fontweight='bold',color = 'wheat')
+                               fontsize=12, fontweight='bold', color='wheat', pad=10)
         
         # Store category data for click handling
         self.category_wedges = wedges
@@ -277,44 +264,140 @@ class VisualizationTab:
                     colors2 = plt.cm.Pastel1(np.linspace(0, 1, len(main_subtypes)))
                     wedges2, texts2, autotexts2 = self.ax_subtype.pie(
                         main_subtypes,
-                        labels=main_subtypes.index,
-                        autopct='%1.1f%%',
+                        labels=None,
+                        autopct=autopct_format,
                         startangle=90,
                         pctdistance=0.85,
                         colors=colors2,
-                        textprops={'fontsize': 10}
+                        textprops={'fontsize': 9}
                     )
                     
-                    # Make percentage text bold and white
+                    # Make percentage text bold and black
                     for autotext in autotexts2:
-                        autotext.set_color('white')
+                        autotext.set_color('black')
                         autotext.set_fontweight('bold')
                         autotext.set_fontsize(9)
                     
+                    # Add center circle
                     centre_circle2 = plt.Circle((0, 0), 0.70, fc="white")
                     self.ax_subtype.add_artist(centre_circle2)
+                    
+                    # Create legend for subtypes
+                    legend_labels2 = [f'{sub}: ${amt:,.0f}' for sub, amt in main_subtypes.items()]
+
+                    self.ax_subtype.legend(
+                        wedges2,
+                        legend_labels2,
+                        title="Subtypes",
+                        loc="center left",
+                        bbox_to_anchor=(1, 0, 0.5, 1),
+                        fontsize=9,
+                        title_fontsize=10,
+                        labelcolor="wheat"
+                    )
+                    
+                    self.ax_subtype.get_legend().get_title().set_color('wheat')
+
                     self.ax_subtype.set_title(f"Subtypes - {self.selected_category}\n${subtype_total:,.2f}", 
-                                             fontsize=12, fontweight='bold')
+                                             fontsize=12, fontweight='bold', color='wheat', pad=10)
+                    
+                    # Update trend chart
+                    self._update_subtype_trend(category_expenses)
                 else:
                     self.ax_subtype.text(0.5, 0.5, "No subtype data available", 
-                                        ha="center", va="center", fontsize=11)
+                                        ha="center", va="center", fontsize=11, color='wheat')
                     self.ax_subtype.set_title(f"Subtypes - {self.selected_category}", 
-                                             fontsize=12, fontweight='bold')
+                                             fontsize=12, fontweight='bold', color='wheat')
+                    self.ax_subtype_trend.text(0.5, 0.5, "No subtype data available", 
+                                              ha="center", va="center", fontsize=11, color='wheat')
             else:
                 self.ax_subtype.text(0.5, 0.5, "No subtype data available", 
-                                    ha="center", va="center", fontsize=11)
+                                    ha="center", va="center", fontsize=11, color='wheat')
                 self.ax_subtype.set_title(f"Subtypes - {self.selected_category}", 
-                                         fontsize=12, fontweight='bold')
+                                         fontsize=12, fontweight='bold', color='wheat')
+                self.ax_subtype_trend.text(0.5, 0.5, "No subtype data available", 
+                                          ha="center", va="center", fontsize=11, color='wheat')
         else:
             # Show instruction message
-            self.ax_subtype.text(0.5, 0.5, "👈 Click a category\nto view subtypes", 
+            self.ax_subtype.text(0.5, 0.5, "<- Click a category\nto view subtypes", 
                         ha="center", va="center", fontsize=14, color="wheat", style='italic')
-            self.ax_subtype.set_title("Subtype Breakdown", fontsize=12, fontweight='bold')
+            self.ax_subtype.set_title("Subtype Breakdown", fontsize=12, fontweight='bold', color='wheat')
+            
+            self.ax_subtype_trend.text(0.5, 0.5, "Select a category to view trends", 
+                        ha="center", va="center", fontsize=14, color="wheat", style='italic')
+            self.ax_subtype_trend.set_title("Subtype Trends Over Time", fontsize=12, fontweight='bold', color='wheat')
         
         # Add total at bottom of category chart
         self.ax_donut.text(0, -1.3, f"Total Expenses: ${total_amount:,.2f}", 
                           ha='center', fontsize=10, fontweight='bold',
                           bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
+
+    def _update_subtype_trend(self, category_expenses):
+        """Create a trend chart for subtypes of the selected category"""
+        self.ax_subtype_trend.clear()
+        self.ax_subtype_trend.set_facecolor("#1e1e1e")
+        
+        if category_expenses.empty or "subtype" not in category_expenses.columns:
+            self.ax_subtype_trend.text(0.5, 0.5, "No data available", 
+                                      ha="center", va="center", fontsize=11, color='wheat')
+            return
+        
+        # Group by month and subtype
+        category_expenses = category_expenses.copy()
+        category_expenses['month'] = category_expenses['date'].dt.to_period('M')
+        
+        monthly_subtypes = category_expenses.groupby(['month', 'subtype'])['amount'].sum().unstack(fill_value=0)
+        
+        if monthly_subtypes.empty:
+            self.ax_subtype_trend.text(0.5, 0.5, "No monthly data available", 
+                                      ha="center", va="center", fontsize=11, color='wheat')
+            return
+        
+        # Convert period index to timestamp for plotting
+        monthly_subtypes.index = monthly_subtypes.index.to_timestamp()
+        
+        # Plot each subtype
+        colors = plt.cm.tab10(np.linspace(0, 1, len(monthly_subtypes.columns)))
+        for i, subtype in enumerate(monthly_subtypes.columns):
+            self.ax_subtype_trend.plot(
+                monthly_subtypes.index, 
+                monthly_subtypes[subtype],
+                marker='o',
+                linewidth=2,
+                label=subtype,
+                color=colors[i],
+                alpha=0.8
+            )
+        
+        # Styling
+        self.ax_subtype_trend.set_title(
+            f"Monthly Spending Trends - {self.selected_category}", 
+            fontsize=12, 
+            fontweight='bold', 
+            color='wheat',
+            pad=10
+        )
+        self.ax_subtype_trend.set_xlabel("Month", fontsize=10, color='wheat')
+        self.ax_subtype_trend.set_ylabel("Amount ($)", fontsize=10, color='wheat')
+        self.ax_subtype_trend.tick_params(colors='white', labelsize=9)
+        self.ax_subtype_trend.grid(True, alpha=0.3, linestyle='--', color='gray')
+        
+        # Rotate x-axis labels
+        plt.setp(self.ax_subtype_trend.xaxis.get_majorticklabels(), rotation=45, ha='right')
+        
+        # Legend
+        self.ax_subtype_trend.legend(
+            loc='upper left',
+            fontsize=9,
+            framealpha=0.9
+        )
+        
+        self.ax_subtype_trend.get_legend().get_title().set_color('wheat')
+
+        # Style spines
+        for spine in self.ax_subtype_trend.spines.values():
+            spine.set_color('white')
+            spine.set_linewidth(0.5)
 
     def _on_pie_click(self, event):
         """Handle clicks on the category pie chart"""
@@ -338,72 +421,24 @@ class VisualizationTab:
                 self.cat_canvas.draw()
                 break
 
-    # ---------------- ANALYSIS ---------------- #
-    def _update_analysis(self, df):
-        self.ax_dayofweek.clear()
-
-        
-        self.ax_dayofweek.patch.set_facecolor("#1e1e1e")  # figure background
-        self.ax_dayofweek.set_facecolor("#1e1e1e")         # axis background
-        
-        if df.empty:
-            self.ax_dayofweek.text(0.5, 0.5, "No data available", ha="center", va="center")
-            return
-        
-        df = df.copy()
-        df["day"] = df["date"].dt.day_name()
-        
-        # Determine grouping based on breakdown toggle
-        show_subtypes = self.breakdown_var.get()
-        
-        if show_subtypes and "subtype" in df.columns:
-            # Create category-subtype labels
-            df["group"] = df["category"] + " - " + df["subtype"].fillna("Other")
-            
-            # Limit to top 10 groups for readability
-            top_groups = df.groupby("group")["amount"].sum().nlargest(10).index
-            df_filtered = df[df["group"].isin(top_groups)]
-            
-            sns.boxplot(data=df_filtered, x="day", y="amount", hue="group", ax=self.ax_dayofweek)
-            self.ax_dayofweek.set_title("Spending by Day of Week (Top 10 Subtypes)")
-            self.ax_dayofweek.legend(title="Category - Subtype", bbox_to_anchor=(1.05, 1), 
-                                    loc='upper left', fontsize=8)
-        else:
-            # Show by category
-            sns.boxplot(data=df, x="day", y="amount", hue="category", ax=self.ax_dayofweek)
-            self.ax_dayofweek.set_title("Spending by Day of Week (by Category)")
-            self.ax_dayofweek.legend(title="Category", bbox_to_anchor=(1.05, 1), 
-                                    loc='upper left', fontsize=9)
-        
-        self.ax_dayofweek.tick_params(axis="x", rotation=45)
-        self.ax_dayofweek.set_xlabel("Day of Week")
-        self.ax_dayofweek.set_ylabel("Amount")
-
     # ---------------- ENHANCED SANKEY DIAGRAM ---------------- #
     def _update_sankey(self, df):
         self.ax_sankey.clear()
 
-        self.sankey_fig.patch.set_facecolor("#1e1e1e")  # figure background
-        self.ax_sankey.set_facecolor("#1e1e1e")         # axis background
+        self.sankey_fig.patch.set_facecolor("#1e1e1e")
+        self.ax_sankey.set_facecolor("#1e1e1e")
 
         income = df[df["type"] == "Income"].groupby("category")["amount"].sum().sort_values(ascending=True)
         expense = df[df["type"] == "Expense"].groupby("category")["amount"].sum().sort_values(ascending=True)
 
         if income.empty or expense.empty:
-            self.ax_sankey.text(0.5, 0.5, "Need income and expense data", ha="center", va="center")
+            self.ax_sankey.text(0.5, 0.5, "Need income and expense data", ha="center", va="center", color='wheat')
             return
 
         # Calculate totals and proportions
         total_income = income.sum()
         total_expense = expense.sum()
-
-        # if total_expense > total_income:
-        #     income.loc[len(income)] = {"Debt", total_expense-total_income}
-        # elif total_income > total_expense:
-        #     expense.loc[len(expense)] = {"Savings",total_income-total_expense}
         
-        # print(income)
-        # print(expense)
         # Add small offset to prevent zero-height boxes
         evener = 0.05
         
@@ -554,7 +589,7 @@ class VisualizationTab:
         summary_text = f"Total Income: ${total_income:,.2f}\nTotal Expenses: ${total_expense:,.2f}\nNet: ${net_flow:,.2f}"
         
         self.ax_sankey.text(
-            0.5, 0,
+            0.5, 0.05,
             summary_text,
             ha='center', va='bottom',
             fontsize=12,
@@ -573,14 +608,12 @@ class VisualizationTab:
 
     # ---------------- UTILITIES ---------------- #
     def _clear_charts(self):
-        for ax in [self.ax_income_expense, self.ax_balance, self.ax_donut,
-                   self.ax_subtype, self.ax_dayofweek, self.ax_sankey]:
+        for ax in [self.ax_donut, self.ax_subtype, self.ax_subtype_trend, self.ax_sankey]:
             ax.clear()
-            ax.text(0.5, 0.5, "No data available", ha="center", va="center")
+            ax.set_facecolor("#1e1e1e")
+            ax.text(0.5, 0.5, "No data available", ha="center", va="center", color='wheat')
 
-        self.trends_canvas.draw()
         self.cat_canvas.draw()
-        self.analysis_canvas.draw()
         self.sankey_canvas.draw()
 
     def export_pdf(self):
@@ -597,9 +630,7 @@ class VisualizationTab:
         try:
             with PdfPages(file_path) as pdf:
                 self.sankey_fig.savefig(pdf, bbox_inches="tight")
-                self.trends_fig.savefig(pdf, bbox_inches="tight")
                 self.cat_fig.savefig(pdf, bbox_inches="tight")
-                self.analysis_fig.savefig(pdf, bbox_inches="tight")
             messagebox.showinfo("Export Successful", f"Charts exported to {file_path}")
         except Exception as e:
             messagebox.showerror("Export Failed", str(e))
