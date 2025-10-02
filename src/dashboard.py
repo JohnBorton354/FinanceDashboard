@@ -16,7 +16,7 @@ from import_tab import ImportTab
 from analysis_tab import AnalysisTab
 from visualization_tab import VisualizationTab
 from home_tab import HomeTab
-
+from asset_tab import AssetTab
 
 class FinanceDashboard:
     """Main dashboard application class"""
@@ -52,6 +52,7 @@ class FinanceDashboard:
         self.home_tab = HomeTab(self.sidebook, self.data_manager)
         self.visualization_tab = VisualizationTab(self.sidebook, self.data_manager)
         self.analysis_tab = AnalysisTab(self.sidebook, self.data_manager)
+       # self.asset_tab = AssetTab(self.sidebook, self.data_manager)
         self.import_tab = ImportTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.input_tab = InputTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
 
@@ -66,5 +67,6 @@ class FinanceDashboard:
             self.analysis_tab.update_display()
             self.visualization_tab.update_all_visualizations()
             self.home_tab.update_dashboard()
+          #  self.asset_tab.update_display()
         except Exception as e:
             print(f"Error refreshing tabs: {e}")
