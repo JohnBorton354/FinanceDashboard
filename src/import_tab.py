@@ -1,6 +1,7 @@
 """
 Import Tab
 Handles CSV import functionality with date parsing, validation, and intelligent category mapping.
+Now includes inline editing of categories and subtypes.
 """
 
 import tkinter as tk
@@ -40,7 +41,7 @@ class CategoryMapper:
         except Exception as e:
             print(f"Error saving mappings: {e}")
     
-    def learn_from_transaction(self, description: str, category: str, subtype: str, transaction_type: str):
+    def learn_from_transaction(self, description: str, category: str, subtype: str, transaction_type: str, single = True):
         """Learn category/subtype mapping from a transaction"""
         if not description:
             return
@@ -49,20 +50,22 @@ class CategoryMapper:
         key = self._normalize_description(description)
         
         # Check if this description already exists with different category/subtype
-        if key in self.mappings:
-            existing = self.mappings[key]
-            # If mapping conflict detected, mark as ambiguous and don't use for prediction
-            if (existing['category'] != category or 
-                existing['subtype'] != subtype or 
-                existing['type'] != transaction_type):
-                self.mappings[key] = {
-                    'category': None,
-                    'subtype': None,
-                    'type': None,
-                    'ambiguous': True,
-                    'original_description': description
-                }
-                return
+        # if key in self.mappings:
+        #     existing = self.mappings[key]
+        #     # If mapping conflict detected, mark as ambiguous and don't use for prediction
+        #     print("prev: {}, {}, {}".format(existing['category'], existing['subtype'], existing['type']))
+        #     print("post: {}, {}, {}".format(category, subtype, transaction_type))
+        #     if (existing['category'] != category or 
+        #         existing['subtype'] != subtype or 
+        #         existing['type'] != transaction_type):
+        #         self.mappings[key] = {
+        #             'category': None,
+        #             'subtype': None,
+        #             'type': None,
+        #             'ambiguous': True,
+        #             'original_description': description
+        #         }
+        #         return
         
         # Store the mapping
         self.mappings[key] = {
@@ -71,8 +74,10 @@ class CategoryMapper:
             'type': transaction_type,
             'original_description': description
         }
+        if single:
+            self.save_mappings()
     
-    def learn_from_transactions(self, transactions: List[Dict]):
+    def learn_from_transactions(self, transactions: List[Dict], single = False):
         """Learn from multiple transactions"""
         for txn in transactions:
             if txn.get('description') and txn.get('category'):
@@ -117,7 +122,7 @@ class CategoryMapper:
 
 
 class ImportTab:
-    """Handles CSV import interface with intelligent category mapping"""
+    """Handles CSV import interface with intelligent category mapping and inline editing"""
     
     def __init__(self, parent_notebook, data_manager, refresh_callback: Callable):
         self.parent_notebook = parent_notebook
@@ -167,6 +172,7 @@ class ImportTab:
 • Date formats supported: YYYY-MM-DD or MM/DD/YYYY (e.g., 2024-01-15 or 01/15/2024)
 • Type: "Income" or "Expense"
 • Amount: Positive numbers only
+• Double-click any transaction to edit category/subtype before importing
 • Unidentified transactions will be exported to a separate CSV for manual review"""
         
         ttk.Label(instructions_frame, text=instructions, justify='left', font=('Courier', 9)).pack(anchor='w')
@@ -182,7 +188,7 @@ class ImportTab:
     
     def create_preview_section(self):
         """Create the preview section"""
-        preview_frame = ttk.LabelFrame(self.frame, text="CSV Preview", padding="10")
+        preview_frame = ttk.LabelFrame(self.frame, text="CSV Preview (Double-click to edit)", padding="10")
         preview_frame.pack(fill='both', expand=True, padx=5, pady=2)
         
         # Create preview treeview
@@ -215,6 +221,10 @@ class ImportTab:
         # Add tags for color coding
         self.preview_tree.tag_configure('identified', background="#03310e")
         self.preview_tree.tag_configure('unidentified', background="#530b0b")
+        self.preview_tree.tag_configure('edited', background="#1a3a52")
+        
+        # Bind double-click event
+        self.preview_tree.bind('<Double-1>', self._on_double_click)
     
     def create_control_buttons(self):
         """Create the control buttons"""
@@ -226,10 +236,181 @@ class ImportTab:
         button_frame = ttk.Frame(control_frame)
         button_frame.pack(side='right', padx=10)
         
+        ttk.Button(button_frame, text="Save Mappings", command=self.save_mappings).pack(side='left', padx=5)
         ttk.Button(button_frame, text="Import All", command=self.import_csv_data).pack(side='left', padx=5)
         ttk.Button(button_frame, text="Export Unidentified", command=self.export_unidentified).pack(side='left', padx=5)
         ttk.Button(button_frame, text="Clear Preview", command=self.clear_preview).pack(side='left', padx=5)
-        ttk.Button(button_frame, text="Export Template", command=self.export_csv_template).pack(side='left', padx=5)
+        ttk.Button(button_frame, text="Clear All Data", command = self.delete_transactions).pack(side='left', padx=5)
+       # ttk.Button(button_frame, text="Export Template", command=self.data_manager.export_csv_template).pack(side='left', padx=5)
+    
+    def delete_transactions(self):
+        if not messagebox.askyesno("Confirm Deletion", "This cannot be undone"):
+            return
+    
+        self.data_manager.delete_transactions()
+        self.refresh_callback()
+
+    def _on_double_click(self, event):
+        """Handle double-click to edit category/subtype"""
+        item = self.preview_tree.selection()
+        if not item:
+            return
+        
+        item_id = item[0]
+        values = self.preview_tree.item(item_id, 'values')
+        
+        # Find corresponding data row
+        for row in self.csv_preview_data:
+            if (row['date'] == values[0] and 
+                row['description'] == values[5] and 
+                row['amount'] == values[4]):
+                self._show_edit_dialog(item_id, row)
+                break
+    
+    def _show_edit_dialog(self, item_id, row_data):
+        """Show dialog to edit category and subtype"""
+        dialog = tk.Toplevel(self.frame)
+        dialog.title("Edit Transaction Category")
+        dialog.geometry("450x300")
+        dialog.transient(self.frame)
+        dialog.grab_set()
+
+        # Description (read-only)
+        ttk.Label(dialog, text="Description:").grid(row=0, column=0, sticky='w', padx=10, pady=5)
+        desc_label = ttk.Label(dialog, text=row_data['description'], wraplength=320)
+        desc_label.grid(row=0, column=1, sticky='w', padx=10, pady=5)
+        
+        # Amount (read-only)
+        ttk.Label(dialog, text="Amount:").grid(row=1, column=0, sticky='w', padx=10, pady=5)
+        ttk.Label(dialog, text=f"${row_data['amount']}").grid(row=1, column=1, sticky='w', padx=10, pady=5)
+        
+        # Type
+        ttk.Label(dialog, text="Type:").grid(row=2, column=0, sticky='w', padx=10, pady=5)
+        type_var = tk.StringVar(value=row_data['type'])
+        type_combo = ttk.Combobox(dialog, textvariable=type_var, 
+                                  values=['Income', 'Expense'], state='readonly', width=28)
+        
+
+
+        type_combo.grid(row=2, column=1, sticky='w', padx=10, pady=5)
+        
+        # Category
+        ttk.Label(dialog, text="Category:").grid(row=3, column=0, sticky='w', padx=10, pady=5)
+        category_var = tk.StringVar(value=row_data['category'] if row_data['category'] != '???' else '')
+        
+        # Get existing categories
+        existing_categories = self.data_manager.getCategories(type_var.get())
+        
+        category_combo = ttk.Combobox(dialog, textvariable=category_var, 
+                                      values=existing_categories, width=28)
+        
+
+        category_combo.grid(row=3, column=1, sticky='w', padx=10, pady=5)
+        
+        # Subtype
+        ttk.Label(dialog, text="Subtype:").grid(row=4, column=0, sticky='w', padx=10, pady=5)
+        subtype_var = tk.StringVar(value=row_data['subtype'])
+
+        if category_var.get != "":
+            subtype_options = self.data_manager.getSubtypes(type_var.get(), category_var.get())
+        else:
+            subtype_options = []
+
+        subtype_combo = ttk.Combobox(dialog, textvariable=subtype_var, values = subtype_options, width=31)
+        subtype_combo.grid(row=4, column=1, sticky='w', padx=10, pady=5)
+
+        def updateCategoryOptions(event):
+            category_combo.config(values=self.data_manager.getCategories(type_combo.get()))
+            category_combo.set('') # Clear second combo
+        def updateSubTypeOptions(event): 
+            subtype_combo.config(values=self.data_manager.getSubtypes(type_combo.get(), category_combo.get()))
+            subtype_combo.set('') # Clear second combo
+
+        type_combo.bind("<<ComboboxSelected>>", updateCategoryOptions)
+        category_combo.bind("<<ComboboxSelected>>", updateSubTypeOptions)
+        
+        # Save mapping checkbox
+        save_mapping_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(dialog, text="Remember this mapping for similar transactions",
+                       variable=save_mapping_var).grid(row=5, column=0, columnspan=2, 
+                                                       padx=10, pady=10)
+        
+
+
+
+        def save_edit():
+            new_type = type_var.get()
+            new_category = category_var.get().strip()
+            new_subtype = subtype_var.get().strip()
+            
+            if not new_category:
+                messagebox.showwarning("Missing Category", "Please enter a category.")
+                return
+            
+            # Update row data
+            row_data['type'] = new_type
+            row_data['category'] = new_category
+            row_data['subtype'] = new_subtype
+            row_data['status'] = 'Edited'
+            row_data['tag'] = 'edited'
+            row_data['needs_review'] = False
+            
+            # Update tree view
+            self.preview_tree.item(item_id, values=(
+                row_data['date'],
+                row_data['type'],
+                row_data['category'],
+                row_data['subtype'],
+                row_data['amount'],
+                row_data['description'],
+                row_data['status']
+            ), tags=(row_data['tag'],))
+            
+            # Save mapping if requested
+            if save_mapping_var.get():
+                self.category_mapper.learn_from_transaction(
+                    row_data['description'],
+                    new_category,
+                    new_subtype,
+                    new_type
+                )
+            
+            # Update counters
+            self._update_status_counts()
+            self.preview_csv(alert=False)
+            
+            dialog.destroy()
+        
+        # Buttons
+        button_frame = ttk.Frame(dialog)
+        button_frame.grid(row=6, column=0, columnspan=2, pady=10)
+        
+        ttk.Button(button_frame, text="Save", command=save_edit).pack(side=tk.LEFT, padx=5)
+        ttk.Button(button_frame, text="Cancel", command=dialog.destroy).pack(side=tk.LEFT, padx=5)
+        
+        # Center dialog
+        dialog.update_idletasks()
+        x = (dialog.winfo_screenwidth() // 2) - (dialog.winfo_width() // 2)
+        y = (dialog.winfo_screenheight() // 2) - (dialog.winfo_height() // 2)
+        dialog.geometry(f"+{x}+{y}")
+    
+    def _update_status_counts(self):
+        """Update status bar with current counts"""
+        total = len(self.csv_preview_data)
+        needs_review = sum(1 for row in self.csv_preview_data if row['needs_review'])
+        auto_id = sum(1 for row in self.csv_preview_data if row['status'] == 'Auto-Identified')
+        edited = sum(1 for row in self.csv_preview_data if row['status'] == 'Edited')
+        
+        status_msg = f"Total: {total} | Auto-ID: {auto_id} | Edited: {edited} | Review: {needs_review}"
+        self.import_status_var.set(status_msg)
+        
+        # Update unidentified rows list
+        self.unidentified_rows = [row for row in self.csv_preview_data if row['needs_review']]
+    
+    def save_mappings(self):
+        """Save current category mappings"""
+        self.category_mapper.save_mappings()
+        messagebox.showinfo("Mappings Saved", "Category mappings have been saved successfully!")
     
     def browse_csv_file(self):
         """Browse for CSV file"""
@@ -241,7 +422,7 @@ class ImportTab:
             self.csv_file_var.set(filename)
             self.preview_csv()
     
-    def preview_csv(self):
+    def preview_csv(self, alert = True):
         """Preview the selected CSV file with intelligent category mapping"""
         csv_file = self.csv_file_var.get().strip()
         if not csv_file:
@@ -293,14 +474,12 @@ class ImportTab:
             invalid_rows = []
             identified_count = 0
             unidentified_count = 0
-            partial_count = 0
             
             date_parser = DateParser()
             
             for i, row in enumerate(rows):
                 try:
                     # Validate and parse date
-
                     date_str = row['date'].strip()
                     if date_str == '':
                         continue
@@ -363,7 +542,7 @@ class ImportTab:
                     invalid_rows.append(f"Row {i+2}: {str(e)}")
             
             # Display preview
-            for row in valid_rows[:1000]:  # Show first 100 rows
+            for row in valid_rows[:1000]:  # Show first 1000 rows
                 self.preview_tree.insert('', 'end', 
                     values=(
                         row['date'],
@@ -377,18 +556,12 @@ class ImportTab:
                     tags=(row['tag'],)
                 )
             
-            # Update status
-            status_msg = f"Valid: {len(valid_rows)} | Auto-ID: {identified_count} | Review: {unidentified_count}"
-            if len(rows) > 100:
-                status_msg += f" (showing first 100)"
-            if invalid_rows:
-                status_msg += f" | Errors: {len(invalid_rows)}"
-                
-            self.import_status_var.set(status_msg)
-            
             # Store valid rows for import
             self.csv_preview_data = valid_rows
             self.unidentified_rows = [row for row in valid_rows if row['needs_review']]
+            
+            # Update status
+            self._update_status_counts()
             
             # Show errors if any
             if invalid_rows:
@@ -397,11 +570,11 @@ class ImportTab:
                     error_msg += f"\n... and {len(invalid_rows) - 10} more errors"
                 messagebox.showwarning("Data Validation Warnings", error_msg)
             
-           # Notify about unidentified transactions
-            if unidentified_count > 0:
+            # Notify about unidentified transactions
+            if unidentified_count > 0 and alert:
                 messagebox.showinfo("Review Required", 
                     f"{unidentified_count} transactions need manual category assignment.\n\n"
-                    f"Click 'Export Unidentified' to save them for review.")
+                    f"Double-click any row to edit, or click 'Export Unidentified' to save for review.")
         
         except Exception as e:
             messagebox.showerror("Error", f"Failed to read CSV file: {str(e)}")
@@ -436,7 +609,6 @@ class ImportTab:
             # Convert preview data to transaction format
             transactions_to_import = []
             for row in self.csv_preview_data:
-
                 if row['category'] == "???": 
                     continue
                 try:
@@ -469,7 +641,7 @@ class ImportTab:
                 
                 success_msg = f"Successfully imported {len(transactions_to_import)} transactions!"
                 if needs_review > 0:
-                    success_msg += f"\n\n{needs_review} transactions need category review."
+                    success_msg += f"\n\n{needs_review} transactions with '???' category were skipped."
                 messagebox.showinfo("Import Complete", success_msg)
             else:
                 messagebox.showerror("Import Error", "Failed to import data")
@@ -483,11 +655,15 @@ class ImportTab:
             messagebox.showinfo("No Unidentified Transactions", 
                 "All transactions have been identified!\nNo export needed.")
             return
+        
         csv_file = self.csv_file_var.get().strip()
+        default_name = os.path.basename(csv_file) if csv_file else "transactions"
+        default_name = f"{os.path.splitext(default_name)[0]}_unidentified.csv"
+        
         filename = filedialog.asksaveasfilename(
             title="Save Unidentified Transactions",
             defaultextension=".csv",
-            initialfile=f"{csv_file}_unidentifiedTransactions.csv",
+            initialfile=default_name,
             filetypes=[("CSV files", "*.csv"), ("All files", "*.*")]
         )
         
@@ -495,77 +671,6 @@ class ImportTab:
             return
         
         try:
-            # Write CSV file
-            with open(filename, 'w', newline='', encoding='utf-8') as file:
-                fieldnames = ['date', 'type', 'category', 'subtype', 'amount', 'description']
-                writer = csv.DictWriter(file, fieldnames=fieldnames)
-                writer.writeheader()
-                
-                for row in self.unidentified_rows:
-                    writer.writerow({
-                        'date': row['date'],
-                        'type': row['type'],
-                        'category': '',  # Leave blank for manual entry
-                        'subtype': '',   # Leave blank for manual entry
-                        'amount': row['amount'],
-                        'description': row['description']
-                    })
-            
-            messagebox.showinfo("Export Complete", 
-                f"Exported {len(self.unidentified_rows)} unidentified transactions to:\n{filename}\n\n"
-                f"Fill in the category and subtype columns, then re-import the file.")
-            
-        except Exception as e:
-            messagebox.showerror("Export Error", f"Failed to export unidentified transactions: {str(e)}")
-    
-    def export_csv_template(self):
-        """Export a CSV template file"""
-        filename = filedialog.asksaveasfilename(
-            title="Save CSV Template",
-            defaultextension=".csv",
-            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")]
-        )
-        
-        if not filename:
-            return
-        
-        try:
-            # Create sample data
-            template_data = [
-                {
-                    'date': '01/15/2024',
-                    'type': 'Income',
-                    'category': 'Salary',
-                    'subtype': 'Base Pay',
-                    'amount': '3000.00',
-                    'description': 'Monthly salary'
-                },
-                {
-                    'date': '01/16/2024',
-                    'type': 'Expense',
-                    'category': 'Food & Dining',
-                    'subtype': 'Restaurant',
-                    'amount': '45.50',
-                    'description': 'Lunch at restaurant'
-                },
-                {
-                    'date': '01/17/2024',
-                    'type': 'Expense',
-                    'category': '',  # Empty to show smart import works
-                    'subtype': '',
-                    'amount': '25.00',
-                    'description': 'Gas for car'
-                },
-                {
-                    'date': '01/18/2024',
-                    'type': 'Income',
-                    'category': '',  # Empty to show smart import works
-                    'subtype': '',
-                    'amount': '500.00',
-                    'description': 'Web development project'
-                }
-            ]
-            
             # Write CSV file
             with open(filename, 'w', newline='', encoding='utf-8') as file:
                 fieldnames = ['date', 'type', 'category', 'subtype', 'amount', 'description']
@@ -579,7 +684,56 @@ class ImportTab:
             
         except Exception as e:
             messagebox.showerror("Export Error", f"Failed to export template: {str(e)}")
-
-    def update_display(self):
-        """Update display (placeholder for consistency with other tabs)"""
-        pass
+    
+    # def export_csv_template(self):
+    #     """Export a CSV template file"""
+    #     filename = filedialog.asksaveasfilename(
+    #         title="Save CSV Template",
+    #         defaultextension=".csv",
+    #         filetypes=[("CSV files", "*.csv"), ("All files", "*.*")]
+    #     )
+        
+    #     if not filename:
+    #         return
+        
+    #     try:
+    #         # Create sample data
+    #         template_data = [
+    #             {
+    #                 'date': '01/15/2024',
+    #                 'type': 'Income',
+    #                 'category': 'Salary',
+    #                 'subtype': 'Base Pay',
+    #                 'amount': '3000.00',
+    #                 'description': 'Monthly salary'
+    #             },
+    #             {
+    #                 'date': '01/16/2024',
+    #                 'type': 'Expense',
+    #                 'category': 'Food & Dining',
+    #                 'subtype': 'Restaurant',
+    #                 'amount': '45.50',
+    #                 'description': 'Lunch at restaurant'
+    #             },
+    #             {
+    #                 'date': '01/17/2024',
+    #                 'type': 'Expense',
+    #                 'category': '',  # Empty to show smart import works
+    #                 'subtype': '',
+    #                 'amount': '25.00',
+    #                 'description': 'Gas for car'
+    #             },
+    #             {
+    #                 'date': '01/18/2024',
+    #                 'type': 'Income',
+    #                 'category': '',  # Empty to show smart import works
+    #                 'subtype': '',
+    #                 'amount': '500.00',
+    #                 'description': 'Web development project'
+    #             }
+    #         ]
+            
+    #         # Write CSV file
+    #         with open(filename, 'w', newline='', encoding='utf-8') as file:
+    #             fieldnames = ['date', 'type', 'category', 'subtype', 'amount', 'description']
+    #             writer = csv.DictWriter(file, fiel

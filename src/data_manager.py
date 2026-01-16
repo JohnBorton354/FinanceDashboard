@@ -1,6 +1,6 @@
 """
 Data Manager
-Handles all data operations including loading, saving, and filtering transactions.
+Handles all data operations including loading, saving, and filtering transactions and assets.
 """
 
 import json
@@ -8,14 +8,17 @@ import os
 import pandas as pd
 from datetime import datetime, timedelta
 from typing import List, Dict, Optional
+import constants
 
 
 class DataManager:
-    """Manages transaction data operations"""
+    """Manages transaction and asset data operations"""
     
-    def __init__(self, data_file: str = "finance_data.json"):
+    def __init__(self, data_file: str = "finance_data.json", assets_file: str = "assets_data.json"):
         self.data_file = data_file
+        self.assets_file = assets_file
         self.transactions = self.load_data()
+        self.assets = self.load_assets()
     
     def load_data(self) -> List[Dict]:
         """Load transaction data from JSON file"""
@@ -36,6 +39,44 @@ class DataManager:
             return True
         except IOError as e:
             print(f"Error saving data: {e}")
+            return False
+    
+    def delete_transactions(self) -> bool:
+        try:
+        # Check if the file exists
+            if os.path.isfile(self.data_file):
+                os.remove(self.data_file)  # Delete the file
+                print(f"File '{self.data_file}' has been deleted successfully.")
+            else:
+                print(f"File '{self.data_file}' does not exist.")
+        except PermissionError:
+            print(f"Permission denied: Unable to delete '{self.data_file}'.")
+        except FileNotFoundError:
+            print(f"File not found: '{self.data_file}'.")
+        except Exception as e:
+            print(f"An error occurred while deleting the file: {e}")
+
+        self.transactions=self.load_data()
+
+    def load_assets(self) -> List[Dict]:
+        """Load asset data from JSON file"""
+        if os.path.exists(self.assets_file):
+            try:
+                with open(self.assets_file, 'r') as f:
+                    return json.load(f)
+            except (json.JSONDecodeError, IOError):
+                print(f"Error reading {self.assets_file}, starting with empty assets")
+                return []
+        return []
+    
+    def save_assets(self) -> bool:
+        """Save asset data to JSON file"""
+        try:
+            with open(self.assets_file, 'w') as f:
+                json.dump(self.assets, f, indent=2)
+            return True
+        except IOError as e:
+            print(f"Error saving assets: {e}")
             return False
     
     def add_transaction(self, transaction: Dict) -> bool:
@@ -65,9 +106,56 @@ class DataManager:
             print(f"Error deleting transaction: {e}")
             return False
     
+    def add_asset(self, asset: Dict) -> bool:
+        """Add a new asset"""
+        try:
+            asset['id'] = self.get_next_asset_id()
+            asset['date_added'] = datetime.now().strftime("%Y-%m-%d")
+            self.assets.append(asset)
+            return self.save_assets()
+        except Exception as e:
+            print(f"Error adding asset: {e}")
+            return False
+    
+    def update_asset(self, asset_id: int, updated_asset: Dict) -> bool:
+        """Update an existing asset"""
+        try:
+            for i, asset in enumerate(self.assets):
+                if asset.get('id') == asset_id:
+                    updated_asset['id'] = asset_id
+                    updated_asset['date_added'] = asset.get('date_added', datetime.now().strftime("%Y-%m-%d"))
+                    updated_asset['last_updated'] = datetime.now().strftime("%Y-%m-%d")
+                    self.assets[i] = updated_asset
+                    return self.save_assets()
+            return False
+        except Exception as e:
+            print(f"Error updating asset: {e}")
+            return False
+    
+    def delete_asset(self, asset_id: int) -> bool:
+        """Delete an asset by ID"""
+        try:
+            original_count = len(self.assets)
+            self.assets = [a for a in self.assets if a.get('id') != asset_id]
+            
+            # Reassign IDs
+            for i, asset in enumerate(self.assets):
+                asset['id'] = i + 1
+            
+            if len(self.assets) < original_count:
+                return self.save_assets()
+            return False
+        except Exception as e:
+            print(f"Error deleting asset: {e}")
+            return False
+    
     def get_next_id(self) -> int:
         """Get the next available transaction ID"""
         return len(self.transactions) + 1
+    
+    def get_next_asset_id(self) -> int:
+        """Get the next available asset ID"""
+        return len(self.assets) + 1
     
     def get_transactions_df(self) -> pd.DataFrame:
         """Get transactions as pandas DataFrame"""
@@ -77,6 +165,36 @@ class DataManager:
         df = pd.DataFrame(self.transactions)
         df['date'] = pd.to_datetime(df['date'])
         return df
+    
+    def get_assets_df(self) -> pd.DataFrame:
+        """Get assets as pandas DataFrame"""
+        if not self.assets:
+            return pd.DataFrame()
+        
+        df = pd.DataFrame(self.assets)
+        if 'date_added' in df.columns:
+            df['date_added'] = pd.to_datetime(df['date_added'])
+        return df
+    
+    def get_total_assets_value(self) -> float:
+        """Calculate total value of all assets"""
+        if not self.assets:
+            return 0.0
+        
+        return sum(asset.get('current_value', 0) for asset in self.assets)
+    
+    def get_assets_by_type(self, asset_type: str) -> List[Dict]:
+        """Get all assets of a specific type"""
+        return [asset for asset in self.assets if asset.get('type') == asset_type]
+    
+    def get_net_worth(self) -> float:
+        """Calculate net worth (assets - liabilities)"""
+        total_assets = sum(asset.get('current_value', 0) for asset in self.assets 
+                          if not asset.get('is_liability', False))
+        total_liabilities = sum(asset.get('current_value', 0) for asset in self.assets 
+                               if asset.get('is_liability', False))
+                               
+        return total_assets - total_liabilities + self.transactions.sum()
     
     def filter_by_date_range(self, df: pd.DataFrame, date_range: str) -> pd.DataFrame:
         """Filter dataframe by date range"""
@@ -159,3 +277,23 @@ class DataManager:
         except Exception as e:
             print(f"Error importing transactions: {e}")
             return False
+
+    def getCategories(self, type):
+        if type == "Income":
+            return constants.INCOME_CATEGORIES
+        elif type == "Expense":
+            return constants.EXPENSE_CATEGORIES
+        else:
+            return []
+    def getSubtypes(self, type, category):
+
+        if type == "Income":
+            if category in constants.INCOME_SUBTYPES:
+                return constants.INCOME_SUBTYPES[category]
+            else:
+                return []
+        elif type == "Expense":
+            if category in constants.EXPENSE_SUBTYPES:
+                return constants.EXPENSE_SUBTYPES[category]
+            else:
+                return []

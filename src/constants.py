@@ -10,7 +10,7 @@ INCOME_CATEGORIES = [
 
 EXPENSE_CATEGORIES = [
     "Food & Dining", "Transportation", "Shopping", "Entertainment", 
-    "Bills & Utilities", "Healthcare", "Education", "Travel", "Other Expenses"
+    "Bills & Utilities", "Healthcare", "Education", "Travel", "Pet", "Other Expenses"
 ]
 
 # Subtype mappings
@@ -23,15 +23,17 @@ INCOME_SUBTYPES = {
 }
 
 EXPENSE_SUBTYPES = {
-    "Food & Dining": ["Groceries", "Restaurant", "Fast Food", "Coffee", "Delivery"],
+    "Food & Dining": ["Groceries", "Restaurant", "Fast Food", "Coffee", "Delivery", "Cafeteria","Specialty"],
     "Transportation": ["Gas", "Public Transit", "Uber/Taxi", "Parking", "Maintenance"],
-    "Shopping": ["Clothing", "Electronics", "Home & Garden", "Books", "Other"],
-    "Entertainment": ["Movies", "Games", "Sports", "Hobbies", "Subscriptions"],
-    "Bills & Utilities": ["Electricity", "Gas", "Water", "Internet", "Phone", "Insurance"],
-    "Healthcare": ["Doctor", "Dentist", "Pharmacy", "Health Insurance", "Gym"],
+    "Shopping": ["Clothing", "Electronics", "Home", "Books", "Gift", "Other"],
+    "Entertainment": ["Events", "Movies", "Games", "Hobbies", "Subscriptions"],
+    "Bills & Utilities": ["Rent","Electricity", "Gas", "Water", "Internet", "Phone", "Insurance"],
+    "Loans":["Interest","Principal"],
+    "Healthcare": ["Doctor", "Dentist", "Pharmacy", "Health Insurance", "Gym", "Vision"],
     "Education": ["Tuition", "Books", "Courses", "Training", "Certification"],
     "Travel": ["Flights", "Hotels", "Car Rental", "Tours", "Food & Dining"],
-    "Other Expenses": ["Gifts", "Donations", "Fees", "Miscellaneous"]
+    "Pet":["Vet","Basic Needs & Toys"],
+    "Other": ["Gifts", "Donations", "Fees", "Miscellaneous"]
 }
 
 # Date range options
