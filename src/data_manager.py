@@ -1,6 +1,7 @@
 """
 Data Manager
 Handles all data operations including loading, saving, and filtering transactions and assets.
+Now supports Income, Expense, and Retirement/Savings transaction types.
 """
 
 import json
@@ -13,6 +14,9 @@ import constants
 
 class DataManager:
     """Manages transaction and asset data operations"""
+    
+    # Valid transaction types
+    VALID_TRANSACTION_TYPES = ['Income', 'Expense', 'Retirement/Savings']
     
     def __init__(self, data_file: str = "finance_data.json", assets_file: str = "assets_data.json"):
         self.data_file = data_file
@@ -42,8 +46,9 @@ class DataManager:
             return False
     
     def delete_transactions(self) -> bool:
+        """Delete all transactions"""
         try:
-        # Check if the file exists
+            # Check if the file exists
             if os.path.isfile(self.data_file):
                 os.remove(self.data_file)  # Delete the file
                 print(f"File '{self.data_file}' has been deleted successfully.")
@@ -56,7 +61,8 @@ class DataManager:
         except Exception as e:
             print(f"An error occurred while deleting the file: {e}")
 
-        self.transactions=self.load_data()
+        self.transactions = self.load_data()
+        return True
 
     def load_assets(self) -> List[Dict]:
         """Load asset data from JSON file"""
@@ -82,6 +88,11 @@ class DataManager:
     def add_transaction(self, transaction: Dict) -> bool:
         """Add a new transaction"""
         try:
+            # Validate transaction type
+            if transaction.get('type') not in self.VALID_TRANSACTION_TYPES:
+                print(f"Invalid transaction type: {transaction.get('type')}")
+                return False
+            
             transaction['id'] = self.get_next_id()
             self.transactions.append(transaction)
             return self.save_data()
@@ -188,13 +199,20 @@ class DataManager:
         return [asset for asset in self.assets if asset.get('type') == asset_type]
     
     def get_net_worth(self) -> float:
-        """Calculate net worth (assets - liabilities)"""
+        """Calculate net worth (assets - liabilities + cumulative savings)"""
         total_assets = sum(asset.get('current_value', 0) for asset in self.assets 
                           if not asset.get('is_liability', False))
         total_liabilities = sum(asset.get('current_value', 0) for asset in self.assets 
                                if asset.get('is_liability', False))
-                               
-        return total_assets - total_liabilities + self.transactions.sum()
+        
+        # Calculate cumulative savings from transactions
+        df = self.get_transactions_df()
+        if not df.empty:
+            cumulative_savings = df[df['type'] == 'Retirement/Savings']['amount'].sum()
+        else:
+            cumulative_savings = 0
+        
+        return total_assets - total_liabilities + cumulative_savings
     
     def filter_by_date_range(self, df: pd.DataFrame, date_range: str) -> pd.DataFrame:
         """Filter dataframe by date range"""
@@ -217,7 +235,7 @@ class DataManager:
         return df[df['date'] >= start_date]
     
     def get_financial_summary(self, df: Optional[pd.DataFrame] = None) -> Dict:
-        """Calculate financial summary statistics"""
+        """Calculate financial summary statistics including retirement/savings"""
         if df is None:
             df = self.get_transactions_df()
         
@@ -225,17 +243,27 @@ class DataManager:
             return {
                 'total_income': 0,
                 'total_expenses': 0,
+                'total_savings': 0,
                 'net_income': 0,
+                'savings_rate': 0,
                 'avg_monthly_income': 0,
-                'avg_monthly_expenses': 0
+                'avg_monthly_expenses': 0,
+                'avg_monthly_savings': 0
             }
         
         income_df = df[df['type'] == 'Income']
         expense_df = df[df['type'] == 'Expense']
+        savings_df = df[df['type'] == 'Retirement/Savings']
         
         total_income = income_df['amount'].sum() if not income_df.empty else 0
         total_expenses = expense_df['amount'].sum() if not expense_df.empty else 0
-        net_income = total_income - total_expenses
+        total_savings = savings_df['amount'].sum() if not savings_df.empty else 0
+        
+        # Net income = Income - Expenses - Savings
+        net_income = total_income - total_expenses - total_savings
+        
+        # Savings rate = Savings / Income (if income > 0)
+        savings_rate = (total_savings / total_income * 100) if total_income > 0 else 0
         
         # Calculate monthly averages
         months = (df['date'].max() - df['date'].min()).days / 30.44 if len(df) > 1 else 1
@@ -244,17 +272,25 @@ class DataManager:
         return {
             'total_income': total_income,
             'total_expenses': total_expenses,
+            'total_savings': total_savings,
             'net_income': net_income,
+            'savings_rate': savings_rate,
             'avg_monthly_income': total_income / months,
-            'avg_monthly_expenses': total_expenses / months
+            'avg_monthly_expenses': total_expenses / months,
+            'avg_monthly_savings': total_savings / months
         }
     
     def get_category_breakdown(self, transaction_type: str, df: Optional[pd.DataFrame] = None) -> pd.Series:
-        """Get category breakdown for income or expenses"""
+        """Get category breakdown for income, expenses, or retirement/savings"""
         if df is None:
             df = self.get_transactions_df()
         
         if df.empty:
+            return pd.Series()
+        
+        # Validate transaction type
+        if transaction_type not in self.VALID_TRANSACTION_TYPES:
+            print(f"Invalid transaction type: {transaction_type}")
             return pd.Series()
         
         filtered_df = df[df['type'] == transaction_type]
@@ -263,12 +299,34 @@ class DataManager:
         
         return filtered_df.groupby('category')['amount'].sum().sort_values(ascending=False)
     
+    def get_savings_breakdown(self, df: Optional[pd.DataFrame] = None) -> Dict:
+        """Get detailed breakdown of retirement/savings by category"""
+        if df is None:
+            df = self.get_transactions_df()
+        
+        if df.empty:
+            return {}
+        
+        savings_df = df[df['type'] == 'Retirement/Savings']
+        if savings_df.empty:
+            return {}
+        
+        breakdown = savings_df.groupby('category')['amount'].sum().to_dict()
+        breakdown['total'] = sum(breakdown.values())
+        
+        return breakdown
+    
     def import_transactions(self, new_transactions: List[Dict]) -> bool:
         """Import multiple transactions"""
         try:
             next_id = self.get_next_id()
             
             for transaction in new_transactions:
+                # Validate transaction type
+                if transaction.get('type') not in self.VALID_TRANSACTION_TYPES:
+                    print(f"Skipping invalid transaction type: {transaction.get('type')}")
+                    continue
+                
                 transaction['id'] = next_id
                 self.transactions.append(transaction)
                 next_id += 1
@@ -278,15 +336,34 @@ class DataManager:
             print(f"Error importing transactions: {e}")
             return False
 
-    def getCategories(self, type):
+    def getCategories(self, type: str) -> List[str]:
+        """Get categories for a given transaction type"""
         if type == "Income":
             return constants.INCOME_CATEGORIES
         elif type == "Expense":
             return constants.EXPENSE_CATEGORIES
+        elif type == "Retirement/Savings":
+            # Return retirement/savings categories from constants if they exist
+            if hasattr(constants, 'SAVINGS_CATEGORIES'):
+                return constants.SAVINGS_CATEGORIES
+            else:
+                # Default retirement/savings categories
+                return [
+                    '401k',
+                    '403b',
+                    'IRA',
+                    'Roth IRA',
+                    'HSA',
+                    'Brokerage',
+                    'Emergency Fund',
+                    'Savings Account',
+                    'Other'
+                ]
         else:
             return []
-    def getSubtypes(self, type, category):
-
+    
+    def getSubtypes(self, type: str, category: str) -> List[str]:
+        """Get subtypes for a given transaction type and category"""
         if type == "Income":
             if category in constants.INCOME_SUBTYPES:
                 return constants.INCOME_SUBTYPES[category]
@@ -297,3 +374,22 @@ class DataManager:
                 return constants.EXPENSE_SUBTYPES[category]
             else:
                 return []
+        elif type == "Retirement/Savings":
+            # Return retirement/savings subtypes from constants if they exist
+            if hasattr(constants, 'SAVINGS_SUBTYPES') and category in constants.SAVINGS_SUBTYPES:
+                return constants.SAVINGS_SUBTYPES[category]
+            else:
+                # Default subtypes based on category
+                default_subtypes = {
+                    '401k': ['Pre-tax Contribution', 'Roth Contribution', 'Employer Match'],
+                    '403b': ['Pre-tax Contribution', 'Roth Contribution', 'Employer Match'],
+                    'IRA': ['Traditional IRA', 'Rollover'],
+                    'Roth IRA': ['Contribution', 'Conversion'],
+                    'HSA': ['Contribution', 'Investment'],
+                    'Brokerage': ['Stock Purchase', 'Bond Purchase', 'Mutual Fund', 'ETF'],
+                    'Emergency Fund': ['Regular Contribution', 'Lump Sum'],
+                    'Savings Account': ['Regular Contribution', 'Transfer'],
+                }
+                return default_subtypes.get(category, [])
+        else:
+            return []

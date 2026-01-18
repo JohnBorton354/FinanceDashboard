@@ -535,8 +535,12 @@ class VisualizationTab:
                 self.cat_canvas.draw()
                 break
 
-    # ---------------- ENHANCED SANKEY DIAGRAM ---------------- #
+  # ============================================================
+# PART 1: Updated Sankey Visualization Method
+# ============================================================
+
     def _update_sankey(self, df):
+        """Updated Sankey with Retirement/Savings as separate output"""
         self.ax_sankey.clear()
 
         self.sankey_fig.patch.set_facecolor("#1e1e1e")
@@ -545,16 +549,22 @@ class VisualizationTab:
         # Layer 1: Income sources (by category)
         income_raw = df[df["type"] == "Income"].groupby("category")["amount"].sum().sort_values(ascending=True)
         
-        # Layer 4: Expense categories
+        # Layer 4a: Expense categories
         expense_raw = df[df["type"] == "Expense"].groupby("category")["amount"].sum().sort_values(ascending=True)
+        
+        # Layer 4b: Retirement/Savings categories
+        savings_raw = df[df["type"] == "Retirement/Savings"].groupby("category")["amount"].sum().sort_values(ascending=True)
 
         # Calculate totals
         total_income = income_raw.sum()
         total_expense = expense_raw.sum() if not expense_raw.empty else 0
-        savings = total_income - total_expense
+        total_savings = savings_raw.sum() if not savings_raw.empty else 0
+        net_savings = total_income - total_expense - total_savings
 
         def aggregate_small_categories(data, total, threshold=0.05):
             """Combine categories less than threshold into 'Other'"""
+            if total == 0 or data.empty:
+                return data
             main_cats = data[data / total >= threshold]
             small_cats = data[data / total < threshold]
             
@@ -566,6 +576,7 @@ class VisualizationTab:
 
         income = aggregate_small_categories(income_raw, total_income)
         expense = aggregate_small_categories(expense_raw, total_expense) if not expense_raw.empty else pd.Series()
+        savings = aggregate_small_categories(savings_raw, total_savings) if not savings_raw.empty else pd.Series()
 
         if income.empty:
             self.ax_sankey.text(0.5, 0.5, "Need income data", ha="center", va="center", color='wheat')
@@ -574,10 +585,11 @@ class VisualizationTab:
         # Layer 2: Combined income (single node)
         combined_income = pd.Series({'Total Income': total_income})
         
-        # Layer 3: Allocation split (Savings vs Expenses)
+        # Layer 3: Allocation split (Net Savings vs Expenses vs Retirement/Savings)
         allocation_layer = pd.Series({
-            'Savings': savings,
-            'Expenses': total_expense
+            'Expenses': total_expense,
+            'Retirement/Savings': total_savings,
+            'Net Savings': net_savings
         })
         allocation_layer = allocation_layer[allocation_layer > 0].sort_values(ascending=True)
 
@@ -592,10 +604,9 @@ class VisualizationTab:
             else:
                 return 14
 
-        def create_node_positions(data, total, evener=0.02, buffer = 0.015):
+        def create_node_positions(data, total, evener=0.02, buffer=0.015):
             """Calculate normalized heights and positions for nodes"""
             heights = (data / total + evener)
-            pre_buffer_sum = (heights / heights.sum() * 0.8).sum()
             heights = heights / heights.sum() * (0.85 - (buffer * (len(heights)-1)))
             
             positions = []
@@ -647,26 +658,37 @@ class VisualizationTab:
             )
             self.ax_sankey.add_patch(patch)
 
-        # Calculate positions for all four layers
+        # Calculate positions for all layers
         income_heights, income_positions = create_node_positions(income, total_income)
         
-        # Layer 2: Single combined income node (full height proportional)
-        combined_height = 0.85  # Use most of vertical space
+        # Layer 2: Single combined income node
+        combined_height = 0.85
         combined_position = 0.5
         
         # Layer 3: Allocation split
         allocation_heights, allocation_positions = create_node_positions(allocation_layer, total_income)
         
-        # Layer 4: Expense categories
+        # Layer 4a: Expense categories
         if not expense.empty:
             expense_heights, expense_positions = create_node_positions(expense, total_expense)
         else:
             expense_heights, expense_positions = pd.Series(), []
+        
+        # Layer 4b: Savings categories
+        if not savings.empty:
+            savings_heights, savings_positions = create_node_positions(savings, total_savings)
+        else:
+            savings_heights, savings_positions = pd.Series(), []
 
         # Color schemes
         income_colors = plt.cm.Greens(np.linspace(0.5, 0.85, len(income)))
-        allocation_colors = {'Savings': '#4CAF50', 'Expenses': '#FF6B6B'}
+        allocation_colors = {
+            'Net Savings': '#4CAF50', 
+            'Expenses': '#FF6B6B',
+            'Retirement/Savings': '#2196F3'
+        }
         expense_colors = plt.cm.Reds(np.linspace(0.5, 0.85, len(expense))) if not expense.empty else []
+        savings_colors = plt.cm.Blues(np.linspace(0.5, 0.85, len(savings))) if not savings.empty else []
 
         box_width = 0.12
         box_gap = 0.15333
@@ -699,7 +721,7 @@ class VisualizationTab:
                 zorder=11
             )
 
-        # === LAYER 2: Combined Income Pool (Left-Center) ===
+        # === LAYER 2: Combined Income Pool ===
         x_layer2 = x_layer1 + layer_diff
         combined_y_bottom = 0.05
         
@@ -724,7 +746,7 @@ class VisualizationTab:
             zorder=11
         )
 
-        # === LAYER 3: Allocation Split (Right-Center) ===
+        # === LAYER 3: Allocation Split ===
         x_layer3 = x_layer2 + layer_diff
         allocation_data = list(allocation_layer.items())
         
@@ -756,8 +778,10 @@ class VisualizationTab:
                 zorder=11
             )
 
-        # === LAYER 4: Expense Categories (Far Right) ===
+        # === LAYER 4: Expense and Savings Categories ===
         x_layer4 = x_layer3 + layer_diff
+        
+        # Draw Expense Categories
         if not expense.empty:
             for i, (cat, amount) in enumerate(expense.items()):
                 height = expense_heights.iloc[i]
@@ -772,12 +796,40 @@ class VisualizationTab:
                     alpha=0.85,
                     zorder=10
                 )
-
                 self.ax_sankey.add_patch(rect)
+                
                 perc_amount = amount/total_income * 100
                 self.ax_sankey.text(
                     x_layer4 + box_width/2, expense_positions[i],
-                    f"{cat}\n${amount:,.0f}\n(${perc_amount:,.2f}%)",
+                    f"{cat}\n${amount:,.0f}\n({perc_amount:.1f}%)",
+                    ha='center', va='center',
+                    fontsize=get_font_size(height),
+                    fontweight='bold',
+                    color='white',
+                    zorder=11
+                )
+        
+        # Draw Retirement/Savings Categories
+        if not savings.empty:
+            for i, (cat, amount) in enumerate(savings.items()):
+                height = savings_heights.iloc[i]
+                y_bottom = savings_positions[i] - height / 2
+                
+                rect = FancyBboxPatch(
+                    (x_layer4, y_bottom), box_width, height,
+                    boxstyle="round,pad=0.008",
+                    facecolor=savings_colors[i],
+                    edgecolor='wheat',
+                    linewidth=2.5,
+                    alpha=0.85,
+                    zorder=10
+                )
+                self.ax_sankey.add_patch(rect)
+                
+                perc_amount = amount/total_income * 100
+                self.ax_sankey.text(
+                    x_layer4 + box_width/2, savings_positions[i],
+                    f"{cat}\n${amount:,.0f}\n({perc_amount:.1f}%)",
                     ha='center', va='center',
                     fontsize=get_font_size(height),
                     fontweight='bold',
@@ -785,7 +837,7 @@ class VisualizationTab:
                     zorder=11
                 )
 
-        # === FLOWS: Layer 1 → Layer 2 (Income Sources → Combined Income) ===
+        # === FLOWS: Layer 1 → Layer 2 ===
         for i, (inc_cat, inc_amount) in enumerate(income.items()):
             draw_flow(
                 x_layer1 + box_width, income_positions[i], income_heights.iloc[i],
@@ -794,28 +846,46 @@ class VisualizationTab:
                 alpha=0.12
             )
 
-        # === FLOWS: Layer 2 → Layer 3 (Combined Income → Allocation) ===
+        # === FLOWS: Layer 2 → Layer 3 ===
         for j, (label, amount) in enumerate(allocation_data):
+            if label == 'Retirement/Savings':
+                flow_color = '#42A5F5'
+            elif label == 'Net Savings':
+                flow_color = '#4CAF50'
+            else:
+                flow_color = '#FFA726'
+                
             draw_flow(
                 x_layer2 + box_width, combined_position, combined_height,
                 x_layer3, allocation_positions[j], allocation_heights.iloc[j],
-                color='#4CAF50' if label == 'Savings' else '#FFA726',
+                color=flow_color,
                 alpha=0.18
             )
 
-        # === FLOWS: Layer 3 → Layer 4 (Expenses → Categories) ===
+        # === FLOWS: Layer 3 → Layer 4 ===
+        # Expenses flow
         if not expense.empty:
-            # Find expenses entry in allocation layer
             exp_idx = [i for i, (label, _) in enumerate(allocation_data) if label == 'Expenses']
-            
             if exp_idx:
                 exp_idx = exp_idx[0]
-                
                 for j, (exp_cat, exp_amount) in enumerate(expense.items()):
                     draw_flow(
                         x_layer3 + box_width, allocation_positions[exp_idx], allocation_heights.iloc[exp_idx],
                         x_layer4, expense_positions[j], expense_heights.iloc[j],
                         color='#EF5350',
+                        alpha=0.16
+                    )
+        
+        # Retirement/Savings flow
+        if not savings.empty:
+            sav_idx = [i for i, (label, _) in enumerate(allocation_data) if label == 'Retirement/Savings']
+            if sav_idx:
+                sav_idx = sav_idx[0]
+                for j, (sav_cat, sav_amount) in enumerate(savings.items()):
+                    draw_flow(
+                        x_layer3 + box_width, allocation_positions[sav_idx], allocation_heights.iloc[sav_idx],
+                        x_layer4, savings_positions[j], savings_heights.iloc[j],
+                        color='#42A5F5',
                         alpha=0.16
                     )
 
@@ -833,33 +903,20 @@ class VisualizationTab:
                         fontsize=10, fontweight='bold', color='black',
                         bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8, pad=0.4))
         
-        if not expense.empty:
-            self.ax_sankey.text(x_layer4 + box_width/2, label_y, "Expense\nCategories", ha='center', va='top',
+        if not expense.empty or not savings.empty:
+            self.ax_sankey.text(x_layer4 + box_width/2, label_y, "Categories", ha='center', va='top',
                             fontsize=10, fontweight='bold', color='black',
                             bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8, pad=0.4))
 
         # === Summary Stats ===
-        savings_rate = (savings / total_income * 100) if total_income > 0 else 0
-        # summary_text = (f"Total Income: ${total_income:,.0f}  |  "
-        #             f"Expenses: ${total_expense:,.0f}  |  "
-        #             f"Savings: ${savings:,.0f} ({savings_rate:.1f}%)")
-        
-        # self.ax_sankey.text(
-        #     0.5, 0.01,
-        #     summary_text,
-        #     ha='center', va='bottom',
-        #     fontsize=11,
-        #     bbox=dict(boxstyle='round', facecolor='white', alpha=0.95, pad=0.8),
-        #     fontweight='bold',
-        #     zorder=20
-        # )
+        savings_rate = (total_savings / total_income * 100) if total_income > 0 else 0
 
         # Final layout
         self.ax_sankey.set_xlim(0, 1)
         self.ax_sankey.set_ylim(0, 1)
         self.ax_sankey.axis("off")
         self.ax_sankey.set_title(
-            "Income Flow",
+            f"Income Flow (Savings Rate: {savings_rate:.1f}%)",
             fontsize=14, fontweight="bold", pad=10, color="wheat"
         )
 
@@ -880,7 +937,7 @@ class VisualizationTab:
             return
 
         file_path = filedialog.asksaveasfilename(defaultextension=".pdf",
-                                                 filetypes=[("PDF files", "*.pdf")])
+                                                 filetypes=[("PDF files", "*.pdf")])s
         if not file_path:
             return
 

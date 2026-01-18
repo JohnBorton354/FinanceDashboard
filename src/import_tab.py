@@ -268,7 +268,7 @@ class ImportTab:
                 break
     
     def _show_edit_dialog(self, item_id, row_data):
-        """Show dialog to edit category and subtype"""
+        """Updated dialog with Retirement/Savings type support"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Edit Transaction Category")
         dialog.geometry("450x300")
@@ -284,14 +284,12 @@ class ImportTab:
         ttk.Label(dialog, text="Amount:").grid(row=1, column=0, sticky='w', padx=10, pady=5)
         ttk.Label(dialog, text=f"${row_data['amount']}").grid(row=1, column=1, sticky='w', padx=10, pady=5)
         
-        # Type
+        # Type - NOW INCLUDING RETIREMENT/SAVINGS
         ttk.Label(dialog, text="Type:").grid(row=2, column=0, sticky='w', padx=10, pady=5)
         type_var = tk.StringVar(value=row_data['type'])
         type_combo = ttk.Combobox(dialog, textvariable=type_var, 
-                                  values=['Income', 'Expense'], state='readonly', width=28)
-        
-
-
+                                values=['Income', 'Expense', 'Retirement/Savings'], 
+                                state='readonly', width=28)
         type_combo.grid(row=2, column=1, sticky='w', padx=10, pady=5)
         
         # Category
@@ -302,29 +300,29 @@ class ImportTab:
         existing_categories = self.data_manager.getCategories(type_var.get())
         
         category_combo = ttk.Combobox(dialog, textvariable=category_var, 
-                                      values=existing_categories, width=28)
-        
-
+                                    values=existing_categories, width=28)
         category_combo.grid(row=3, column=1, sticky='w', padx=10, pady=5)
         
         # Subtype
         ttk.Label(dialog, text="Subtype:").grid(row=4, column=0, sticky='w', padx=10, pady=5)
         subtype_var = tk.StringVar(value=row_data['subtype'])
 
-        if category_var.get != "":
+        if category_var.get() != "":
             subtype_options = self.data_manager.getSubtypes(type_var.get(), category_var.get())
         else:
             subtype_options = []
 
-        subtype_combo = ttk.Combobox(dialog, textvariable=subtype_var, values = subtype_options, width=31)
+        subtype_combo = ttk.Combobox(dialog, textvariable=subtype_var, values=subtype_options, width=31)
         subtype_combo.grid(row=4, column=1, sticky='w', padx=10, pady=5)
 
         def updateCategoryOptions(event):
             category_combo.config(values=self.data_manager.getCategories(type_combo.get()))
-            category_combo.set('') # Clear second combo
+            category_combo.set('')  # Clear category
+            subtype_combo.set('')   # Clear subtype
+            
         def updateSubTypeOptions(event): 
             subtype_combo.config(values=self.data_manager.getSubtypes(type_combo.get(), category_combo.get()))
-            subtype_combo.set('') # Clear second combo
+            subtype_combo.set('')  # Clear subtype
 
         type_combo.bind("<<ComboboxSelected>>", updateCategoryOptions)
         category_combo.bind("<<ComboboxSelected>>", updateSubTypeOptions)
@@ -332,12 +330,12 @@ class ImportTab:
         # Save mapping checkbox
         save_mapping_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(dialog, text="Remember this mapping for similar transactions",
-                       variable=save_mapping_var).grid(row=5, column=0, columnspan=2, 
-                                                       padx=10, pady=10)
+                    variable=save_mapping_var).grid(row=5, column=0, columnspan=2, 
+                                                    padx=10, pady=10)
         
-
-
-
+        # Buttons
+        button_frame = ttk.Frame(dialog)
+        button_frame.grid(row=6, column=0, columnspan=2, pady=10)
         def save_edit():
             new_type = type_var.get()
             new_category = category_var.get().strip()
@@ -377,14 +375,8 @@ class ImportTab:
             
             # Update counters
             self._update_status_counts()
-            self.preview_csv(alert=False)
             
             dialog.destroy()
-        
-        # Buttons
-        button_frame = ttk.Frame(dialog)
-        button_frame.grid(row=6, column=0, columnspan=2, pady=10)
-        
         ttk.Button(button_frame, text="Save", command=save_edit).pack(side=tk.LEFT, padx=5)
         ttk.Button(button_frame, text="Cancel", command=dialog.destroy).pack(side=tk.LEFT, padx=5)
         
@@ -393,7 +385,7 @@ class ImportTab:
         x = (dialog.winfo_screenwidth() // 2) - (dialog.winfo_width() // 2)
         y = (dialog.winfo_screenheight() // 2) - (dialog.winfo_height() // 2)
         dialog.geometry(f"+{x}+{y}")
-    
+
     def _update_status_counts(self):
         """Update status bar with current counts"""
         total = len(self.csv_preview_data)
