@@ -1,224 +1,182 @@
 """
-Data Manager
-Handles all data operations including loading, saving, and filtering transactions and assets.
-Now supports Income, Expense, and Retirement/Savings transaction types.
+Data Manager - SQLite Version
+Handles all data operations using SQLite database with two tables:
+- transaction_types: Stores unique transaction type definitions
+- transactions: Stores individual transaction records with foreign key to transaction_types
 """
 
-import json
+import sqlite3
 import os
 import pandas as pd
 from datetime import datetime, timedelta
-from typing import List, Dict, Optional
-import constants
+from typing import List, Dict, Optional, Tuple
+from contextlib import contextmanager
 
-class CategoryMapper:
-    """Learns and applies category/subtype mappings based on transaction descriptions"""
-    
-    def __init__(self, mapping_file='category_mappings.json'):
-        self.mapping_file = mapping_file
-        self.mappings = self.load_mappings()
-    
-    def load_mappings(self) -> Dict:
-        """Load saved category mappings from file"""
-        if os.path.exists(self.mapping_file):
-            try:
-                with open(self.mapping_file, 'r', encoding='utf-8') as f:
-                    return json.load(f)
-            except Exception as e:
-                print(f"Error loading mappings: {e}")
-                return {}
-        return {}
-    
-    def save_mappings(self):
-        """Save category mappings to file"""
-        try:
-            with open(self.mapping_file, 'w', encoding='utf-8') as f:
-                json.dump(self.mappings, indent=2, fp=f)
-        except Exception as e:
-            print(f"Error saving mappings: {e}")
-    
-    def learn_from_transaction(self, description: str, category: str, subtype: str, transaction_type: str, single = True):
-        """Learn category/subtype mapping from a transaction"""
-        if not description:
-            return
-        
-        # Create a normalized key from description
-        key = self._normalize_description(description)
-        
-        # Check if this description already exists with different category/subtype
-        # if key in self.mappings:
-        #     existing = self.mappings[key]
-        #     # If mapping conflict detected, mark as ambiguous and don't use for prediction
-        #     print("prev: {}, {}, {}".format(existing['category'], existing['subtype'], existing['type']))
-        #     print("post: {}, {}, {}".format(category, subtype, transaction_type))
-        #     if (existing['category'] != category or 
-        #         existing['subtype'] != subtype or 
-        #         existing['type'] != transaction_type):
-        #         self.mappings[key] = {
-        #             'category': None,
-        #             'subtype': None,
-        #             'type': None,
-        #             'ambiguous': True,
-        #             'original_description': description
-        #         }
-        #         return
-        
-        # Store the mapping
-        self.mappings[key] = {
-            'category': category,
-            'subtype': subtype,
-            'type': transaction_type,
-            'original_description': description
-        }
-        if single:
-            self.save_mappings()
-    
-    def learn_from_transactions(self, transactions: List[Dict], single = False):
-        """Learn from multiple transactions"""
-        for txn in transactions:
-            if txn.get('description') and txn.get('category'):
-                self.learn_from_transaction(
-                    txn['description'],
-                    txn['category'],
-                    txn.get('subtype', ''),
-                    txn['type']
-                )
-        self.save_mappings()
-    
-    def predict_category(self, description: str, transaction_type: str) -> Optional[Dict]:
-        """Predict category/subtype based on description"""
-        if not description:
-            return None
-        
-        key = self._normalize_description(description)
-        
-        # Exact match
-        if key in self.mappings:
-            mapping = self.mappings[key]
-            # Don't predict if marked as ambiguous
-            if mapping.get('ambiguous'):
-                return None
-            if mapping['type'] == transaction_type:
-                return {
-                    'category': mapping['category'],
-                    'subtype': mapping['subtype']
-                }
-        
-        # Don't do partial matching - only use exact matches to avoid ambiguity
-        return None
-    
-    def _normalize_description(self, description: str) -> str:
-        """Normalize description for matching"""
-        # Convert to lowercase, remove extra whitespace
-        normalized = ' '.join(description.lower().split())
-        # Remove common punctuation
-        for char in '.,!?;:':
-            normalized = normalized.replace(char, '')
-        return normalized
+
+# Valid date range options
+DATE_RANGES = [
+    "All Time", "Last 30 Days", "Last 90 Days", "Last 6 Months", "Last Year"
+]
 
 
 class DataManager:
-    """Manages transaction and asset data operations"""
+    """Manages transaction data using SQLite database"""
     
     # Valid transaction types
     VALID_TRANSACTION_TYPES = ['Income', 'Expense', 'Retirement/Savings']
     
-    def __init__(self, data_file: str = "finance_data.json", assets_file: str = "assets_data.json"):
-        self.data_file = data_file
-        self.assets_file = assets_file
-        self.transactions = self.load_data()
-        self.assets = self.load_assets()
-
-        self.category_mapper = CategoryMapper()
+    def __init__(self, db_file: str = "finance_data.db"):
+        self.db_file = db_file
+        self.init_database()
+        self.category_mapper = CategoryMapper(self)
     
-    def learn_from_existing_data(self):
-        """Learn categories from existing transactions in the data manager"""
+    @contextmanager
+    def get_connection(self):
+        """Context manager for database connections"""
+        conn = sqlite3.connect(self.db_file)
+        conn.row_factory = sqlite3.Row  # Enable column access by name
         try:
-            existing_transactions = self.load_data()
-            if existing_transactions:
-                self.category_mapper.learn_from_transactions(existing_transactions)
+            yield conn
+            conn.commit()
         except Exception as e:
-            print(f"Error learning from existing data: {e}")
+            conn.rollback()
+            raise e
+        finally:
+            conn.close()
     
-    def update_all_similar_transactions(self, description, type, category, subtype):
-        for transaction in self.transactions:
-            if transaction["description"] == description:
-                transaction["type"] = type
-                transaction["category"] = category
-                transaction["subtype"] = subtype
-
-    def load_data(self) -> List[Dict]:
-        """Load transaction data from JSON file"""
-        if os.path.exists(self.data_file):
-            try:
-                with open(self.data_file, 'r') as f:
-                    return json.load(f)
-            except (json.JSONDecodeError, IOError):
-                print(f"Error reading {self.data_file}, starting with empty data")
-                return []
-        return []
+    def init_database(self):
+        """Initialize database schema"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            
+            # Create transaction_types table
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS transaction_types (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    description TEXT NOT NULL UNIQUE,
+                    type TEXT NOT NULL CHECK(type IN ('Income', 'Expense', 'Retirement/Savings')),
+                    category TEXT NOT NULL,
+                    subcategory TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            
+            # Create transactions table
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS transactions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    date DATE NOT NULL,
+                    amount REAL NOT NULL CHECK(amount >= 0),
+                    transaction_type_id INTEGER NOT NULL,
+                    notes TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (transaction_type_id) REFERENCES transaction_types(id) ON DELETE RESTRICT
+                )
+            ''')
+            
+            # Create indexes for better query performance
+            cursor.execute('''
+                CREATE INDEX IF NOT EXISTS idx_transactions_date 
+                ON transactions(date)
+            ''')
+            
+            cursor.execute('''
+                CREATE INDEX IF NOT EXISTS idx_transactions_type_id 
+                ON transactions(transaction_type_id)
+            ''')
+            
+            cursor.execute('''
+                CREATE INDEX IF NOT EXISTS idx_transaction_types_description 
+                ON transaction_types(description)
+            ''')
+            
+            cursor.execute('''
+                CREATE INDEX IF NOT EXISTS idx_transaction_types_type_category 
+                ON transaction_types(type, category)
+            ''')
     
-    def save_data(self) -> bool:
-        """Save transaction data to JSON file"""
-        try:
-            with open(self.data_file, 'w') as f:
-                json.dump(self.transactions, f, indent=2)
-            return True
-        except IOError as e:
-            print(f"Error saving data: {e}")
-            return False
-    
-    def delete_transactions(self) -> bool:
-        """Delete all transactions"""
-        try:
-            # Check if the file exists
-            if os.path.isfile(self.data_file):
-                os.remove(self.data_file)  # Delete the file
-                print(f"File '{self.data_file}' has been deleted successfully.")
+    def get_or_create_transaction_type(self, description: str, type: str, 
+                                       category: str, subcategory: str = None) -> int:
+        """
+        Get existing transaction type ID or create new one.
+        Returns the transaction_type_id.
+        """
+        if type not in self.VALID_TRANSACTION_TYPES:
+            raise ValueError(f"Invalid transaction type: {type}")
+        
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            
+            # Try to find existing transaction type
+            cursor.execute('''
+                SELECT id FROM transaction_types 
+                WHERE description = ?
+            ''', (description,))
+            
+            result = cursor.fetchone()
+            
+            if result:
+                transaction_type_id = result[0]
+                
+                # Update the transaction type if category/subcategory changed
+                cursor.execute('''
+                    UPDATE transaction_types 
+                    SET type = ?, category = ?, subcategory = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                ''', (type, category, subcategory, transaction_type_id))
+                
+                return transaction_type_id
             else:
-                print(f"File '{self.data_file}' does not exist.")
-        except PermissionError:
-            print(f"Permission denied: Unable to delete '{self.data_file}'.")
-        except FileNotFoundError:
-            print(f"File not found: '{self.data_file}'.")
-        except Exception as e:
-            print(f"An error occurred while deleting the file: {e}")
-
-        self.transactions = self.load_data()
-        return True
-
-    def load_assets(self) -> List[Dict]:
-        """Load asset data from JSON file"""
-        if os.path.exists(self.assets_file):
-            try:
-                with open(self.assets_file, 'r') as f:
-                    return json.load(f)
-            except (json.JSONDecodeError, IOError):
-                print(f"Error reading {self.assets_file}, starting with empty assets")
-                return []
-        return []
+                # Create new transaction type
+                cursor.execute('''
+                    INSERT INTO transaction_types (description, type, category, subcategory)
+                    VALUES (?, ?, ?, ?)
+                ''', (description, type, category, subcategory))
+                
+                return cursor.lastrowid
     
-    def save_assets(self) -> bool:
-        """Save asset data to JSON file"""
-        try:
-            with open(self.assets_file, 'w') as f:
-                json.dump(self.assets, f, indent=2)
-            return True
-        except IOError as e:
-            print(f"Error saving assets: {e}")
-            return False
-    
-    def add_transaction(self, transaction: Dict) -> bool:
+    def add_transaction(self, date: str, amount: float, description: str, 
+                       type: str, category: str, subcategory: str = None, 
+                       notes: str = None) -> bool:
         """Add a new transaction"""
         try:
-            # Validate transaction type
-            if transaction.get('type') not in self.VALID_TRANSACTION_TYPES:
-                print(f"Invalid transaction type: {transaction.get('type')}")
+            # Validate inputs
+            if type not in self.VALID_TRANSACTION_TYPES:
+                print(f"Invalid transaction type: {type}")
                 return False
             
-            transaction['id'] = self.get_next_id()
-            self.transactions.append(transaction)
-            return self.save_data()
+            if amount < 0:
+                print("Amount must be non-negative")
+                return False
+            
+            # Parse and validate date
+            try:
+                datetime.strptime(date, "%Y-%m-%d")
+            except ValueError:
+                print("Invalid date format. Use YYYY-MM-DD")
+                return False
+            
+            # Get or create transaction type
+            transaction_type_id = self.get_or_create_transaction_type(
+                description, type, category, subcategory
+            )
+            
+            # Insert transaction
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    INSERT INTO transactions (date, amount, transaction_type_id, notes)
+                    VALUES (?, ?, ?, ?)
+                ''', (date, amount, transaction_type_id, notes))
+            
+            # Learn from this transaction
+            self.category_mapper.learn_from_transaction(
+                description, category, subcategory or '', type
+            )
+            
+            return True
+            
         except Exception as e:
             print(f"Error adding transaction: {e}")
             return False
@@ -226,121 +184,141 @@ class DataManager:
     def delete_transaction(self, transaction_id: int) -> bool:
         """Delete a transaction by ID"""
         try:
-            original_count = len(self.transactions)
-            self.transactions = [t for t in self.transactions if t.get('id') != transaction_id]
-            
-            # Reassign IDs
-            for i, transaction in enumerate(self.transactions):
-                transaction['id'] = i + 1
-            
-            if len(self.transactions) < original_count:
-                return self.save_data()
-            return False
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('DELETE FROM transactions WHERE id = ?', (transaction_id,))
+                return cursor.rowcount > 0
         except Exception as e:
             print(f"Error deleting transaction: {e}")
             return False
     
-    def add_asset(self, asset: Dict) -> bool:
-        """Add a new asset"""
+    def delete_all_transactions(self) -> bool:
+        """Delete all transactions (but keep transaction types)"""
         try:
-            asset['id'] = self.get_next_asset_id()
-            asset['date_added'] = datetime.now().strftime("%Y-%m-%d")
-            self.assets.append(asset)
-            return self.save_assets()
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('DELETE FROM transactions')
+            return True
         except Exception as e:
-            print(f"Error adding asset: {e}")
+            print(f"Error deleting all transactions: {e}")
             return False
     
-    def update_asset(self, asset_id: int, updated_asset: Dict) -> bool:
-        """Update an existing asset"""
+    def update_transaction(self, transaction_id: int, date: str = None, 
+                          amount: float = None, description: str = None,
+                          type: str = None, category: str = None, 
+                          subcategory: str = None, notes: str = None) -> bool:
+        """Update an existing transaction"""
         try:
-            for i, asset in enumerate(self.assets):
-                if asset.get('id') == asset_id:
-                    updated_asset['id'] = asset_id
-                    updated_asset['date_added'] = asset.get('date_added', datetime.now().strftime("%Y-%m-%d"))
-                    updated_asset['last_updated'] = datetime.now().strftime("%Y-%m-%d")
-                    self.assets[i] = updated_asset
-                    return self.save_assets()
-            return False
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                
+                # Get current transaction
+                cursor.execute('''
+                    SELECT t.*, tt.description, tt.type, tt.category, tt.subcategory
+                    FROM transactions t
+                    JOIN transaction_types tt ON t.transaction_type_id = tt.id
+                    WHERE t.id = ?
+                ''', (transaction_id,))
+                
+                current = cursor.fetchone()
+                if not current:
+                    print(f"Transaction {transaction_id} not found")
+                    return False
+                
+                # Use current values if not provided
+                new_date = date or current['date']
+                new_amount = amount if amount is not None else current['amount']
+                new_description = description or current['description']
+                new_type = type or current['type']
+                new_category = category or current['category']
+                new_subcategory = subcategory if subcategory is not None else current['subcategory']
+                new_notes = notes if notes is not None else current['notes']
+                
+                # Validate
+                if new_type not in self.VALID_TRANSACTION_TYPES:
+                    print(f"Invalid transaction type: {new_type}")
+                    return False
+                
+                if new_amount < 0:
+                    print("Amount must be non-negative")
+                    return False
+                
+                # Get or create transaction type
+                transaction_type_id = self.get_or_create_transaction_type(
+                    new_description, new_type, new_category, new_subcategory
+                )
+                
+                # Update transaction
+                cursor.execute('''
+                    UPDATE transactions 
+                    SET date = ?, amount = ?, transaction_type_id = ?, notes = ?
+                    WHERE id = ?
+                ''', (new_date, new_amount, transaction_type_id, new_notes, transaction_id))
+                
+                return cursor.rowcount > 0
+                
         except Exception as e:
-            print(f"Error updating asset: {e}")
+            print(f"Error updating transaction: {e}")
             return False
     
-    def delete_asset(self, asset_id: int) -> bool:
-        """Delete an asset by ID"""
+    def update_all_similar_transactions(self, description: str, type: str, 
+                                       category: str, subcategory: str = None) -> int:
+        """
+        Update all transactions with matching description to have new type/category/subcategory.
+        Returns the number of transactions updated.
+        """
         try:
-            original_count = len(self.assets)
-            self.assets = [a for a in self.assets if a.get('id') != asset_id]
+            # Get or create the new transaction type
+            new_type_id = self.get_or_create_transaction_type(
+                description, type, category, subcategory
+            )
             
-            # Reassign IDs
-            for i, asset in enumerate(self.assets):
-                asset['id'] = i + 1
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                
+                # Update all transactions with this description
+                cursor.execute('''
+                    UPDATE transactions 
+                    SET transaction_type_id = ?
+                    WHERE transaction_type_id IN (
+                        SELECT id FROM transaction_types WHERE description = ?
+                    )
+                ''', (new_type_id, description))
+                
+                updated_count = cursor.rowcount
             
-            if len(self.assets) < original_count:
-                return self.save_assets()
-            return False
+            # Learn from this update
+            if updated_count > 0:
+                self.category_mapper.learn_from_transaction(
+                    description, category, subcategory or '', type
+                )
+            
+            return updated_count
+            
         except Exception as e:
-            print(f"Error deleting asset: {e}")
-            return False
+            print(f"Error updating similar transactions: {e}")
+            return 0
     
-    def get_next_id(self) -> int:
-        """Get the next available transaction ID"""
-        return len(self.transactions) + 1
-    
-    def get_next_asset_id(self) -> int:
-        """Get the next available asset ID"""
-        return len(self.assets) + 1
-    
-    def get_transactions_df(self) -> pd.DataFrame:
-        """Get transactions as pandas DataFrame"""
-        if not self.transactions:
-            return pd.DataFrame()
+    def filter_by_date_range(self, date_range: str) -> Tuple[Optional[str], Optional[str]]:
+        """
+        Calculate start and end dates based on date range string.
         
-        df = pd.DataFrame(self.transactions)
-        df['date'] = pd.to_datetime(df['date'])
-        return df
-    
-    def get_assets_df(self) -> pd.DataFrame:
-        """Get assets as pandas DataFrame"""
-        if not self.assets:
-            return pd.DataFrame()
+        Args:
+            date_range: One of "All Time", "Last 30 Days", "Last 90 Days", 
+                       "Last 6 Months", "Last Year"
         
-        df = pd.DataFrame(self.assets)
-        if 'date_added' in df.columns:
-            df['date_added'] = pd.to_datetime(df['date_added'])
-        return df
-    
-    def get_total_assets_value(self) -> float:
-        """Calculate total value of all assets"""
-        if not self.assets:
-            return 0.0
+        Returns:
+            Tuple of (start_date, end_date) as strings in 'YYYY-MM-DD' format,
+            or (None, None) for "All Time"
+        """
+        valid_ranges = ["All Time", "Last 30 Days", "Last 90 Days", "Last 6 Months", "Last Year"]
         
-        return sum(asset.get('current_value', 0) for asset in self.assets)
-    
-    def get_assets_by_type(self, asset_type: str) -> List[Dict]:
-        """Get all assets of a specific type"""
-        return [asset for asset in self.assets if asset.get('type') == asset_type]
-    
-    def get_net_worth(self) -> float:
-        """Calculate net worth (assets - liabilities + cumulative savings)"""
-        total_assets = sum(asset.get('current_value', 0) for asset in self.assets 
-                          if not asset.get('is_liability', False))
-        total_liabilities = sum(asset.get('current_value', 0) for asset in self.assets 
-                               if asset.get('is_liability', False))
+        if date_range not in valid_ranges:
+            print(f"Invalid date range: {date_range}. Using 'All Time'.")
+            date_range = "All Time"
         
-        # Calculate cumulative savings from transactions
-        df = self.get_transactions_df()
-        if not df.empty:
-            cumulative_savings = df[df['type'] == 'Retirement/Savings']['amount'].sum()
-        else:
-            cumulative_savings = 0
-        
-        return total_assets - total_liabilities + cumulative_savings
-    
-    def filter_by_date_range(self, df: pd.DataFrame, date_range: str) -> pd.DataFrame:
-        """Filter dataframe by date range"""
-        if df.empty or date_range == "All Time":
-            return df
+        if date_range == "All Time":
+            return None, None
         
         end_date = datetime.now()
         
@@ -353,14 +331,60 @@ class DataManager:
         elif date_range == "Last Year":
             start_date = end_date - timedelta(days=365)
         else:
-            return df
+            return None, None
         
-        return df[df['date'] >= start_date]
+        return start_date.strftime('%Y-%m-%d'), end_date.strftime('%Y-%m-%d')
     
-    def get_financial_summary(self, df: Optional[pd.DataFrame] = None) -> Dict:
-        """Calculate financial summary statistics including retirement/savings"""
-        if df is None:
-            df = self.get_transactions_df()
+    def get_transactions_df(self, date_range: str = "All Time") -> pd.DataFrame:
+        """Get transactions as pandas DataFrame with date filtering"""
+        try:
+            with self.get_connection() as conn:
+                query = '''
+                    SELECT 
+                        t.id,
+                        t.date,
+                        t.amount,
+                        tt.description,
+                        tt.type,
+                        tt.category,
+                        tt.subcategory,
+                        t.notes
+                    FROM transactions t
+                    JOIN transaction_types tt ON t.transaction_type_id = tt.id
+                '''
+                
+                # Add date filtering
+                start_date, end_date = self.filter_by_date_range(date_range)
+                if start_date and end_date:
+                    query += f" WHERE t.date >= '{start_date}' AND t.date <= '{end_date}'"
+                elif start_date:
+                    query += f" WHERE t.date >= '{start_date}'"
+                elif end_date:
+                    query += f" WHERE t.date <= '{end_date}'"
+                query += " ORDER BY t.date DESC"
+                
+                df = pd.read_sql_query(query, conn, parse_dates=['date'])
+                return df
+                
+        except Exception as e:
+            print(f"Error getting transactions dataframe: {e}")
+            return pd.DataFrame()
+    
+    def get_transaction_types_df(self) -> pd.DataFrame:
+        """Get all transaction types as DataFrame"""
+        try:
+            with self.get_connection() as conn:
+                df = pd.read_sql_query('''
+                    SELECT * FROM transaction_types ORDER BY description
+                ''', conn)
+                return df
+        except Exception as e:
+            print(f"Error getting transaction types: {e}")
+            return pd.DataFrame()
+    
+    def get_financial_summary(self, date_range: str = "All Time") -> Dict:
+        """Calculate financial summary statistics"""
+        df = self.get_transactions_df(date_range)
         
         if df.empty:
             return {
@@ -389,8 +413,11 @@ class DataManager:
         savings_rate = (total_savings / total_income * 100) if total_income > 0 else 0
         
         # Calculate monthly averages
-        months = (df['date'].max() - df['date'].min()).days / 30.44 if len(df) > 1 else 1
-        months = max(months, 1)
+        if len(df) > 1:
+            months = (df['date'].max() - df['date'].min()).days / 30.44
+            months = max(months, 1)
+        else:
+            months = 1
         
         return {
             'total_income': total_income,
@@ -403,17 +430,16 @@ class DataManager:
             'avg_monthly_savings': total_savings / months
         }
     
-    def get_category_breakdown(self, transaction_type: str, df: Optional[pd.DataFrame] = None) -> pd.Series:
-        """Get category breakdown for income, expenses, or retirement/savings"""
-        if df is None:
-            df = self.get_transactions_df()
-        
-        if df.empty:
-            return pd.Series()
-        
-        # Validate transaction type
+    def get_category_breakdown(self, transaction_type: str, 
+                              date_range: str = "All Time") -> pd.Series:
+        """Get category breakdown for specific transaction type"""
         if transaction_type not in self.VALID_TRANSACTION_TYPES:
             print(f"Invalid transaction type: {transaction_type}")
+            return pd.Series()
+        
+        df = self.get_transactions_df(date_range)
+        
+        if df.empty:
             return pd.Series()
         
         filtered_df = df[df['type'] == transaction_type]
@@ -422,10 +448,9 @@ class DataManager:
         
         return filtered_df.groupby('category')['amount'].sum().sort_values(ascending=False)
     
-    def get_savings_breakdown(self, df: Optional[pd.DataFrame] = None) -> Dict:
+    def get_savings_breakdown(self, date_range: str = "All Time") -> Dict:
         """Get detailed breakdown of retirement/savings by category"""
-        if df is None:
-            df = self.get_transactions_df()
+        df = self.get_transactions_df(date_range)
         
         if df.empty:
             return {}
@@ -439,80 +464,184 @@ class DataManager:
         
         return breakdown
     
-    def import_transactions(self, new_transactions: List[Dict]) -> bool:
-        """Import multiple transactions"""
-        try:
-            next_id = self.get_next_id()
-            
-            for transaction in new_transactions:
-                # Validate transaction type
-                if transaction.get('type') not in self.VALID_TRANSACTION_TYPES:
-                    print(f"Skipping invalid transaction type: {transaction.get('type')}")
-                    continue
+    def import_transactions(self, transactions: List[Dict]) -> Tuple[int, int]:
+        """
+        Import multiple transactions.
+        Returns (success_count, failure_count)
+        """
+        success_count = 0
+        failure_count = 0
+        
+        for txn in transactions:
+            try:
+                # Extract fields
+                date = txn.get('date', datetime.now().strftime('%Y-%m-%d'))
+                amount = txn.get('amount', 0)
+                description = txn.get('description', '')
+                txn_type = txn.get('type', '')
+                category = txn.get('category', '')
+                subcategory = txn.get('subcategory') or txn.get('subcategory')
+                notes = txn.get('notes')
                 
-                transaction['id'] = next_id
-                self.transactions.append(transaction)
-                next_id += 1
-            
-            return self.save_data()
+                if self.add_transaction(date, amount, description, txn_type, 
+                                       category, subcategory, notes):
+                    success_count += 1
+                else:
+                    failure_count += 1
+                    
+            except Exception as e:
+                print(f"Error importing transaction: {e}")
+                failure_count += 1
+        
+        return success_count, failure_count
+    
+    def learn_from_existing_data(self):
+        """Learn categories from existing transactions"""
+        try:
+            df = self.get_transactions_df()
+            if not df.empty:
+                for _, row in df.iterrows():
+                    self.category_mapper.learn_from_transaction(
+                        row['description'],
+                        row['category'],
+                        row.get('subcategory', ''),
+                        row['type'],
+                        single=False
+                    )
+                self.category_mapper.save_mappings()
         except Exception as e:
-            print(f"Error importing transactions: {e}")
-            return False
-
-    def getCategories(self, type: str) -> List[str]:
-        """Get categories for a given transaction type"""
-        if type == "Income":
-            return constants.INCOME_CATEGORIES
-        elif type == "Expense":
-            return constants.EXPENSE_CATEGORIES
-        elif type == "Retirement/Savings":
-            # Return retirement/savings categories from constants if they exist
-            if hasattr(constants, 'SAVINGS_CATEGORIES'):
-                return constants.SAVINGS_CATEGORIES
-            else:
-                # Default retirement/savings categories
-                return [
-                    '401k',
-                    '403b',
-                    'IRA',
-                    'Roth IRA',
-                    'HSA',
-                    'Brokerage',
-                    'Emergency Fund',
-                    'Savings Account',
-                    'Other'
-                ]
-        else:
+            print(f"Error learning from existing data: {e}")
+    
+    def cleanup_unused_transaction_types(self) -> int:
+        """
+        Remove transaction types that are not referenced by any transactions.
+        Returns the number of types removed.
+        """
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    DELETE FROM transaction_types
+                    WHERE id NOT IN (
+                        SELECT DISTINCT transaction_type_id FROM transactions
+                    )
+                ''')
+                return cursor.rowcount
+        except Exception as e:
+            print(f"Error cleaning up transaction types: {e}")
+            return 0
+    
+    def get_categories(self, type: str) -> List[str]:
+        """Get all unique categories for a given transaction type from the database"""
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT DISTINCT category 
+                    FROM transaction_types 
+                    WHERE type = ?
+                    ORDER BY category
+                ''', (type,))
+                
+                return [row[0] for row in cursor.fetchall()]
+        except Exception as e:
+            print(f"Error getting categories: {e}")
             return []
     
-    def getSubtypes(self, type: str, category: str) -> List[str]:
-        """Get subtypes for a given transaction type and category"""
-        if type == "Income":
-            if category in constants.INCOME_SUBTYPES:
-                return constants.INCOME_SUBTYPES[category]
-            else:
-                return []
-        elif type == "Expense":
-            if category in constants.EXPENSE_SUBTYPES:
-                return constants.EXPENSE_SUBTYPES[category]
-            else:
-                return []
-        elif type == "Retirement/Savings":
-            # Return retirement/savings subtypes from constants if they exist
-            if hasattr(constants, 'SAVINGS_SUBTYPES') and category in constants.SAVINGS_SUBTYPES:
-                return constants.SAVINGS_SUBTYPES[category]
-            else:
-                # Default subtypes based on category
-                default_subtypes = {
-                    '401k': ['Pre-tax Contribution', 'Roth Contribution', 'Employer Match'],
-                    '403b': ['Pre-tax Contribution', 'Roth Contribution', 'Employer Match'],
-                    'IRA': ['Traditional IRA', 'Rollover'],
-                    'Roth IRA': ['Contribution', 'Conversion'],
-                    'HSA': ['Contribution', 'Investment'],
-                    'Brokerage': ['Stock Purchase', 'Bond Purchase', 'Mutual Fund', 'ETF'],
-                    'Emergency Fund': ['Regular Contribution', 'Lump Sum'],
-                    'Savings Account': ['Regular Contribution', 'Transfer'],
-                }
-                return default_subtypes.get(category, [])
-        else:
+    def get_subcategories(self, type: str, category: str) -> List[str]:
+        """Get all unique subcategories for a given type and category from the database"""
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT DISTINCT subcategory 
+                    FROM transaction_types 
+                    WHERE type = ? AND category = ? AND subcategory IS NOT NULL
+                    ORDER BY subcategory
+                ''', (type, category))
+                
+                return [row[0] for row in cursor.fetchall()]
+        except Exception as e:
+            print(f"Error getting subcategories: {e}")
             return []
+
+
+class CategoryMapper:
+    """Learns and applies category/subcategory mappings based on transaction descriptions"""
+    
+    def __init__(self, data_manager: DataManager, mapping_file='category_mappings.json'):
+        self.data_manager = data_manager
+        self.mapping_file = mapping_file
+        self.mappings = self.load_mappings()
+    
+    def load_mappings(self) -> Dict:
+        """Load saved category mappings from file"""
+        if os.path.exists(self.mapping_file):
+            try:
+                import json
+                with open(self.mapping_file, 'r', encoding='utf-8') as f:
+                    return json.load(f)
+            except Exception as e:
+                print(f"Error loading mappings: {e}")
+                return {}
+        return {}
+    
+    def save_mappings(self):
+        """Save category mappings to file"""
+        try:
+            import json
+            with open(self.mapping_file, 'w', encoding='utf-8') as f:
+                json.dump(self.mappings, indent=2, fp=f)
+        except Exception as e:
+            print(f"Error saving mappings: {e}")
+    
+    def learn_from_transaction(self, description: str, category: str, 
+                              subcategory: str, transaction_type: str, 
+                              single: bool = True):
+        """Learn category/subcategory mapping from a transaction"""
+        if not description:
+            return
+        
+        # Create a normalized key from description
+        key = self._normalize_description(description)
+        
+        # Store the mapping
+        self.mappings[key] = {
+            'category': category,
+            'subcategory': subcategory,
+            'type': transaction_type,
+            'original_description': description
+        }
+        
+        if single:
+            self.save_mappings()
+
+    def predict_category(self, description: str, transaction_type: str) -> Optional[Dict]:
+        """Predict category/subcategory based on description"""
+        if not description:
+            return None
+        
+        key = self._normalize_description(description)
+        
+        # Exact match
+        if key in self.mappings:
+            mapping = self.mappings[key]
+            # Don't predict if marked as ambiguous
+            if mapping.get('ambiguous'):
+                return None
+            if mapping['type'] == transaction_type:
+                return {
+                    'category': mapping['category'],
+                    'subcategory': mapping['subcategory']
+                }
+        
+        return None
+    
+    def _normalize_description(self, description: str) -> str:
+        """Normalize description for matching"""
+        # Convert to lowercase, remove extra whitespace
+        normalized = ' '.join(description.lower().split())
+        # Remove common punctuation
+        for char in '.,!?;:':
+            normalized = normalized.replace(char, '')
+        return normalized

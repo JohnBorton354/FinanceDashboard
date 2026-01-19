@@ -48,7 +48,7 @@ class InputTab:
         self.date_var = tk.StringVar(value=datetime.now().strftime("%Y-%m-%d"))
         self.type_var = tk.StringVar()
         self.category_var = tk.StringVar()
-        self.subtype_var = tk.StringVar()
+        self.subcategory_var = tk.StringVar()
         self.amount_var = tk.StringVar()
         self.description_var = tk.StringVar()
     
@@ -71,12 +71,12 @@ class InputTab:
         ttk.Label(form_frame, text="Category:").grid(row=1, column=0, sticky='w', pady=2)
         self.category_combo = ttk.Combobox(form_frame, textvariable=self.category_var, width=15)
         self.category_combo.grid(row=1, column=1, sticky='w', padx=5)
-        self.category_combo.bind('<<ComboboxSelected>>', self.update_subtypes)
+        self.category_combo.bind('<<ComboboxSelected>>', self.update_subcategories)
         
-        # Subtype
-        ttk.Label(form_frame, text="Subtype:").grid(row=1, column=2, sticky='w', pady=2, padx=(20,0))
-        self.subtype_combo = ttk.Combobox(form_frame, textvariable=self.subtype_var, width=12)
-        self.subtype_combo.grid(row=1, column=3, sticky='w', padx=5)
+        # Subcategory
+        ttk.Label(form_frame, text="Subcategory:").grid(row=1, column=2, sticky='w', pady=2, padx=(20,0))
+        self.subcategory_combo = ttk.Combobox(form_frame, textvariable=self.subcategory_var, width=12)
+        self.subcategory_combo.grid(row=1, column=3, sticky='w', padx=5)
         
         # Amount
         ttk.Label(form_frame, text="Amount:").grid(row=2, column=0, sticky='w', pady=2)
@@ -99,7 +99,7 @@ class InputTab:
         list_frame.pack(fill='both', expand=True, padx=10, pady=5)
         
         # Create treeview
-        columns = ('Date', 'Type', 'Category', 'Subtype', 'Amount', 'Description')
+        columns = ('Date', 'Type', 'Category', 'Subcategory', 'Amount', 'Description')
         self.transaction_tree = ttk.Treeview(list_frame, columns=columns, show='headings', height=15)
         
         # Initialize sort state
@@ -111,7 +111,7 @@ class InputTab:
                                          command=lambda c=col: self._sort_column(c))
             if col == 'Amount':
                 self.transaction_tree.column(col, width=100, anchor='center')
-            elif col in ['Date', 'Subtype']:
+            elif col in ['Date', 'Subcategory']:
                 self.transaction_tree.column(col, width=100, anchor='center')
             else:
                 self.transaction_tree.column(col, width=120, anchor='center')
@@ -189,7 +189,7 @@ class InputTab:
             amount = float(amount_str)
             
             # Find matching transaction
-            for transaction in self.data_manager.transactions:
+            for transaction in self.data_manager.get_transactions_df():
                 if (transaction['date'] == date_str and 
                     transaction['type'] == transaction_type and
                     transaction['category'] == category and
@@ -231,18 +231,18 @@ class InputTab:
                                     values=existing_categories, width=28)
         category_combo.grid(row=2, column=1, sticky='w', padx=10, pady=5)
         
-        # Subtype
-        ttk.Label(dialog, text="Subtype:").grid(row=3, column=0, sticky='w', padx=10, pady=5)
-        subtype_var = tk.StringVar(value=transaction.get('subtype', ''))
+        # Subcategory
+        ttk.Label(dialog, text="Subcategory:").grid(row=3, column=0, sticky='w', padx=10, pady=5)
+        subcategory_var = tk.StringVar(value=transaction.get('subcategory', ''))
         
         if category_var.get() != "":
-            subtype_options = self.data_manager.getSubtypes(type_var.get(), category_var.get())
+            subcategory_options = self.data_manager.getsubcategories(type_var.get(), category_var.get())
         else:
-            subtype_options = []
+            subcategory_options = []
         
-        subtype_combo = ttk.Combobox(dialog, textvariable=subtype_var, 
-                                    values=subtype_options, width=28)
-        subtype_combo.grid(row=3, column=1, sticky='w', padx=10, pady=5)
+        subcategory_combo = ttk.Combobox(dialog, textvariable=subcategory_var, 
+                                    values=subcategory_options, width=28)
+        subcategory_combo.grid(row=3, column=1, sticky='w', padx=10, pady=5)
         
         # Amount
         ttk.Label(dialog, text="Amount:").grid(row=4, column=0, sticky='w', padx=10, pady=5)
@@ -254,18 +254,18 @@ class InputTab:
         description_var = tk.StringVar(value=transaction['description'])
         ttk.Entry(dialog, textvariable=description_var, width=30).grid(row=5, column=1, sticky='w', padx=10, pady=5)
         
-        # Update category/subtype options when type changes
+        # Update category/subcategory options when type changes
         def update_category_options(event):
             category_combo.config(values=self.data_manager.getCategories(type_combo.get()))
             category_combo.set('')
-            subtype_combo.set('')
+            subcategory_combo.set('')
         
-        def update_subtype_options(event):
-            subtype_combo.config(values=self.data_manager.getSubtypes(type_combo.get(), category_combo.get()))
-            subtype_combo.set('')
+        def update_subcategory_options(event):
+            subcategory_combo.config(values=self.data_manager.getsubcategories(type_combo.get(), category_combo.get()))
+            subcategory_combo.set('')
         
         type_combo.bind("<<ComboboxSelected>>", update_category_options)
-        category_combo.bind("<<ComboboxSelected>>", update_subtype_options)
+        category_combo.bind("<<ComboboxSelected>>", update_subcategory_options)
         
         # Buttons
         button_frame = ttk.Frame(dialog)
@@ -275,7 +275,7 @@ class InputTab:
             new_date = date_var.get().strip()
             new_type = type_var.get()
             new_category = category_var.get().strip()
-            new_subtype = subtype_var.get().strip()
+            new_subcategory = subcategory_var.get().strip()
             new_amount_str = amount_var.get().strip()
             new_description = description_var.get().strip()
             
@@ -305,7 +305,7 @@ class InputTab:
             transaction['date'] = new_date
             transaction['type'] = new_type
             transaction['category'] = new_category
-            transaction['subtype'] = new_subtype
+            transaction['subcategory'] = new_subcategory
             transaction['amount'] = new_amount
             transaction['description'] = new_description
             
@@ -315,10 +315,10 @@ class InputTab:
                 self.category_mapper.learn_from_transaction(
                     new_description,
                     new_category,
-                    new_subtype,
+                    new_subcategory,
                     new_type
                 )
-                self.data_manager.update_all_similar_transactions(new_description, new_type, new_category, new_subtype)
+                self.data_manager.update_all_similar_transactions(new_description, new_type, new_category, new_subcategory)
                 self.refresh_callback()
                 messagebox.showinfo("Success", "Transaction updated successfully!")
                 dialog.destroy()
@@ -347,21 +347,21 @@ class InputTab:
         
         self.category_combo['values'] = categories
         self.category_var.set("")
-        self.subtype_var.set("")
-        self.subtype_combo['values'] = []
+        self.subcategory_var.set("")
+        self.subcategory_combo['values'] = []
     
-    def update_subtypes(self, event=None):
-        """Update subtype dropdown based on category"""
+    def update_subcategories(self, event=None):
+        """Update subcategory dropdown based on category"""
         category = self.category_var.get()
         transaction_type = self.type_var.get()
         
         if transaction_type == "Income":
-            subtypes = INCOME_SUBTYPES.get(category, [])
+            subcategories = INCOME_SUBTYPES.get(category, [])
         else:
-            subtypes = EXPENSE_SUBTYPES.get(category, [])
+            subcategories = EXPENSE_SUBTYPES.get(category, [])
         
-        self.subtype_combo['values'] = subtypes
-        self.subtype_var.set("")
+        self.subcategory_combo['values'] = subcategories
+        self.subcategory_var.set("")
     
     def add_transaction(self):
         """Add a new transaction"""
@@ -385,7 +385,7 @@ class InputTab:
                 "date": self.date_var.get(),
                 "type": self.type_var.get(),
                 "category": self.category_var.get(),
-                "subtype": self.subtype_var.get(),
+                "subcategory": self.subcategory_var.get(),
                 "amount": amount,
                 "description": self.description_var.get()
             }
@@ -408,7 +408,7 @@ class InputTab:
         self.date_var.set(datetime.now().strftime("%Y-%m-%d"))
         self.type_var.set("")
         self.category_var.set("")
-        self.subtype_var.set("")
+        self.subcategory_var.set("")
         self.amount_var.set("")
         self.description_var.set("")
     
@@ -434,7 +434,7 @@ class InputTab:
                 amount = float(amount_str)
                 
                 # Find matching transaction
-                for transaction in self.data_manager.transactions:
+                for transaction in self.data_manager.get_transactions_df():
                     if (transaction['date'] == date_str and 
                         transaction['type'] == transaction_type and
                         transaction['category'] == category and
@@ -457,22 +457,22 @@ class InputTab:
             self.transaction_tree.delete(item)
         
         # Add transactions (most recent first)
-        for transaction in sorted(self.data_manager.transactions, key=lambda x: x['date'], reverse=True):
-            amount_str = f"${transaction['amount']:.2f}"
+        for index, transaction in self.data_manager.get_transactions_df().sort_values(by='date', ascending = False).iterrows():
+            amount_str = f"${transaction.loc['amount']:.2f}"
             tag = "Income"
-            if transaction['type'] == 'Expense':
+            if transaction.loc['type'] == 'Expense':
                 amount_str = f"-{amount_str}"
                 tag = "Expense"
-            elif transaction['type'] == 'Retirement/Savings':
+            elif transaction.loc['type'] == 'Retirement/Savings':
                 tag = "Retirement"
             
             self.transaction_tree.insert('', 'end', values=(
-                transaction['date'],
-                transaction['type'],
-                transaction['category'],
-                transaction.get('subtype', ''),
+                transaction.loc['date'],
+                transaction.loc['type'],
+                transaction.loc['category'],
+                transaction.loc['subcategory'],
                 amount_str,
-                transaction['description']
+                transaction.loc['description']
             ), tags=(tag,))
         
         self.transaction_tree.tag_configure('Income', background="#03310e")

@@ -138,7 +138,7 @@ class VisualizationTab:
         cal_window.geometry(f"+{x}+{y}")
 
     def _refresh_category_menus(self, df):
-        """No longer needed - removed category/subtype filters"""
+        """No longer needed - removed category/subcategory filters"""
         pass
     
     def _apply_date_preset(self, selection):
@@ -193,7 +193,7 @@ class VisualizationTab:
         self.sankey_canvas = FigureCanvasTkAgg(self.sankey_fig, sankey_frame)
         self.sankey_canvas.get_tk_widget().pack(fill='both', expand=True)
 
-        # Tab 2: Categories (with subtype breakdown)
+        # Tab 2: Categories (with subcategory breakdown)
         cat_frame = ttk.Frame(self.viz_notebook)
         self.viz_notebook.add(cat_frame, text="Categories")
         
@@ -202,8 +202,8 @@ class VisualizationTab:
         gs = self.cat_fig.add_gridspec(2, 3, hspace=0.3, wspace=0.3, 
                                        height_ratios=[1.2, 1], width_ratios=[2, 1, 0.3])
         self.ax_donut = self.cat_fig.add_subplot(gs[0, 0])
-        self.ax_subtype = self.cat_fig.add_subplot(gs[0, 1:])
-        self.ax_subtype_trend = self.cat_fig.add_subplot(gs[1, :])
+        self.ax_subcategory = self.cat_fig.add_subplot(gs[0, 1:])
+        self.ax_subcategory_trend = self.cat_fig.add_subplot(gs[1, :])
         
         self.cat_canvas = FigureCanvasTkAgg(self.cat_fig, cat_frame)
         self.cat_canvas.get_tk_widget().pack(fill='both', expand=True)
@@ -255,20 +255,20 @@ class VisualizationTab:
     # ---------------- CATEGORIES (INTERACTIVE) ---------------- #
     def _update_categories(self, df):
         self.ax_donut.clear()
-        self.ax_subtype.clear()
-        self.ax_subtype_trend.clear()
+        self.ax_subcategory.clear()
+        self.ax_subcategory_trend.clear()
 
         # Dark background
         self.cat_fig.patch.set_facecolor("#1e1e1e")
         self.ax_donut.set_facecolor("#1e1e1e")
-        self.ax_subtype.set_facecolor("#1e1e1e")
-        self.ax_subtype_trend.set_facecolor("#1e1e1e")
+        self.ax_subcategory.set_facecolor("#1e1e1e")
+        self.ax_subcategory_trend.set_facecolor("#1e1e1e")
 
         expenses = df[df["type"] == "Expense"]
         if expenses.empty:
             self.ax_donut.text(0.5, 0.5, "No expenses data", ha="center", va="center")
-            self.ax_subtype.text(0.5, 0.5, "No expenses data", ha="center", va="center")
-            self.ax_subtype_trend.text(0.5, 0.5, "No expenses data", ha="center", va="center")
+            self.ax_subcategory.text(0.5, 0.5, "No expenses data", ha="center", va="center")
+            self.ax_subcategory_trend.text(0.5, 0.5, "No expenses data", ha="center", va="center")
             return
 
         # First pie chart - Categories with <1% combined into "Other"
@@ -329,38 +329,38 @@ class VisualizationTab:
             text.set_color('wheat')
         legend.get_title().set_color('wheat')
         
-        self.ax_donut.set_title("Expenses by Category\n(Click to view subtypes)", 
+        self.ax_donut.set_title("Expenses by Category\n(Click to view subcategories)", 
                                fontsize=12, fontweight='bold', color='wheat', pad=10)
         
         # Store category data for click handling
         self.category_wedges = wedges
         self.category_names = list(main_categories.index)
         
-        # Second pie chart - Subtypes for selected category
+        # Second pie chart - subcategories for selected category
         if self.selected_category and self.selected_category in expenses["category"].values:
             # Filter expenses for selected category
             category_expenses = expenses[expenses["category"] == self.selected_category]
             
-            if "subtype" in category_expenses.columns and not category_expenses["subtype"].isna().all():
-                subtype_sums = category_expenses.groupby("subtype")["amount"].sum()
+            if "subcategory" in category_expenses.columns and not category_expenses["subcategory"].isna().all():
+                subcategory_sums = category_expenses.groupby("subcategory")["amount"].sum()
                 
-                if not subtype_sums.empty:
-                    subtype_total = subtype_sums.sum()
+                if not subcategory_sums.empty:
+                    subcategory_total = subcategory_sums.sum()
                     
-                    # Apply same 1% threshold for subtypes
-                    main_subtypes = subtype_sums[subtype_sums / subtype_total >= 0.01]
-                    small_subtypes = subtype_sums[subtype_sums / subtype_total < 0.01]
+                    # Apply same 1% threshold for subcategories
+                    main_subcategories = subcategory_sums[subcategory_sums / subcategory_total >= 0.01]
+                    small_subcategories = subcategory_sums[subcategory_sums / subcategory_total < 0.01]
                     
-                    if not small_subtypes.empty:
-                        main_subtypes = main_subtypes.copy()
-                        main_subtypes["Other (<1%)"] = small_subtypes.sum()
+                    if not small_subcategories.empty:
+                        main_subcategories = main_subcategories.copy()
+                        main_subcategories["Other (<1%)"] = small_subcategories.sum()
                     
-                    main_subtypes = main_subtypes.sort_values(ascending=False)
+                    main_subcategories = main_subcategories.sort_values(ascending=False)
                     
-                    # Create subtype donut chart
-                    colors2 = plt.cm.Pastel1(np.linspace(0, 1, len(main_subtypes)))
-                    wedges2, texts2, autotexts2 = self.ax_subtype.pie(
-                        main_subtypes,
+                    # Create subcategory donut chart
+                    colors2 = plt.cm.Pastel1(np.linspace(0, 1, len(main_subcategories)))
+                    wedges2, texts2, autotexts2 = self.ax_subcategory.pie(
+                        main_subcategories,
                         labels=None,
                         autopct=autopct_format,
                         startangle=90,
@@ -377,14 +377,14 @@ class VisualizationTab:
                     
                     # Add center circle
                     centre_circle2 = plt.Circle((0, 0), 0.70, fc="white")
-                    self.ax_subtype.add_artist(centre_circle2)
+                    self.ax_subcategory.add_artist(centre_circle2)
                     
-                    # Create legend for subtypes
-                    legend_labels2 = [f'{sub}: ${amt:,.0f}' for sub, amt in main_subtypes.items()]
-                    legend2 = self.ax_subtype.legend(
+                    # Create legend for subcategories
+                    legend_labels2 = [f'{sub}: ${amt:,.0f}' for sub, amt in main_subcategories.items()]
+                    legend2 = self.ax_subcategory.legend(
                         wedges2,
                         legend_labels2,
-                        title="Subtypes",
+                        title="subcategories",
                         loc="center left",
                         bbox_to_anchor=(1, 0, 0.5, 1),
                         fontsize=9,
@@ -395,58 +395,58 @@ class VisualizationTab:
                         text.set_color('wheat')
                     legend2.get_title().set_color('wheat')
                     
-                    self.ax_subtype.set_title(f"Subtypes - {self.selected_category}\n${subtype_total:,.2f}", 
+                    self.ax_subcategory.set_title(f"subcategories - {self.selected_category}\n${subcategory_total:,.2f}", 
                                              fontsize=12, fontweight='bold', color='wheat', pad=10)
                     
                     # Update trend chart
-                    self._update_subtype_trend(category_expenses)
+                    self._update_subcategory_trend(category_expenses)
                 else:
-                    self.ax_subtype.text(0.5, 0.5, "No subtype data available", 
+                    self.ax_subcategory.text(0.5, 0.5, "No subcategory data available", 
                                         ha="center", va="center", fontsize=11, color='wheat')
-                    self.ax_subtype.set_title(f"Subtypes - {self.selected_category}", 
+                    self.ax_subcategory.set_title(f"subcategories - {self.selected_category}", 
                                              fontsize=12, fontweight='bold', color='wheat')
-                    self.ax_subtype_trend.text(0.5, 0.5, "No subtype data available", 
+                    self.ax_subcategory_trend.text(0.5, 0.5, "No subcategory data available", 
                                               ha="center", va="center", fontsize=11, color='wheat')
             else:
-                self.ax_subtype.text(0.5, 0.5, "No subtype data available", 
+                self.ax_subcategory.text(0.5, 0.5, "No subcategory data available", 
                                     ha="center", va="center", fontsize=11, color='wheat')
-                self.ax_subtype.set_title(f"Subtypes - {self.selected_category}", 
+                self.ax_subcategory.set_title(f"subcategories - {self.selected_category}", 
                                          fontsize=12, fontweight='bold', color='wheat')
-                self.ax_subtype_trend.text(0.5, 0.5, "No subtype data available", 
+                self.ax_subcategory_trend.text(0.5, 0.5, "No subcategory data available", 
                                           ha="center", va="center", fontsize=11, color='wheat')
         else:
             # Show instruction message
-            self.ax_subtype.text(0.5, 0.5, "<- Click a category\nto view subtypes", 
+            self.ax_subcategory.text(0.5, 0.5, "<- Click a category\nto view subcategories", 
                         ha="center", va="center", fontsize=14, color="wheat", style='italic')
-            self.ax_subtype.set_title("Subtype Breakdown", fontsize=12, fontweight='bold', color='wheat')
+            self.ax_subcategory.set_title("Subcategory Breakdown", fontsize=12, fontweight='bold', color='wheat')
             
-            self.ax_subtype_trend.text(0.5, 0.5, "Select a category to view trends", 
+            self.ax_subcategory_trend.text(0.5, 0.5, "Select a category to view trends", 
                         ha="center", va="center", fontsize=14, color="wheat", style='italic')
-            self.ax_subtype_trend.set_title("Subtype Trends Over Time", fontsize=12, fontweight='bold', color='wheat')
+            self.ax_subcategory_trend.set_title("Subcategory Trends Over Time", fontsize=12, fontweight='bold', color='wheat')
         
         # Add total at bottom of category chart
         self.ax_donut.text(0, -1.3, f"Total Expenses: ${total_amount:,.2f}", 
                           ha='center', fontsize=10, fontweight='bold',
                           bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
 
-    def _update_subtype_trend(self, category_expenses):
-        """Create a rolling average trend chart for subtypes of the selected category"""
-        self.ax_subtype_trend.clear()
-        self.ax_subtype_trend.set_facecolor("#1e1e1e")
+    def _update_subcategory_trend(self, category_expenses):
+        """Create a rolling average trend chart for subcategories of the selected category"""
+        self.ax_subcategory_trend.clear()
+        self.ax_subcategory_trend.set_facecolor("#1e1e1e")
         
-        if category_expenses.empty or "subtype" not in category_expenses.columns:
-            self.ax_subtype_trend.text(0.5, 0.5, "No data available", 
+        if category_expenses.empty or "subcategory" not in category_expenses.columns:
+            self.ax_subcategory_trend.text(0.5, 0.5, "No data available", 
                                       ha="center", va="center", fontsize=11, color='wheat')
             return
         
         # Sort by date
         category_expenses = category_expenses.sort_values('date').copy()
         
-        # Get unique subtypes
-        subtypes = category_expenses['subtype'].dropna().unique()
+        # Get unique subcategories
+        subcategories = category_expenses['subcategory'].dropna().unique()
         
-        if len(subtypes) == 0:
-            self.ax_subtype_trend.text(0.5, 0.5, "No subtype data available", 
+        if len(subcategories) == 0:
+            self.ax_subcategory_trend.text(0.5, 0.5, "No subcategory data available", 
                                       ha="center", va="center", fontsize=11, color='wheat')
             return
         
@@ -454,18 +454,18 @@ class VisualizationTab:
         total_days = (category_expenses['date'].max() - category_expenses['date'].min()).days
         window_days = min(30, max(7, total_days // 10))
         
-        # Plot each subtype with rolling average
-        colors = plt.cm.tab10(np.linspace(0, 1, len(subtypes)))
+        # Plot each subcategory with rolling average
+        colors = plt.cm.tab10(np.linspace(0, 1, len(subcategories)))
         
-        for i, subtype in enumerate(subtypes):
-            subtype_data = category_expenses[category_expenses['subtype'] == subtype].copy()
+        for i, subcategory in enumerate(subcategories):
+            subcategory_data = category_expenses[category_expenses['subcategory'] == subcategory].copy()
             
-            if subtype_data.empty:
+            if subcategory_data.empty:
                 continue
             
             # Create daily cumulative sum
-            subtype_data = subtype_data.set_index('date')
-            daily_sum = subtype_data['amount'].resample('D').sum().fillna(0)
+            subcategory_data = subcategory_data.set_index('date')
+            daily_sum = subcategory_data['amount'].resample('D').sum().fillna(0)
             
             # Calculate rolling average
             rolling_avg = daily_sum.rolling(window=window_days, min_periods=1, center=True).mean()
@@ -473,33 +473,33 @@ class VisualizationTab:
             # Plot only non-zero values for cleaner visualization
             mask = rolling_avg > 0
             if mask.sum() > 0:
-                self.ax_subtype_trend.plot(
+                self.ax_subcategory_trend.plot(
                     rolling_avg.index[mask], 
                     rolling_avg[mask],
                     linewidth=2.5,
-                    label=subtype,
+                    label=subcategory,
                     color=colors[i],
                     alpha=0.85
                 )
         
         # Styling
-        self.ax_subtype_trend.set_title(
+        self.ax_subcategory_trend.set_title(
             f"Spending Trends (Rolling {window_days}-Day Average) - {self.selected_category}", 
             fontsize=12, 
             fontweight='bold', 
             color='wheat',
             pad=10
         )
-        self.ax_subtype_trend.set_xlabel("Date", fontsize=10, color='wheat')
-        self.ax_subtype_trend.set_ylabel("Daily Average ($)", fontsize=10, color='wheat')
-        self.ax_subtype_trend.tick_params(colors='white', labelsize=9)
-        self.ax_subtype_trend.grid(True, alpha=0.3, linestyle='--', color='gray')
+        self.ax_subcategory_trend.set_xlabel("Date", fontsize=10, color='wheat')
+        self.ax_subcategory_trend.set_ylabel("Daily Average ($)", fontsize=10, color='wheat')
+        self.ax_subcategory_trend.tick_params(colors='white', labelsize=9)
+        self.ax_subcategory_trend.grid(True, alpha=0.3, linestyle='--', color='gray')
         
         # Rotate x-axis labels
-        plt.setp(self.ax_subtype_trend.xaxis.get_majorticklabels(), rotation=45, ha='right')
+        plt.setp(self.ax_subcategory_trend.xaxis.get_majorticklabels(), rotation=45, ha='right')
         
         # Legend with wheat colored text
-        legend = self.ax_subtype_trend.legend(
+        legend = self.ax_subcategory_trend.legend(
             loc='upper left',
             fontsize=9,
             framealpha=0.9,
@@ -509,7 +509,7 @@ class VisualizationTab:
             text.set_color('wheat')
         
         # Style spines
-        for spine in self.ax_subtype_trend.spines.values():
+        for spine in self.ax_subcategory_trend.spines.values():
             spine.set_color('white')
             spine.set_linewidth(0.5)
 
@@ -962,7 +962,7 @@ class VisualizationTab:
 
     # ---------------- UTILITIES ---------------- #
     def _clear_charts(self):
-        for ax in [self.ax_donut, self.ax_subtype, self.ax_subtype_trend, self.ax_sankey]:
+        for ax in [self.ax_donut, self.ax_subcategory, self.ax_subcategory_trend, self.ax_sankey]:
             ax.clear()
             ax.set_facecolor("#1e1e1e")
             ax.text(0.5, 0.5, "No data available", ha="center", va="center", color='wheat')

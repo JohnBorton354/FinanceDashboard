@@ -13,7 +13,7 @@ EXPENSE_CATEGORIES = [
     "Bills & Utilities", "Healthcare", "Education", "Travel", "Pet", "Other Expenses"
 ]
 
-# Subtype mappings
+# Subcategory mappings
 INCOME_SUBTYPES = {
     "Salary": ["Base Pay", "Overtime", "Bonus", "Commission"],
     "Freelance": ["Consulting", "Design", "Writing", "Development", "Other"],

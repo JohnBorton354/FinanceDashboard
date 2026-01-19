@@ -53,13 +53,13 @@ class HomeTab:
         if not messagebox.askyesno("Confirm Deletion", "This cannot be undone"):
             return
     
-        self.transaction_manager.delete_transactions()
+        self.transaction_manager.delete_all_transactions()
         self.refresh_callback()
 
 
     def export_to_csv(self):
         """Export all transactions to a CSV file"""
-        if not self.transaction_manager.transactions:
+        if len(self.transaction_manager.get_transactions_df()) == 0:
             messagebox.showinfo("No Data", "There are no transactions to export.")
             return
         
@@ -77,26 +77,26 @@ class HomeTab:
         try:
             # Write CSV file
             with open(filename, 'w', newline='', encoding='utf-8') as file:
-                fieldnames = ['date', 'type', 'category', 'subtype', 'amount', 'description']
+                fieldnames = ['date', 'type', 'category', 'subcategory', 'amount', 'description']
                 writer = csv.DictWriter(file, fieldnames=fieldnames)
                 writer.writeheader()
                 
                 # Sort transactions by date for export
-                sorted_transactions = sorted(self.transaction_manager.transactions, 
-                                            key=lambda x: x['date'])
+                sorted_transactions = self.transaction_manager.get_transactions_df().sort_values(by='date')
                 
-                for transaction in sorted_transactions:
+                
+                for index, transaction in sorted_transactions.iterrows():
                     writer.writerow({
-                        'date': transaction['date'],
-                        'type': transaction['type'],
-                        'category': transaction['category'],
-                        'subtype': transaction.get('subtype', ''),
-                        'amount': transaction['amount'],
-                        'description': transaction['description']
+                        'date': transaction.loc['date'],
+                        'type': transaction.loc['type'],
+                        'category': transaction.loc['category'],
+                        'subcategory': transaction.loc['subcategory'],
+                        'amount': transaction.loc['amount'],
+                        'description': transaction.loc['description']
                     })
             
             messagebox.showinfo("Export Successful", 
-                f"Successfully exported {len(self.transaction_manager.transactions)} transactions to:\n{filename}")
+                f"Successfully exported {len(self.transaction_manager.get_transactions_df())} transactions to:\n{filename}")
             
         except Exception as e:
             messagebox.showerror("Export Error", f"Failed to export transactions: {str(e)}")
@@ -174,20 +174,20 @@ class HomeTab:
         tx_frame.pack(fill="both", expand=True, pady=(10, 0))
 
         # Create treeview for transactions
-        columns = ("date", "type", "category", "subtype", "amount")
+        columns = ("date", "type", "category", "subcategory", "amount")
         self.tx_table = ttk.Treeview(tx_frame, columns=columns, show="headings", height=8)
 
         # Configure columns
         self.tx_table.heading("date", text="Date")
         self.tx_table.heading("type", text="Type")
         self.tx_table.heading("category", text="Category")
-        self.tx_table.heading("subtype", text="Subtype")
+        self.tx_table.heading("subcategory", text="Subcategory")
         self.tx_table.heading("amount", text="Amount")
 
         self.tx_table.column("date", width=100, anchor="center")
         self.tx_table.column("type", width=80, anchor="center")
         self.tx_table.column("category", width=150, anchor="center")
-        self.tx_table.column("subtype", width=120, anchor="center")
+        self.tx_table.column("subcategory", width=120, anchor="center")
         self.tx_table.column("amount", width=100, anchor="center")
 
         # Scrollbar
@@ -363,7 +363,7 @@ class HomeTab:
                     row["date"].strftime("%Y-%m-%d"),
                     row["type"],
                     row["category"],
-                    row.get("subtype", ""),
+                    row["subcategory"],
                     f"${row['amount']:,.2f}",
                 ),
                 tags=(tag,)

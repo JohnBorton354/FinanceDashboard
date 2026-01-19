@@ -1,7 +1,7 @@
 """
 Import Tab
 Handles CSV import functionality with date parsing, validation, and intelligent category mapping.
-Now includes inline editing of categories and subtypes, column sorting, and filtering.
+Now includes inline editing of categories and subcategories, column sorting, and filtering.
 """
 
 import tkinter as tk
@@ -52,12 +52,12 @@ class ImportTab:
         
         instructions = """CSV File Format Requirements:
 • Required columns: date, type, amount, description
-• Optional columns: category, subtype
-• Smart Import: If category/subtype are missing, the system will try to identify them based on learned patterns
+• Optional columns: category, subcategory
+• Smart Import: If category/subcategory are missing, the system will try to identify them based on learned patterns
 • Date formats supported: YYYY-MM-DD or MM/DD/YYYY (e.g., 2024-01-15 or 01/15/2024)
 • Type: "Income" or "Expense"
 • Amount: Positive numbers only
-• Double-click any transaction to edit category/subtype before importing
+• Double-click any transaction to edit category/subcategory before importing
 • Click column headers to sort
 • Unidentified transactions will be exported to a separate CSV for manual review"""
         
@@ -78,7 +78,7 @@ class ImportTab:
         preview_frame.pack(fill='both', expand=True, padx=5, pady=2)
         
         # Create preview treeview
-        self.preview_columns = ('date', 'type', 'category', 'subtype', 'amount', 'description', 'status')
+        self.preview_columns = ('date', 'type', 'category', 'subcategory', 'amount', 'description', 'status')
         self.preview_tree = ttk.Treeview(preview_frame, columns=self.preview_columns, show='headings', height=12)
         
         # Track sort state for each column
@@ -88,7 +88,7 @@ class ImportTab:
             'date': 100,
             'type': 80,
             'category': 120,
-            'subtype': 100,
+            'subcategory': 100,
             'amount': 100,
             'description': 200,
             'status': 100
@@ -168,7 +168,7 @@ class ImportTab:
                     row['date'],
                     row['type'],
                     row['category'],
-                    row['subtype'],
+                    row['subcategory'],
                     row['amount'],
                     row['description'],
                     row['status']
@@ -191,7 +191,7 @@ class ImportTab:
         ttk.Button(button_frame, text="Clear Preview", command=self.clear_preview).pack(side='left', padx=5)
 
     def _on_double_click(self, event):
-        """Handle double-click to edit category/subtype"""
+        """Handle double-click to edit category/subcategory"""
         item = self.preview_tree.selection()
         if not item:
             return
@@ -243,26 +243,26 @@ class ImportTab:
                                     values=existing_categories, width=28)
         category_combo.grid(row=3, column=1, sticky='w', padx=10, pady=5)
         
-        # Subtype
-        ttk.Label(dialog, text="Subtype:").grid(row=4, column=0, sticky='w', padx=10, pady=5)
-        subtype_var = tk.StringVar(value=row_data['subtype'])
+        # Subcategory
+        ttk.Label(dialog, text="Subcategory:").grid(row=4, column=0, sticky='w', padx=10, pady=5)
+        subcategory_var = tk.StringVar(value=row_data['subcategory'])
 
         if category_var.get() != "":
-            subtype_options = self.data_manager.getSubtypes(type_var.get(), category_var.get())
+            subcategory_options = self.data_manager.getsubcategories(type_var.get(), category_var.get())
         else:
-            subtype_options = []
+            subcategory_options = []
 
-        subtype_combo = ttk.Combobox(dialog, textvariable=subtype_var, values=subtype_options, width=31)
-        subtype_combo.grid(row=4, column=1, sticky='w', padx=10, pady=5)
+        subcategory_combo = ttk.Combobox(dialog, textvariable=subcategory_var, values=subcategory_options, width=31)
+        subcategory_combo.grid(row=4, column=1, sticky='w', padx=10, pady=5)
 
         def updateCategoryOptions(event):
             category_combo.config(values=self.data_manager.getCategories(type_combo.get()))
             category_combo.set('')  # Clear category
-            subtype_combo.set('')   # Clear subtype
+            subcategory_combo.set('')   # Clear subcategory
             
         def updateSubTypeOptions(event): 
-            subtype_combo.config(values=self.data_manager.getSubtypes(type_combo.get(), category_combo.get()))
-            subtype_combo.set('')  # Clear subtype
+            subcategory_combo.config(values=self.data_manager.getsubcategories(type_combo.get(), category_combo.get()))
+            subcategory_combo.set('')  # Clear subcategory
 
         type_combo.bind("<<ComboboxSelected>>", updateCategoryOptions)
         category_combo.bind("<<ComboboxSelected>>", updateSubTypeOptions)
@@ -279,7 +279,7 @@ class ImportTab:
         def save_edit():
             new_type = type_var.get()
             new_category = category_var.get().strip()
-            new_subtype = subtype_var.get().strip()
+            new_subcategory = subcategory_var.get().strip()
             
             if not new_category:
                 messagebox.showwarning("Missing Category", "Please enter a category.")
@@ -288,7 +288,7 @@ class ImportTab:
             # Update row data
             row_data['type'] = new_type
             row_data['category'] = new_category
-            row_data['subtype'] = new_subtype
+            row_data['subcategory'] = new_subcategory
             row_data['status'] = 'Edited'
             row_data['tag'] = 'edited'
             row_data['needs_review'] = False
@@ -298,7 +298,7 @@ class ImportTab:
                 row_data['date'],
                 row_data['type'],
                 row_data['category'],
-                row_data['subtype'],
+                row_data['subcategory'],
                 row_data['amount'],
                 row_data['description'],
                 row_data['status']
@@ -309,7 +309,7 @@ class ImportTab:
                 self.category_mapper.learn_from_transaction(
                     row_data['description'],
                     new_category,
-                    new_subtype,
+                    new_subcategory,
                     new_type
                 )
             
@@ -397,9 +397,9 @@ class ImportTab:
                 self.import_status_var.set(f"Error: Missing columns - {', '.join(missing_columns)}")
                 return
             
-            # Check if category/subtype columns exist
+            # Check if category/subcategory columns exist
             has_category = 'category' in available_columns
-            has_subtype = 'subtype' in available_columns
+            has_subcategory = 'subcategory' in available_columns
             
             # Validate and preview data
             valid_rows = []
@@ -431,9 +431,9 @@ class ImportTab:
                     if amount <= 0:
                         raise ValueError(f"Amount must be positive: {amount}")
                     
-                    # Get or predict category/subtype
+                    # Get or predict category/subcategory
                     category = row.get('category', '').strip() if has_category else ''
-                    subtype = row.get('subtype', '').strip() if has_subtype else ''
+                    subcategory = row.get('subcategory', '').strip() if has_subcategory else ''
                     description = row['description'].strip()
                     
                     status = 'Identified'
@@ -444,7 +444,7 @@ class ImportTab:
                         prediction = self.category_mapper.predict_category(description, transaction_type)
                         if prediction:
                             category = prediction['category']
-                            subtype = prediction['subtype']
+                            subcategory = prediction['subcategory']
                             status = 'Auto-Identified'
                             tag = 'identified'
                             identified_count += 1
@@ -461,7 +461,7 @@ class ImportTab:
                         'date': parsed_date,
                         'type': transaction_type,
                         'category': category,
-                        'subtype': subtype,
+                        'subcategory': subcategory,
                         'amount': f"{amount:.2f}",
                         'description': description,
                         'status': status,
@@ -539,7 +539,7 @@ class ImportTab:
                     "date": row['date'],
                     "type": row['type'],
                     "category": row['category'],
-                    "subtype": row['subtype'],
+                    "subcategory": row['subcategory'],
                     "amount": float(row['amount']),
                     "description": row['description']
                 }
@@ -550,8 +550,10 @@ class ImportTab:
                 # Learn from newly imported transactions (only those with valid categories)
                 valid_transactions = [txn for txn in transactions_to_import if txn['category'] != '???']
                 if valid_transactions:
-                    self.category_mapper.learn_from_transactions(valid_transactions)
-                
+                    for transaction in valid_transactions:
+                        self.category_mapper.learn_from_transaction(transaction['description'], transaction['category'], transaction['subcategory'], transaction['type'], False)
+                    self.category_mapper.save_mappings()
+
                 # Clear preview
                 self.clear_preview()
                 self.csv_file_var.set("")
@@ -593,7 +595,7 @@ class ImportTab:
         try:
             # Write CSV file with unidentified transactions
             with open(filename, 'w', newline='', encoding='utf-8') as file:
-                fieldnames = ['date', 'type', 'category', 'subtype', 'amount', 'description']
+                fieldnames = ['date', 'type', 'category', 'subcategory', 'amount', 'description']
                 writer = csv.DictWriter(file, fieldnames=fieldnames)
                 writer.writeheader()
                 
@@ -602,7 +604,7 @@ class ImportTab:
                         'date': row['date'],
                         'type': row['type'],
                         'category': '',  # Leave empty for manual entry
-                        'subtype': '',
+                        'subcategory': '',
                         'amount': row['amount'],
                         'description': row['description']
                     })
