@@ -1,12 +1,14 @@
 """
 Input Tab
 Handles manual transaction input and display.
+Now includes column sorting, inline editing, and CSV export of existing transactions.
 """
 
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 from datetime import datetime
 from typing import Callable
+import csv
 
 from constants import INCOME_CATEGORIES, EXPENSE_CATEGORIES, INCOME_SUBTYPES, EXPENSE_SUBTYPES
 
@@ -26,9 +28,17 @@ class InputTab:
         # Initialize variables
         self.init_variables()
         
+        # Track sort state for each column
+        self.sort_reverse = {}
+        
         # Create the interface
         self.create_input_form()
         self.create_transaction_list()
+
+        self.category_mapper = self.data_manager.category_mapper
+
+        # Learn from existing data
+        self.data_manager.learn_from_existing_data()
         
         # Update display
         self.update_display()
@@ -85,22 +95,26 @@ class InputTab:
     
     def create_transaction_list(self):
         """Create the transaction list display"""
-        list_frame = ttk.LabelFrame(self.frame, text="Recent Transactions", padding="10")
+        list_frame = ttk.LabelFrame(self.frame, text="Recent Transactions (Double-click to edit, Click headers to sort)", padding="10")
         list_frame.pack(fill='both', expand=True, padx=10, pady=5)
         
         # Create treeview
         columns = ('Date', 'Type', 'Category', 'Subtype', 'Amount', 'Description')
         self.transaction_tree = ttk.Treeview(list_frame, columns=columns, show='headings', height=15)
         
-        # Configure columns
+        # Initialize sort state
+        self.sort_reverse = {col: False for col in columns}
+        
+        # Configure columns with sorting
         for col in columns:
-            self.transaction_tree.heading(col, text=col)
+            self.transaction_tree.heading(col, text=col, 
+                                         command=lambda c=col: self._sort_column(c))
             if col == 'Amount':
                 self.transaction_tree.column(col, width=100, anchor='center')
             elif col in ['Date', 'Subtype']:
-                self.transaction_tree.column(col, width=100, anchor = 'center')
+                self.transaction_tree.column(col, width=100, anchor='center')
             else:
-                self.transaction_tree.column(col, width=120, anchor = 'center')
+                self.transaction_tree.column(col, width=120, anchor='center')
         
         # Scrollbar
         scrollbar = ttk.Scrollbar(list_frame, orient='vertical', command=self.transaction_tree.yview)
@@ -109,8 +123,216 @@ class InputTab:
         self.transaction_tree.pack(side='left', fill='both', expand=True)
         scrollbar.pack(side='right', fill='y')
         
-        # Delete button
-        ttk.Button(list_frame, text="Delete Selected", command=self.delete_transaction).pack(pady=5)
+        # Bind double-click event
+        self.transaction_tree.bind('<Double-1>', self._on_double_click)
+        
+        # Button frame for actions
+        action_button_frame = ttk.Frame(list_frame)
+        action_button_frame.pack(pady=5)
+        
+        ttk.Button(action_button_frame, text="Delete Selected", command=self.delete_transaction).pack(side='left', padx=5)
+
+    def _sort_column(self, col):
+        """Sort treeview by column"""
+        # Get all items as list of (values, item_id)
+        items = [(self.transaction_tree.set(item, col), item) for item in self.transaction_tree.get_children('')]
+        
+        # Determine sort function based on column
+        if col == 'Amount':
+            # Sort numerically for amount (handle negative amounts)
+            def amount_key(x):
+                val = x[0].replace('$', '').replace(',', '').replace('-', '')
+                try:
+                    return float(val) * (-1 if '-' in x[0] else 1)
+                except:
+                    return 0
+            items.sort(key=amount_key, reverse=self.sort_reverse[col])
+        elif col == 'Date':
+            # Sort by date
+            items.sort(key=lambda x: x[0], reverse=self.sort_reverse[col])
+        else:
+            # Sort alphabetically for other columns
+            items.sort(key=lambda x: x[0].lower(), reverse=self.sort_reverse[col])
+        
+        # Rearrange items in sorted positions
+        for index, (val, item) in enumerate(items):
+            self.transaction_tree.move(item, '', index)
+        
+        # Toggle sort direction for next click
+        self.sort_reverse[col] = not self.sort_reverse[col]
+        
+        # Update column heading to show sort direction
+        direction = '▼' if self.sort_reverse[col] else '▲'
+        self.transaction_tree.heading(col, text=f"{col} {direction}")
+        
+        # Reset other column headings
+        for other_col in self.sort_reverse.keys():
+            if other_col != col:
+                self.transaction_tree.heading(other_col, text=other_col)
+    
+    def _on_double_click(self, event):
+        """Handle double-click to edit transaction"""
+        item = self.transaction_tree.selection()
+        if not item:
+            return
+        
+        item_id = item[0]
+        values = self.transaction_tree.item(item_id, 'values')
+        
+        # Find the corresponding transaction
+        date_str = values[0]
+        transaction_type = values[1]
+        category = values[2]
+        amount_str = values[4].replace('$', '').replace('-', '').replace(',', '')
+        
+        try:
+            amount = float(amount_str)
+            
+            # Find matching transaction
+            for transaction in self.data_manager.transactions:
+                if (transaction['date'] == date_str and 
+                    transaction['type'] == transaction_type and
+                    transaction['category'] == category and
+                    abs(transaction['amount'] - amount) < 0.01):
+                    self._show_edit_dialog(item_id, transaction)
+                    break
+        except:
+            pass
+    
+    def _show_edit_dialog(self, item_id, transaction):
+        """Show dialog to edit transaction"""
+        dialog = tk.Toplevel(self.frame)
+        dialog.title("Edit Transaction")
+        dialog.geometry("450x350")
+        dialog.transient(self.frame)
+        dialog.grab_set()
+        
+        # Date
+        ttk.Label(dialog, text="Date:").grid(row=0, column=0, sticky='w', padx=10, pady=5)
+        date_var = tk.StringVar(value=transaction['date'])
+        ttk.Entry(dialog, textvariable=date_var, width=30).grid(row=0, column=1, sticky='w', padx=10, pady=5)
+        
+        # Type
+        ttk.Label(dialog, text="Type:").grid(row=1, column=0, sticky='w', padx=10, pady=5)
+        type_var = tk.StringVar(value=transaction['type'])
+        type_combo = ttk.Combobox(dialog, textvariable=type_var, 
+                                values=['Income', 'Expense', 'Retirement/Savings'], 
+                                state='readonly', width=28)
+        type_combo.grid(row=1, column=1, sticky='w', padx=10, pady=5)
+        
+        # Category
+        ttk.Label(dialog, text="Category:").grid(row=2, column=0, sticky='w', padx=10, pady=5)
+        category_var = tk.StringVar(value=transaction['category'])
+        
+        # Get existing categories
+        existing_categories = self.data_manager.getCategories(type_var.get())
+        
+        category_combo = ttk.Combobox(dialog, textvariable=category_var, 
+                                    values=existing_categories, width=28)
+        category_combo.grid(row=2, column=1, sticky='w', padx=10, pady=5)
+        
+        # Subtype
+        ttk.Label(dialog, text="Subtype:").grid(row=3, column=0, sticky='w', padx=10, pady=5)
+        subtype_var = tk.StringVar(value=transaction.get('subtype', ''))
+        
+        if category_var.get() != "":
+            subtype_options = self.data_manager.getSubtypes(type_var.get(), category_var.get())
+        else:
+            subtype_options = []
+        
+        subtype_combo = ttk.Combobox(dialog, textvariable=subtype_var, 
+                                    values=subtype_options, width=28)
+        subtype_combo.grid(row=3, column=1, sticky='w', padx=10, pady=5)
+        
+        # Amount
+        ttk.Label(dialog, text="Amount:").grid(row=4, column=0, sticky='w', padx=10, pady=5)
+        amount_var = tk.StringVar(value=str(transaction['amount']))
+        ttk.Entry(dialog, textvariable=amount_var, width=30).grid(row=4, column=1, sticky='w', padx=10, pady=5)
+        
+        # Description
+        ttk.Label(dialog, text="Description:").grid(row=5, column=0, sticky='w', padx=10, pady=5)
+        description_var = tk.StringVar(value=transaction['description'])
+        ttk.Entry(dialog, textvariable=description_var, width=30).grid(row=5, column=1, sticky='w', padx=10, pady=5)
+        
+        # Update category/subtype options when type changes
+        def update_category_options(event):
+            category_combo.config(values=self.data_manager.getCategories(type_combo.get()))
+            category_combo.set('')
+            subtype_combo.set('')
+        
+        def update_subtype_options(event):
+            subtype_combo.config(values=self.data_manager.getSubtypes(type_combo.get(), category_combo.get()))
+            subtype_combo.set('')
+        
+        type_combo.bind("<<ComboboxSelected>>", update_category_options)
+        category_combo.bind("<<ComboboxSelected>>", update_subtype_options)
+        
+        # Buttons
+        button_frame = ttk.Frame(dialog)
+        button_frame.grid(row=6, column=0, columnspan=2, pady=20)
+        
+        def save_edit():
+            new_date = date_var.get().strip()
+            new_type = type_var.get()
+            new_category = category_var.get().strip()
+            new_subtype = subtype_var.get().strip()
+            new_amount_str = amount_var.get().strip()
+            new_description = description_var.get().strip()
+            
+            # Validate inputs
+            if not all([new_date, new_type, new_category, new_amount_str]):
+                messagebox.showwarning("Missing Fields", "Please fill in all required fields.")
+                return
+            
+            # Validate date format
+            try:
+                datetime.strptime(new_date, "%Y-%m-%d")
+            except ValueError:
+                messagebox.showwarning("Invalid Date", "Date must be in YYYY-MM-DD format.")
+                return
+            
+            # Validate amount
+            try:
+                new_amount = float(new_amount_str)
+                if new_amount <= 0:
+                    messagebox.showwarning("Invalid Amount", "Amount must be positive.")
+                    return
+            except ValueError:
+                messagebox.showwarning("Invalid Amount", "Please enter a valid number for amount.")
+                return
+            
+            # Update transaction
+            transaction['date'] = new_date
+            transaction['type'] = new_type
+            transaction['category'] = new_category
+            transaction['subtype'] = new_subtype
+            transaction['amount'] = new_amount
+            transaction['description'] = new_description
+            
+            # Save changes
+            if self.data_manager.save_data():
+                            # Save mapping if requested
+                self.category_mapper.learn_from_transaction(
+                    new_description,
+                    new_category,
+                    new_subtype,
+                    new_type
+                )
+                self.data_manager.update_all_similar_transactions(new_description, new_type, new_category, new_subtype)
+                self.refresh_callback()
+                messagebox.showinfo("Success", "Transaction updated successfully!")
+                dialog.destroy()
+            else:
+                messagebox.showerror("Error", "Failed to save changes.")
+        
+        ttk.Button(button_frame, text="Save", command=save_edit).pack(side=tk.LEFT, padx=5)
+        ttk.Button(button_frame, text="Cancel", command=dialog.destroy).pack(side=tk.LEFT, padx=5)
+        
+        # Center dialog
+        dialog.update_idletasks()
+        x = (dialog.winfo_screenwidth() // 2) - (dialog.winfo_width() // 2)
+        y = (dialog.winfo_screenheight() // 2) - (dialog.winfo_height() // 2)
+        dialog.geometry(f"+{x}+{y}")
     
     def update_categories(self, event=None):
         """Update category dropdown based on transaction type"""
@@ -241,6 +463,8 @@ class InputTab:
             if transaction['type'] == 'Expense':
                 amount_str = f"-{amount_str}"
                 tag = "Expense"
+            elif transaction['type'] == 'Retirement/Savings':
+                tag = "Retirement"
             
             self.transaction_tree.insert('', 'end', values=(
                 transaction['date'],
@@ -248,9 +472,9 @@ class InputTab:
                 transaction['category'],
                 transaction.get('subtype', ''),
                 amount_str,
-                transaction['description'],
-                tag
-            ))
+                transaction['description']
+            ), tags=(tag,))
         
         self.transaction_tree.tag_configure('Income', background="#03310e")
         self.transaction_tree.tag_configure('Expense', background="#530b0b")
+        self.transaction_tree.tag_configure('Retirement', background="#1a3a52")

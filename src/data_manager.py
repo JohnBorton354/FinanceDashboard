@@ -11,6 +11,111 @@ from datetime import datetime, timedelta
 from typing import List, Dict, Optional
 import constants
 
+class CategoryMapper:
+    """Learns and applies category/subtype mappings based on transaction descriptions"""
+    
+    def __init__(self, mapping_file='category_mappings.json'):
+        self.mapping_file = mapping_file
+        self.mappings = self.load_mappings()
+    
+    def load_mappings(self) -> Dict:
+        """Load saved category mappings from file"""
+        if os.path.exists(self.mapping_file):
+            try:
+                with open(self.mapping_file, 'r', encoding='utf-8') as f:
+                    return json.load(f)
+            except Exception as e:
+                print(f"Error loading mappings: {e}")
+                return {}
+        return {}
+    
+    def save_mappings(self):
+        """Save category mappings to file"""
+        try:
+            with open(self.mapping_file, 'w', encoding='utf-8') as f:
+                json.dump(self.mappings, indent=2, fp=f)
+        except Exception as e:
+            print(f"Error saving mappings: {e}")
+    
+    def learn_from_transaction(self, description: str, category: str, subtype: str, transaction_type: str, single = True):
+        """Learn category/subtype mapping from a transaction"""
+        if not description:
+            return
+        
+        # Create a normalized key from description
+        key = self._normalize_description(description)
+        
+        # Check if this description already exists with different category/subtype
+        # if key in self.mappings:
+        #     existing = self.mappings[key]
+        #     # If mapping conflict detected, mark as ambiguous and don't use for prediction
+        #     print("prev: {}, {}, {}".format(existing['category'], existing['subtype'], existing['type']))
+        #     print("post: {}, {}, {}".format(category, subtype, transaction_type))
+        #     if (existing['category'] != category or 
+        #         existing['subtype'] != subtype or 
+        #         existing['type'] != transaction_type):
+        #         self.mappings[key] = {
+        #             'category': None,
+        #             'subtype': None,
+        #             'type': None,
+        #             'ambiguous': True,
+        #             'original_description': description
+        #         }
+        #         return
+        
+        # Store the mapping
+        self.mappings[key] = {
+            'category': category,
+            'subtype': subtype,
+            'type': transaction_type,
+            'original_description': description
+        }
+        if single:
+            self.save_mappings()
+    
+    def learn_from_transactions(self, transactions: List[Dict], single = False):
+        """Learn from multiple transactions"""
+        for txn in transactions:
+            if txn.get('description') and txn.get('category'):
+                self.learn_from_transaction(
+                    txn['description'],
+                    txn['category'],
+                    txn.get('subtype', ''),
+                    txn['type']
+                )
+        self.save_mappings()
+    
+    def predict_category(self, description: str, transaction_type: str) -> Optional[Dict]:
+        """Predict category/subtype based on description"""
+        if not description:
+            return None
+        
+        key = self._normalize_description(description)
+        
+        # Exact match
+        if key in self.mappings:
+            mapping = self.mappings[key]
+            # Don't predict if marked as ambiguous
+            if mapping.get('ambiguous'):
+                return None
+            if mapping['type'] == transaction_type:
+                return {
+                    'category': mapping['category'],
+                    'subtype': mapping['subtype']
+                }
+        
+        # Don't do partial matching - only use exact matches to avoid ambiguity
+        return None
+    
+    def _normalize_description(self, description: str) -> str:
+        """Normalize description for matching"""
+        # Convert to lowercase, remove extra whitespace
+        normalized = ' '.join(description.lower().split())
+        # Remove common punctuation
+        for char in '.,!?;:':
+            normalized = normalized.replace(char, '')
+        return normalized
+
 
 class DataManager:
     """Manages transaction and asset data operations"""
@@ -23,7 +128,25 @@ class DataManager:
         self.assets_file = assets_file
         self.transactions = self.load_data()
         self.assets = self.load_assets()
+
+        self.category_mapper = CategoryMapper()
     
+    def learn_from_existing_data(self):
+        """Learn categories from existing transactions in the data manager"""
+        try:
+            existing_transactions = self.load_data()
+            if existing_transactions:
+                self.category_mapper.learn_from_transactions(existing_transactions)
+        except Exception as e:
+            print(f"Error learning from existing data: {e}")
+    
+    def update_all_similar_transactions(self, description, type, category, subtype):
+        for transaction in self.transactions:
+            if transaction["description"] == description:
+                transaction["type"] = type
+                transaction["category"] = category
+                transaction["subtype"] = subtype
+
     def load_data(self) -> List[Dict]:
         """Load transaction data from JSON file"""
         if os.path.exists(self.data_file):

@@ -599,7 +599,7 @@ class VisualizationTab:
             for cat, amount in savings_raw.items():
                 allocation_layer[f"Savings: {cat}"] = amount
         
-        allocation_layer = allocation_layer[allocation_layer > 0].sort_values(ascending=True)
+        allocation_layer = allocation_layer[allocation_layer >= 0].sort_values(ascending=True)
 
         def get_font_size(height):
             """Dynamic font sizing based on box height"""

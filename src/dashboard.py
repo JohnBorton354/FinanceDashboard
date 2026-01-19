@@ -49,7 +49,7 @@ class FinanceDashboard:
           foreground=[("selected", "#c6c9db")]) # Text color of the selected tab
         
         # Initialize tabs
-        self.home_tab = HomeTab(self.sidebook, self.data_manager)
+        self.home_tab = HomeTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.visualization_tab = VisualizationTab(self.sidebook, self.data_manager)
         self.analysis_tab = AnalysisTab(self.sidebook, self.data_manager)
         self.asset_tab = AssetTab(self.sidebook, self.data_manager)

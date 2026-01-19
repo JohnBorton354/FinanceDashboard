@@ -25,13 +25,13 @@ INCOME_SUBTYPES = {
 EXPENSE_SUBTYPES = {
     "Food & Dining": ["Groceries", "Restaurant", "Fast Food", "Coffee", "Delivery", "Cafeteria","Specialty"],
     "Transportation": ["Gas", "Public Transit", "Uber/Taxi", "Parking", "Maintenance"],
-    "Shopping": ["Clothing", "Electronics", "Home", "Books", "Gift", "Other"],
+    "Shopping": ["Clothing", "Electronics", "Home", "Books", "Gift", "Self-Care", "Other"],
     "Entertainment": ["Events", "Movies", "Games", "Hobbies", "Subscriptions"],
     "Bills & Utilities": ["Rent","Electricity", "Gas", "Water", "Internet", "Phone", "Insurance"],
     "Loans":["Interest","Principal"],
     "Healthcare": ["Doctor", "Dentist", "Pharmacy", "Health Insurance", "Gym", "Vision"],
     "Education": ["Tuition", "Books", "Courses", "Training", "Certification"],
-    "Travel": ["Flights", "Hotels", "Car Rental", "Tours", "Food & Dining"],
+    "Travel": ["Flights", "Hotels", "Car Rental", "Tours", "Food & Dining", "Logistics"],
     "Pet":["Vet","Basic Needs & Toys"],
     "Other": ["Gifts", "Donations", "Fees", "Miscellaneous"]
 }
