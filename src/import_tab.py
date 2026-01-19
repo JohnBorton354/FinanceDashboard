@@ -1,7 +1,7 @@
 """
 Import Tab
 Handles CSV import functionality with date parsing, validation, and intelligent category mapping.
-Now includes inline editing of categories and subtypes.
+Now includes inline editing of categories and subtypes, column sorting, and filtering.
 """
 
 import tkinter as tk
@@ -138,6 +138,7 @@ class ImportTab:
         self.import_status_var = tk.StringVar(value="Select a CSV file to preview")
         self.csv_preview_data = []
         self.unidentified_rows = []
+        self.show_needs_review_only = tk.BooleanVar(value=False)
         
         # Initialize category mapper
         self.category_mapper = CategoryMapper()
@@ -173,6 +174,7 @@ class ImportTab:
 • Type: "Income" or "Expense"
 • Amount: Positive numbers only
 • Double-click any transaction to edit category/subtype before importing
+• Click column headers to sort
 • Unidentified transactions will be exported to a separate CSV for manual review"""
         
         ttk.Label(instructions_frame, text=instructions, justify='left', font=('Courier', 9)).pack(anchor='w')
@@ -188,12 +190,15 @@ class ImportTab:
     
     def create_preview_section(self):
         """Create the preview section"""
-        preview_frame = ttk.LabelFrame(self.frame, text="CSV Preview (Double-click to edit)", padding="10")
+        preview_frame = ttk.LabelFrame(self.frame, text="CSV Preview (Double-click to edit, Click headers to sort)", padding="10")
         preview_frame.pack(fill='both', expand=True, padx=5, pady=2)
         
         # Create preview treeview
         self.preview_columns = ('date', 'type', 'category', 'subtype', 'amount', 'description', 'status')
         self.preview_tree = ttk.Treeview(preview_frame, columns=self.preview_columns, show='headings', height=12)
+        
+        # Track sort state for each column
+        self.sort_reverse = {col: False for col in self.preview_columns}
         
         column_widths = {
             'date': 100,
@@ -205,8 +210,10 @@ class ImportTab:
             'status': 100
         }
         
+        # Setup columns with sorting
         for col in self.preview_columns:
-            self.preview_tree.heading(col, text=col.title())
+            self.preview_tree.heading(col, text=col.title(), 
+                                     command=lambda c=col: self._sort_column(c))
             width = column_widths.get(col, 120)
             anchor = 'e' if col == 'amount' else 'w'
             self.preview_tree.column(col, width=width, anchor=anchor)
@@ -226,6 +233,76 @@ class ImportTab:
         # Bind double-click event
         self.preview_tree.bind('<Double-1>', self._on_double_click)
     
+    def _sort_column(self, col):
+        """Sort treeview by column"""
+        # Get all items as list of (values, item_id)
+        items = [(self.preview_tree.set(item, col), item) for item in self.preview_tree.get_children('')]
+        
+        # Determine sort function based on column
+        if col == 'amount':
+            # Sort numerically for amount
+            items.sort(key=lambda x: float(x[0]) if x[0] else 0, reverse=self.sort_reverse[col])
+        elif col == 'date':
+            # Sort by date
+            items.sort(key=lambda x: x[0], reverse=self.sort_reverse[col])
+        else:
+            # Sort alphabetically for other columns
+            items.sort(key=lambda x: x[0].lower(), reverse=self.sort_reverse[col])
+        
+        # Rearrange items in sorted positions
+        for index, (val, item) in enumerate(items):
+            self.preview_tree.move(item, '', index)
+        
+        # Toggle sort direction for next click
+        self.sort_reverse[col] = not self.sort_reverse[col]
+        
+        # Update column heading to show sort direction
+        direction = '▼' if self.sort_reverse[col] else '▲'
+        self.preview_tree.heading(col, text=f"{col.title()} {direction}")
+        
+        # Reset other column headings
+        for other_col in self.preview_columns:
+            if other_col != col:
+                self.preview_tree.heading(other_col, text=other_col.title())
+    
+    def _toggle_needs_review_filter(self):
+        """Toggle filter to show only transactions needing review"""
+        self.show_needs_review_only.set(not self.show_needs_review_only.get())
+        self._refresh_preview_display()
+        
+        # Update button text
+        if self.show_needs_review_only.get():
+            self.filter_button.config(text="Show All")
+        else:
+            self.filter_button.config(text="Show Needs Review Only")
+    
+    def _refresh_preview_display(self):
+        """Refresh the preview tree display based on current filter"""
+        # Clear tree
+        for item in self.preview_tree.get_children():
+            self.preview_tree.delete(item)
+        
+        # Determine which rows to display
+        if self.show_needs_review_only.get():
+            rows_to_display = [row for row in self.csv_preview_data if row['needs_review']]
+        else:
+            rows_to_display = self.csv_preview_data[:1000]  # Show first 1000 rows
+        
+        # Display rows
+        for row in rows_to_display:
+            self.preview_tree.insert('', 'end', 
+                values=(
+                    row['date'],
+                    row['type'],
+                    row['category'],
+                    row['subtype'],
+                    row['amount'],
+                    row['description'],
+                    row['status']
+                ),
+                tags=(row['tag'],)
+            )
+    
     def create_control_buttons(self):
         """Create the control buttons"""
         control_frame = ttk.Frame(self.frame)
@@ -235,6 +312,11 @@ class ImportTab:
         
         button_frame = ttk.Frame(control_frame)
         button_frame.pack(side='right', padx=10)
+        
+        # Add filter button
+        self.filter_button = ttk.Button(button_frame, text="Show Needs Review Only", 
+                                       command=self._toggle_needs_review_filter)
+        self.filter_button.pack(side='left', padx=5)
         
         ttk.Button(button_frame, text="Save Mappings", command=self.save_mappings).pack(side='left', padx=5)
         ttk.Button(button_frame, text="Import All", command=self.import_csv_data).pack(side='left', padx=5)
@@ -533,24 +615,12 @@ class ImportTab:
                 except Exception as e:
                     invalid_rows.append(f"Row {i+2}: {str(e)}")
             
-            # Display preview
-            for row in valid_rows[:1000]:  # Show first 1000 rows
-                self.preview_tree.insert('', 'end', 
-                    values=(
-                        row['date'],
-                        row['type'],
-                        row['category'],
-                        row['subtype'],
-                        row['amount'],
-                        row['description'],
-                        row['status']
-                    ),
-                    tags=(row['tag'],)
-                )
-            
             # Store valid rows for import
             self.csv_preview_data = valid_rows
             self.unidentified_rows = [row for row in valid_rows if row['needs_review']]
+            
+            # Display preview
+            self._refresh_preview_display()
             
             # Update status
             self._update_status_counts()
@@ -578,6 +648,8 @@ class ImportTab:
             self.preview_tree.delete(item)
         self.csv_preview_data = []
         self.unidentified_rows = []
+        self.show_needs_review_only.set(False)
+        self.filter_button.config(text="Show Needs Review Only")
         self.import_status_var.set("Preview cleared")
     
     def import_csv_data(self):
@@ -663,69 +735,25 @@ class ImportTab:
             return
         
         try:
-            # Write CSV file
+            # Write CSV file with unidentified transactions
             with open(filename, 'w', newline='', encoding='utf-8') as file:
                 fieldnames = ['date', 'type', 'category', 'subtype', 'amount', 'description']
                 writer = csv.DictWriter(file, fieldnames=fieldnames)
                 writer.writeheader()
-                writer.writerows(template_data)
+                
+                for row in self.unidentified_rows:
+                    writer.writerow({
+                        'date': row['date'],
+                        'type': row['type'],
+                        'category': '',  # Leave empty for manual entry
+                        'subtype': '',
+                        'amount': row['amount'],
+                        'description': row['description']
+                    })
             
-            messagebox.showinfo("Template Exported", 
-                f"CSV template saved to:\n{filename}\n\n"
-                f"Note: Category/subtype can be left empty - the system will try to identify them!")
+            messagebox.showinfo("Unidentified Exported", 
+                f"{len(self.unidentified_rows)} unidentified transactions saved to:\n{filename}\n\n"
+                f"Fill in categories and re-import when ready!")
             
         except Exception as e:
-            messagebox.showerror("Export Error", f"Failed to export template: {str(e)}")
-    
-    # def export_csv_template(self):
-    #     """Export a CSV template file"""
-    #     filename = filedialog.asksaveasfilename(
-    #         title="Save CSV Template",
-    #         defaultextension=".csv",
-    #         filetypes=[("CSV files", "*.csv"), ("All files", "*.*")]
-    #     )
-        
-    #     if not filename:
-    #         return
-        
-    #     try:
-    #         # Create sample data
-    #         template_data = [
-    #             {
-    #                 'date': '01/15/2024',
-    #                 'type': 'Income',
-    #                 'category': 'Salary',
-    #                 'subtype': 'Base Pay',
-    #                 'amount': '3000.00',
-    #                 'description': 'Monthly salary'
-    #             },
-    #             {
-    #                 'date': '01/16/2024',
-    #                 'type': 'Expense',
-    #                 'category': 'Food & Dining',
-    #                 'subtype': 'Restaurant',
-    #                 'amount': '45.50',
-    #                 'description': 'Lunch at restaurant'
-    #             },
-    #             {
-    #                 'date': '01/17/2024',
-    #                 'type': 'Expense',
-    #                 'category': '',  # Empty to show smart import works
-    #                 'subtype': '',
-    #                 'amount': '25.00',
-    #                 'description': 'Gas for car'
-    #             },
-    #             {
-    #                 'date': '01/18/2024',
-    #                 'type': 'Income',
-    #                 'category': '',  # Empty to show smart import works
-    #                 'subtype': '',
-    #                 'amount': '500.00',
-    #                 'description': 'Web development project'
-    #             }
-    #         ]
-            
-    #         # Write CSV file
-    #         with open(filename, 'w', newline='', encoding='utf-8') as file:
-    #             fieldnames = ['date', 'type', 'category', 'subtype', 'amount', 'description']
-    #             writer = csv.DictWriter(file, fiel
+            messagebox.showerror("Export Error", f"Failed to export unidentified: {str(e)}")
