@@ -123,51 +123,75 @@ class HomeTab:
         kpi_frame = ttk.Frame(main_frame)
         kpi_frame.pack(fill="x", pady=10)
 
-        # Top row KPIs
-        top_kpi_frame = ttk.Frame(kpi_frame)
-        top_kpi_frame.pack(fill="x", pady=(0, 5))
+        # Top row KPIs - Row 1: Income and Assets
+        top_row1_frame = ttk.Frame(kpi_frame)
+        top_row1_frame.pack(fill="x", pady=(0, 5))
 
         self.total_income_label = ttk.Label(
-            top_kpi_frame, 
-            text="Total Income: $0.00", 
-            font=("Arial", 12, "bold"), 
+            top_row1_frame,
+            text="Total Income: $0.00",
+            font=("Arial", 11, "bold"),
             foreground="green"
         )
-        self.total_income_label.pack(side="left", expand=True, padx=10)
+        self.total_income_label.pack(side="left", expand=True, padx=5)
+
+        self.total_assets_label = ttk.Label(
+            top_row1_frame,
+            text="Total Assets: $0.00",
+            font=("Arial", 11, "bold"),
+            foreground="green"
+        )
+        self.total_assets_label.pack(side="left", expand=True, padx=5)
+
+        # Top row KPIs - Row 2: Expenses and Liabilities
+        top_row2_frame = ttk.Frame(kpi_frame)
+        top_row2_frame.pack(fill="x", pady=(0, 5))
 
         self.total_expense_label = ttk.Label(
-            top_kpi_frame, 
-            text="Total Expenses: $0.00", 
-            font=("Arial", 12, "bold"), 
+            top_row2_frame,
+            text="Total Expenses: $0.00",
+            font=("Arial", 11, "bold"),
             foreground="red"
         )
-        self.total_expense_label.pack(side="left", expand=True, padx=10)
+        self.total_expense_label.pack(side="left", expand=True, padx=5)
 
-        self.net_total_label = ttk.Label(
-            top_kpi_frame, 
-            text="Net: $0.00", 
-            font=("Arial", 12, "bold"), 
+        self.total_liabilities_label = ttk.Label(
+            top_row2_frame,
+            text="Total Liabilities: $0.00",
+            font=("Arial", 11, "bold"),
+            foreground="red"
+        )
+        self.total_liabilities_label.pack(side="left", expand=True, padx=5)
+
+        # Middle row KPI (Net Worth - prominently displayed)
+        middle_kpi_frame = ttk.Frame(kpi_frame)
+        middle_kpi_frame.pack(fill="x", pady=5)
+
+        self.net_worth_label = ttk.Label(
+            middle_kpi_frame,
+            text="Net Worth: $0.00",
+            font=("Arial", 14, "bold"),
             foreground="white"
         )
-        self.net_total_label.pack(side="left", expand=True, padx=10)
+        self.net_worth_label.pack(side="left", expand=True)
 
-        # Bottom row KPIs
+        # Bottom row KPIs (Monthly averages)
         bottom_kpi_frame = ttk.Frame(kpi_frame)
         bottom_kpi_frame.pack(fill="x")
 
         self.avg_income_label = ttk.Label(
-            bottom_kpi_frame, 
-            text="Avg Monthly Income: $0.00", 
-            font=("Arial", 11)
+            bottom_kpi_frame,
+            text="Avg Monthly Income: $0.00",
+            font=("Arial", 10)
         )
-        self.avg_income_label.pack(side="left", expand=True, padx=10)
+        self.avg_income_label.pack(side="left", expand=True, padx=5)
 
         self.avg_expense_label = ttk.Label(
-            bottom_kpi_frame, 
-            text="Avg Monthly Expense: $0.00", 
-            font=("Arial", 11)
+            bottom_kpi_frame,
+            text="Avg Monthly Expense: $0.00",
+            font=("Arial", 10)
         )
-        self.avg_expense_label.pack(side="left", expand=True, padx=10)
+        self.avg_expense_label.pack(side="left", expand=True, padx=5)
 
         # Recent transactions section
         tx_frame = ttk.LabelFrame(main_frame, text="Recent Transactions", padding=10)
@@ -219,11 +243,19 @@ class HomeTab:
         # --- KPIs ---
         total_income = df[df["type"] == "Income"]["amount"].sum()
         total_expense = df[df["type"] == "Expense"]["amount"].sum()
-        net_total = total_income - total_expense
+        cash_flow = total_income - total_expense
+
+        # Get asset and liability data
+        net_worth_data = self.transaction_manager.get_net_worth()
+        total_assets = net_worth_data['total_assets']
+        total_liabilities = net_worth_data['total_liabilities']
+
+        # Calculate true net worth: Assets + Cash Flow - Liabilities
+        net_worth = total_assets + cash_flow - total_liabilities
 
         # Calculate monthly averages
         monthly = df.groupby([df["date"].dt.to_period("M"), "type"])["amount"].sum().unstack(fill_value=0)
-        
+
         if not monthly.empty:
             monthly.index = monthly.index.to_timestamp()
             avg_income = monthly.get("Income", pd.Series([0])).mean()
@@ -235,104 +267,160 @@ class HomeTab:
         # Update KPI labels
         self.total_income_label.config(text=f"Total Income: ${total_income:,.2f}")
         self.total_expense_label.config(text=f"Total Expenses: ${total_expense:,.2f}")
-        
-        # Net total with color coding
-        net_color = "green" if net_total >= 0 else "red"
-        self.net_total_label.config(
-            text=f"Net: ${net_total:,.2f}", 
-            foreground=net_color
+        self.total_assets_label.config(text=f"Total Assets: ${total_assets:,.2f}")
+        self.total_liabilities_label.config(text=f"Total Liabilities: ${total_liabilities:,.2f}")
+
+        # Net worth with color coding
+        net_worth_color = "green" if net_worth >= 0 else "red"
+        self.net_worth_label.config(
+            text=f"Net Worth: ${net_worth:,.2f}",
+            foreground=net_worth_color
         )
-        
+
         self.avg_income_label.config(text=f"Avg Monthly Income: ${avg_income:,.2f}")
         self.avg_expense_label.config(text=f"Avg Monthly Expense: ${avg_expense:,.2f}")
 
-        # --- Net Worth Chart (Smoothed) ---
+        # --- Cumulative Net Worth Chart ---
         self.ax_networth.clear()
         self.ax_networth.set_facecolor("#1e1e1e")
 
         try:
+            # Get transactions and calculate cash flow
             df_sorted = df.sort_values("date").copy()
-            
-            # Calculate net and cumulative values
             df_sorted["net"] = df_sorted.apply(
-                lambda x: x["amount"] if x["type"] == "Income" else -x["amount"], 
+                lambda x: x["amount"] if x["type"] == "Income" else -x["amount"],
                 axis=1
             )
-            df_sorted["cumulative"] = df_sorted["net"].cumsum()
-            
-            # Apply smoothing only if we have enough data points
-            # window_size = 1
-            # if window_size > 1:
-            #     df_sorted["smooth"] = df_sorted["cumulative"].rolling(
-            #         window=window_size, 
-            #         min_periods=1, 
-            #         center=True
-            #     ).mean()
-            # else:
-            df_sorted["smooth"] = df_sorted["cumulative"]
 
-            # Plot with gradient effect
-            line_color = "cyan" if df_sorted["smooth"].iloc[-1] >= 0 else "red"
-            self.ax_networth.plot(
-                df_sorted["date"], 
-                df_sorted["smooth"], 
-                color=line_color, 
-                linewidth=2, 
-                alpha=0.9
-            )
-            
-            # Add fill under curve
-            self.ax_networth.fill_between(
-                df_sorted["date"], 
-                df_sorted["smooth"], 
-                0, 
-                alpha=0.2, 
-                color=line_color
-            )
-            
-            # Add zero line reference
-            if df_sorted["smooth"].min() < 0 or df_sorted["smooth"].max() > 0:
-                self.ax_networth.axhline(
-                    y=0, 
-                    color='white', 
-                    linestyle='--', 
-                    linewidth=0.5, 
-                    alpha=0.5
+            # Get assets and liabilities timeline
+            assets_liabilities_df = self.transaction_manager.get_assets_liabilities_timeline()
+
+            # Create a combined timeline
+            combined_data = []
+
+            # Add transactions
+            for _, row in df_sorted.iterrows():
+                combined_data.append({
+                    'date': row['date'],
+                    'cash_flow': row['net'],
+                    'asset': 0,
+                    'liability': 0
+                })
+
+            # Add assets and liabilities
+            for _, row in assets_liabilities_df.iterrows():
+                if row['type'] == 'asset':
+                    combined_data.append({
+                        'date': row['date'],
+                        'cash_flow': 0,
+                        'asset': row['amount'],
+                        'liability': 0
+                    })
+                else:  # liability
+                    combined_data.append({
+                        'date': row['date'],
+                        'cash_flow': 0,
+                        'asset': 0,
+                        'liability': row['amount']
+                    })
+
+            if combined_data:
+                # Create combined DataFrame and sort by date
+                combined_df = pd.DataFrame(combined_data).sort_values('date')
+
+                # Calculate cumulative values
+                combined_df['cumulative_cash'] = combined_df['cash_flow'].cumsum()
+                combined_df['cumulative_assets'] = combined_df['asset'].cumsum()
+                combined_df['cumulative_liabilities'] = combined_df['liability'].cumsum()
+
+                # Net worth = Cash Flow + Assets - Liabilities
+                combined_df['net_worth'] = (combined_df['cumulative_cash'] +
+                                           combined_df['cumulative_assets'] -
+                                           combined_df['cumulative_liabilities'])
+
+                # Plot net worth over time
+                line_color = "cyan" if combined_df["net_worth"].iloc[-1] >= 0 else "red"
+                self.ax_networth.plot(
+                    combined_df["date"],
+                    combined_df["net_worth"],
+                    color=line_color,
+                    linewidth=2,
+                    alpha=0.9
+                )
+
+                # Add fill under curve
+                self.ax_networth.fill_between(
+                    combined_df["date"],
+                    combined_df["net_worth"],
+                    0,
+                    alpha=0.2,
+                    color=line_color
+                )
+
+                # Add zero line reference
+                if combined_df["net_worth"].min() < 0 or combined_df["net_worth"].max() > 0:
+                    self.ax_networth.axhline(
+                        y=0,
+                        color='white',
+                        linestyle='--',
+                        linewidth=0.5,
+                        alpha=0.5
+                    )
+            else:
+                # No combined data, just plot cash flow
+                df_sorted["cumulative"] = df_sorted["net"].cumsum()
+                line_color = "cyan" if df_sorted["cumulative"].iloc[-1] >= 0 else "red"
+                self.ax_networth.plot(
+                    df_sorted["date"],
+                    df_sorted["cumulative"],
+                    color=line_color,
+                    linewidth=2,
+                    alpha=0.9
+                )
+                self.ax_networth.fill_between(
+                    df_sorted["date"],
+                    df_sorted["cumulative"],
+                    0,
+                    alpha=0.2,
+                    color=line_color
                 )
 
             # Formatting
             self.ax_networth.set_title(
-                "Cumulative Net Worth", 
-                fontsize=12, 
-                fontweight="bold", 
+                "Cumulative Net Worth Over Time",
+                fontsize=12,
+                fontweight="bold",
                 color="white",
                 pad=10
             )
             self.ax_networth.tick_params(
-                colors="white", 
+                colors="white",
                 labelsize=9,
                 rotation=30
             )
-            
+
             # Format y-axis to show currency
             def currency_formatter(x, p):
                 return f'${x:,.0f}'
             self.ax_networth.yaxis.set_major_formatter(FuncFormatter(currency_formatter))
-            
+
             # Style spines
             for spine in self.ax_networth.spines.values():
                 spine.set_color("white")
                 spine.set_linewidth(0.5)
-            
-            self.ax_networth.grid(False)
-            
+
+            # Add grid lines
+            self.ax_networth.grid(True, alpha=0.3, linestyle='--', color='gray')
+
         except Exception as e:
             print(f"Error updating net worth chart: {e}")
+            import traceback
+            traceback.print_exc()
             self.ax_networth.text(
-                0.5, 0.5, 
-                "Error loading chart", 
-                ha='center', 
-                va='center', 
+                0.5, 0.5,
+                "Error loading chart",
+                ha='center',
+                va='center',
                 color='white',
                 transform=self.ax_networth.transAxes
             )
@@ -398,12 +486,28 @@ class HomeTab:
 
     def _show_empty_state(self, message="No transactions to display"):
         """Show empty state message when no data available"""
-        # Update KPIs to zero
+        # Get asset and liability data even when no transactions
+        net_worth_data = self.transaction_manager.get_net_worth()
+        total_assets = net_worth_data['total_assets']
+        total_liabilities = net_worth_data['total_liabilities']
+
+        # Calculate true net worth: Assets + Cash Flow (0) - Liabilities
+        net_worth = total_assets - total_liabilities
+
+        # Update KPIs
         self.total_income_label.config(text="Total Income: $0.00")
         self.total_expense_label.config(text="Total Expenses: $0.00")
+        self.total_assets_label.config(text=f"Total Assets: ${total_assets:,.2f}")
+        self.total_liabilities_label.config(text=f"Total Liabilities: ${total_liabilities:,.2f}")
         self.avg_income_label.config(text="Avg Monthly Income: $0.00")
         self.avg_expense_label.config(text="Avg Monthly Expense: $0.00")
-        self.net_total_label.config(text="Net: $0.00", foreground="white")
+
+        # Net worth with color coding
+        net_worth_color = "green" if net_worth >= 0 else "red"
+        self.net_worth_label.config(
+            text=f"Net Worth: ${net_worth:,.2f}",
+            foreground=net_worth_color
+        )
         
         # Show message in chart area
         self.ax_networth.clear()

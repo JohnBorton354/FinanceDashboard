@@ -44,11 +44,11 @@ class AssetTab:
                                            font=('Arial', 12, 'bold'), foreground='green')
         self.total_assets_label.grid(row=0, column=0, padx=20, pady=5)
         
-        self.total_debt_label = ttk.Label(summary_grid, text="Total Debt: $0.00", 
+        self.total_debt_label = ttk.Label(summary_grid, text="Total Liabilities: $0.00", 
                                          font=('Arial', 12, 'bold'), foreground='red')
         self.total_debt_label.grid(row=0, column=1, padx=20, pady=5)
         
-        self.net_worth_label = ttk.Label(summary_grid, text="Net Worth: $0.00", 
+        self.net_worth_label = ttk.Label(summary_grid, text="Assets-Liabilities: $0.00", 
                                         font=('Arial', 12, 'bold'), foreground='blue')
         self.net_worth_label.grid(row=0, column=2, padx=20, pady=5)
         
@@ -120,18 +120,20 @@ class AssetTab:
                   command=lambda: self._delete_asset('investments')).pack(side='left', padx=5)
         
         # Investments table
-        columns = ('name', 'type', 'initial_investment', 'current_value', 'return_rate', 'notes')
+        columns = ('name', 'type', 'acquisition_date', 'initial_investment', 'current_value', 'return_rate', 'notes')
         self.investments_tree = ttk.Treeview(frame, columns=columns, show='headings', height=10)
-        
+
         self.investments_tree.heading('name', text='Account Name')
         self.investments_tree.heading('type', text='Type')
+        self.investments_tree.heading('acquisition_date', text='Acquisition Date')
         self.investments_tree.heading('initial_investment', text='Initial Investment')
         self.investments_tree.heading('current_value', text='Current Value')
         self.investments_tree.heading('return_rate', text='Return Rate %')
         self.investments_tree.heading('notes', text='Notes')
-        
+
         self.investments_tree.column('name', width=150)
         self.investments_tree.column('type', width=120)
+        self.investments_tree.column('acquisition_date', width=100)
         self.investments_tree.column('initial_investment', width=120, anchor='e')
         self.investments_tree.column('current_value', width=120, anchor='e')
         self.investments_tree.column('return_rate', width=100, anchor='e')
@@ -160,18 +162,20 @@ class AssetTab:
                   command=lambda: self._delete_asset('savings')).pack(side='left', padx=5)
         
         # Savings table
-        columns = ('name', 'bank', 'balance', 'interest_rate', 'type', 'notes')
+        columns = ('name', 'bank', 'opened_date', 'balance', 'interest_rate', 'type', 'notes')
         self.savings_tree = ttk.Treeview(frame, columns=columns, show='headings', height=10)
-        
+
         self.savings_tree.heading('name', text='Account Name')
         self.savings_tree.heading('bank', text='Bank')
+        self.savings_tree.heading('opened_date', text='Opened Date')
         self.savings_tree.heading('balance', text='Balance')
         self.savings_tree.heading('interest_rate', text='Interest Rate %')
         self.savings_tree.heading('type', text='Account Type')
         self.savings_tree.heading('notes', text='Notes')
-        
+
         self.savings_tree.column('name', width=150)
         self.savings_tree.column('bank', width=120)
+        self.savings_tree.column('opened_date', width=100)
         self.savings_tree.column('balance', width=120, anchor='e')
         self.savings_tree.column('interest_rate', width=100, anchor='e')
         self.savings_tree.column('type', width=120)
@@ -200,20 +204,22 @@ class AssetTab:
                   command=lambda: self._delete_asset('loans')).pack(side='left', padx=5)
         
         # Loans table
-        columns = ('name', 'type', 'original_amount', 'remaining_balance', 'interest_rate', 
+        columns = ('name', 'type', 'origination_date', 'original_amount', 'remaining_balance', 'interest_rate',
                   'monthly_payment', 'notes')
         self.loans_tree = ttk.Treeview(frame, columns=columns, show='headings', height=10)
-        
+
         self.loans_tree.heading('name', text='Loan Name')
         self.loans_tree.heading('type', text='Type')
+        self.loans_tree.heading('origination_date', text='Origination Date')
         self.loans_tree.heading('original_amount', text='Original Amount')
         self.loans_tree.heading('remaining_balance', text='Remaining Balance')
         self.loans_tree.heading('interest_rate', text='Interest Rate %')
         self.loans_tree.heading('monthly_payment', text='Monthly Payment')
         self.loans_tree.heading('notes', text='Notes')
-        
+
         self.loans_tree.column('name', width=120)
         self.loans_tree.column('type', width=100)
+        self.loans_tree.column('origination_date', width=100)
         self.loans_tree.column('original_amount', width=120, anchor='e')
         self.loans_tree.column('remaining_balance', width=120, anchor='e')
         self.loans_tree.column('interest_rate', width=100, anchor='e')
@@ -490,35 +496,40 @@ Return on Investment: {roi:.2f}%"""
         """Add new investment dialog"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Add Investment")
-        dialog.geometry("400x320")
-        
+        dialog.geometry("400x360")
+
         ttk.Label(dialog, text="Account Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
         name_entry.grid(row=0, column=1, padx=5, pady=5)
-        
+
         ttk.Label(dialog, text="Type:").grid(row=1, column=0, sticky='e', padx=5, pady=5)
         type_var = tk.StringVar()
         type_combo = ttk.Combobox(dialog, textvariable=type_var, width=27,
-                                 values=['401k', 'IRA', 'Roth IRA', 'Brokerage', 
+                                 values=['401k', 'IRA', 'Roth IRA', 'Brokerage',
                                         'Stocks', 'Bonds', 'Mutual Funds', 'ETF', 'Crypto', 'Other'])
         type_combo.grid(row=1, column=1, padx=5, pady=5)
-        
-        ttk.Label(dialog, text="Initial Investment:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+
+        ttk.Label(dialog, text="Acquisition Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+        date_entry = ttk.Entry(dialog, width=30)
+        date_entry.grid(row=2, column=1, padx=5, pady=5)
+        date_entry.insert(0, datetime.now().strftime("%Y-%m-%d"))
+
+        ttk.Label(dialog, text="Initial Investment:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
         initial_entry = ttk.Entry(dialog, width=30)
-        initial_entry.grid(row=2, column=1, padx=5, pady=5)
-        
-        ttk.Label(dialog, text="Current Value:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
+        initial_entry.grid(row=3, column=1, padx=5, pady=5)
+
+        ttk.Label(dialog, text="Current Value:").grid(row=4, column=0, sticky='e', padx=5, pady=5)
         value_entry = ttk.Entry(dialog, width=30)
-        value_entry.grid(row=3, column=1, padx=5, pady=5)
-        
-        ttk.Label(dialog, text="Return Rate (%):").grid(row=4, column=0, sticky='e', padx=5, pady=5)
+        value_entry.grid(row=4, column=1, padx=5, pady=5)
+
+        ttk.Label(dialog, text="Return Rate (%):").grid(row=5, column=0, sticky='e', padx=5, pady=5)
         rate_entry = ttk.Entry(dialog, width=30)
-        rate_entry.grid(row=4, column=1, padx=5, pady=5)
-        
-        ttk.Label(dialog, text="Notes:").grid(row=5, column=0, sticky='ne', padx=5, pady=5)
+        rate_entry.grid(row=5, column=1, padx=5, pady=5)
+
+        ttk.Label(dialog, text="Notes:").grid(row=6, column=0, sticky='ne', padx=5, pady=5)
         notes_text = tk.Text(dialog, width=30, height=3)
-        notes_text.grid(row=5, column=1, padx=5, pady=5)
-        
+        notes_text.grid(row=6, column=1, padx=5, pady=5)
+
         def save():
             result = self.data_manager.add_investment(
                 name=name_entry.get(),
@@ -526,6 +537,7 @@ Return on Investment: {roi:.2f}%"""
                 initial_investment=float(initial_entry.get() or 0),
                 current_value=float(value_entry.get() or 0),
                 return_rate=float(rate_entry.get() or 0),
+                acquisition_date=date_entry.get(),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
 
@@ -534,42 +546,47 @@ Return on Investment: {roi:.2f}%"""
                 dialog.destroy()
             else:
                 messagebox.showerror("Error", "Failed to save investment")
-        
-        ttk.Button(dialog, text="Save", command=save).grid(row=6, column=0, columnspan=2, pady=10)
+
+        ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
     
     def _add_savings(self):
         """Add new savings account dialog"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Add Savings Account")
-        dialog.geometry("400x320")
-        
+        dialog.geometry("400x360")
+
         ttk.Label(dialog, text="Account Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
         name_entry.grid(row=0, column=1, padx=5, pady=5)
-        
+
         ttk.Label(dialog, text="Bank:").grid(row=1, column=0, sticky='e', padx=5, pady=5)
         bank_entry = ttk.Entry(dialog, width=30)
         bank_entry.grid(row=1, column=1, padx=5, pady=5)
-        
-        ttk.Label(dialog, text="Balance:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+
+        ttk.Label(dialog, text="Opened Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+        date_entry = ttk.Entry(dialog, width=30)
+        date_entry.grid(row=2, column=1, padx=5, pady=5)
+        date_entry.insert(0, datetime.now().strftime("%Y-%m-%d"))
+
+        ttk.Label(dialog, text="Balance:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
         balance_entry = ttk.Entry(dialog, width=30)
-        balance_entry.grid(row=2, column=1, padx=5, pady=5)
-        
-        ttk.Label(dialog, text="Interest Rate (%):").grid(row=3, column=0, sticky='e', padx=5, pady=5)
+        balance_entry.grid(row=3, column=1, padx=5, pady=5)
+
+        ttk.Label(dialog, text="Interest Rate (%):").grid(row=4, column=0, sticky='e', padx=5, pady=5)
         rate_entry = ttk.Entry(dialog, width=30)
-        rate_entry.grid(row=3, column=1, padx=5, pady=5)
-        
-        ttk.Label(dialog, text="Account Type:").grid(row=4, column=0, sticky='e', padx=5, pady=5)
+        rate_entry.grid(row=4, column=1, padx=5, pady=5)
+
+        ttk.Label(dialog, text="Account Type:").grid(row=5, column=0, sticky='e', padx=5, pady=5)
         type_var = tk.StringVar()
         type_combo = ttk.Combobox(dialog, textvariable=type_var, width=27,
-                                 values=['Savings', 'High-Yield Savings', 'Money Market', 
+                                 values=['Savings', 'High-Yield Savings', 'Money Market',
                                         'CD', 'Checking', 'Other'])
-        type_combo.grid(row=4, column=1, padx=5, pady=5)
-        
-        ttk.Label(dialog, text="Notes:").grid(row=5, column=0, sticky='ne', padx=5, pady=5)
+        type_combo.grid(row=5, column=1, padx=5, pady=5)
+
+        ttk.Label(dialog, text="Notes:").grid(row=6, column=0, sticky='ne', padx=5, pady=5)
         notes_text = tk.Text(dialog, width=30, height=3)
-        notes_text.grid(row=5, column=1, padx=5, pady=5)
-        
+        notes_text.grid(row=6, column=1, padx=5, pady=5)
+
         def save():
             result = self.data_manager.add_savings_account(
                 name=name_entry.get(),
@@ -577,6 +594,7 @@ Return on Investment: {roi:.2f}%"""
                 balance=float(balance_entry.get() or 0),
                 interest_rate=float(rate_entry.get() or 0),
                 account_type=type_var.get(),
+                opened_date=date_entry.get(),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
 
@@ -585,46 +603,51 @@ Return on Investment: {roi:.2f}%"""
                 dialog.destroy()
             else:
                 messagebox.showerror("Error", "Failed to save savings account")
-        
-        ttk.Button(dialog, text="Save", command=save).grid(row=6, column=0, columnspan=2, pady=10)
+
+        ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
     
     def _add_loan(self):
         """Add new loan dialog"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Add Loan")
-        dialog.geometry("400x350")
-        
+        dialog.geometry("400x390")
+
         ttk.Label(dialog, text="Loan Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
         name_entry.grid(row=0, column=1, padx=5, pady=5)
-        
+
         ttk.Label(dialog, text="Type:").grid(row=1, column=0, sticky='e', padx=5, pady=5)
         type_var = tk.StringVar()
         type_combo = ttk.Combobox(dialog, textvariable=type_var, width=27,
-                                 values=['Mortgage', 'Auto Loan', 'Student Loan', 
+                                 values=['Mortgage', 'Auto Loan', 'Student Loan',
                                         'Personal Loan', 'Credit Card', 'Other'])
         type_combo.grid(row=1, column=1, padx=5, pady=5)
-        
-        ttk.Label(dialog, text="Original Amount:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+
+        ttk.Label(dialog, text="Origination Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+        date_entry = ttk.Entry(dialog, width=30)
+        date_entry.grid(row=2, column=1, padx=5, pady=5)
+        date_entry.insert(0, datetime.now().strftime("%Y-%m-%d"))
+
+        ttk.Label(dialog, text="Original Amount:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
         original_entry = ttk.Entry(dialog, width=30)
-        original_entry.grid(row=2, column=1, padx=5, pady=5)
-        
-        ttk.Label(dialog, text="Remaining Balance:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
+        original_entry.grid(row=3, column=1, padx=5, pady=5)
+
+        ttk.Label(dialog, text="Remaining Balance:").grid(row=4, column=0, sticky='e', padx=5, pady=5)
         balance_entry = ttk.Entry(dialog, width=30)
-        balance_entry.grid(row=3, column=1, padx=5, pady=5)
-        
-        ttk.Label(dialog, text="Interest Rate (%):").grid(row=4, column=0, sticky='e', padx=5, pady=5)
+        balance_entry.grid(row=4, column=1, padx=5, pady=5)
+
+        ttk.Label(dialog, text="Interest Rate (%):").grid(row=5, column=0, sticky='e', padx=5, pady=5)
         rate_entry = ttk.Entry(dialog, width=30)
-        rate_entry.grid(row=4, column=1, padx=5, pady=5)
-        
-        ttk.Label(dialog, text="Monthly Payment:").grid(row=5, column=0, sticky='e', padx=5, pady=5)
+        rate_entry.grid(row=5, column=1, padx=5, pady=5)
+
+        ttk.Label(dialog, text="Monthly Payment:").grid(row=6, column=0, sticky='e', padx=5, pady=5)
         payment_entry = ttk.Entry(dialog, width=30)
-        payment_entry.grid(row=5, column=1, padx=5, pady=5)
-        
-        ttk.Label(dialog, text="Notes:").grid(row=6, column=0, sticky='ne', padx=5, pady=5)
+        payment_entry.grid(row=6, column=1, padx=5, pady=5)
+
+        ttk.Label(dialog, text="Notes:").grid(row=7, column=0, sticky='ne', padx=5, pady=5)
         notes_text = tk.Text(dialog, width=30, height=3)
-        notes_text.grid(row=6, column=1, padx=5, pady=5)
-        
+        notes_text.grid(row=7, column=1, padx=5, pady=5)
+
         def save():
             result = self.data_manager.add_loan(
                 name=name_entry.get(),
@@ -633,6 +656,7 @@ Return on Investment: {roi:.2f}%"""
                 remaining_balance=float(balance_entry.get() or 0),
                 interest_rate=float(rate_entry.get() or 0),
                 monthly_payment=float(payment_entry.get() or 0),
+                origination_date=date_entry.get(),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
 
@@ -641,8 +665,8 @@ Return on Investment: {roi:.2f}%"""
                 dialog.destroy()
             else:
                 messagebox.showerror("Error", "Failed to save loan")
-        
-        ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
+
+        ttk.Button(dialog, text="Save", command=save).grid(row=8, column=0, columnspan=2, pady=10)
     
     def _edit_asset(self, asset_type):
         """Edit selected asset"""
@@ -782,7 +806,7 @@ Return on Investment: {roi:.2f}%"""
 
         dialog = tk.Toplevel(self.frame)
         dialog.title("Edit Investment")
-        dialog.geometry("400x320")
+        dialog.geometry("400x360")
 
         ttk.Label(dialog, text="Account Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
@@ -796,24 +820,29 @@ Return on Investment: {roi:.2f}%"""
                                         'Stocks', 'Bonds', 'Mutual Funds', 'ETF', 'Crypto', 'Other'])
         type_combo.grid(row=1, column=1, padx=5, pady=5)
 
-        ttk.Label(dialog, text="Initial Investment:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+        ttk.Label(dialog, text="Acquisition Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+        date_entry = ttk.Entry(dialog, width=30)
+        date_entry.grid(row=2, column=1, padx=5, pady=5)
+        date_entry.insert(0, current['acquisition_date'] or '')
+
+        ttk.Label(dialog, text="Initial Investment:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
         initial_entry = ttk.Entry(dialog, width=30)
-        initial_entry.grid(row=2, column=1, padx=5, pady=5)
+        initial_entry.grid(row=3, column=1, padx=5, pady=5)
         initial_entry.insert(0, str(current['initial_investment']))
 
-        ttk.Label(dialog, text="Current Value:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
+        ttk.Label(dialog, text="Current Value:").grid(row=4, column=0, sticky='e', padx=5, pady=5)
         value_entry = ttk.Entry(dialog, width=30)
-        value_entry.grid(row=3, column=1, padx=5, pady=5)
+        value_entry.grid(row=4, column=1, padx=5, pady=5)
         value_entry.insert(0, str(current['current_value']))
 
-        ttk.Label(dialog, text="Return Rate (%):").grid(row=4, column=0, sticky='e', padx=5, pady=5)
+        ttk.Label(dialog, text="Return Rate (%):").grid(row=5, column=0, sticky='e', padx=5, pady=5)
         rate_entry = ttk.Entry(dialog, width=30)
-        rate_entry.grid(row=4, column=1, padx=5, pady=5)
+        rate_entry.grid(row=5, column=1, padx=5, pady=5)
         rate_entry.insert(0, str(current['return_rate']))
 
-        ttk.Label(dialog, text="Notes:").grid(row=5, column=0, sticky='ne', padx=5, pady=5)
+        ttk.Label(dialog, text="Notes:").grid(row=6, column=0, sticky='ne', padx=5, pady=5)
         notes_text = tk.Text(dialog, width=30, height=3)
-        notes_text.grid(row=5, column=1, padx=5, pady=5)
+        notes_text.grid(row=6, column=1, padx=5, pady=5)
         notes_text.insert(1.0, current['notes'] or '')
 
         def save():
@@ -824,6 +853,7 @@ Return on Investment: {roi:.2f}%"""
                 initial_investment=float(initial_entry.get() or 0),
                 current_value=float(value_entry.get() or 0),
                 return_rate=float(rate_entry.get() or 0),
+                acquisition_date=date_entry.get(),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
 
@@ -833,7 +863,7 @@ Return on Investment: {roi:.2f}%"""
             else:
                 messagebox.showerror("Error", "Failed to update investment")
 
-        ttk.Button(dialog, text="Save", command=save).grid(row=6, column=0, columnspan=2, pady=10)
+        ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
 
     def _edit_savings(self, account_id):
         """Edit savings account dialog"""
@@ -848,7 +878,7 @@ Return on Investment: {roi:.2f}%"""
 
         dialog = tk.Toplevel(self.frame)
         dialog.title("Edit Savings Account")
-        dialog.geometry("400x320")
+        dialog.geometry("400x360")
 
         ttk.Label(dialog, text="Account Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
@@ -860,26 +890,31 @@ Return on Investment: {roi:.2f}%"""
         bank_entry.grid(row=1, column=1, padx=5, pady=5)
         bank_entry.insert(0, current['bank'] or '')
 
-        ttk.Label(dialog, text="Balance:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+        ttk.Label(dialog, text="Opened Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+        date_entry = ttk.Entry(dialog, width=30)
+        date_entry.grid(row=2, column=1, padx=5, pady=5)
+        date_entry.insert(0, current['opened_date'] or '')
+
+        ttk.Label(dialog, text="Balance:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
         balance_entry = ttk.Entry(dialog, width=30)
-        balance_entry.grid(row=2, column=1, padx=5, pady=5)
+        balance_entry.grid(row=3, column=1, padx=5, pady=5)
         balance_entry.insert(0, str(current['balance']))
 
-        ttk.Label(dialog, text="Interest Rate (%):").grid(row=3, column=0, sticky='e', padx=5, pady=5)
+        ttk.Label(dialog, text="Interest Rate (%):").grid(row=4, column=0, sticky='e', padx=5, pady=5)
         rate_entry = ttk.Entry(dialog, width=30)
-        rate_entry.grid(row=3, column=1, padx=5, pady=5)
+        rate_entry.grid(row=4, column=1, padx=5, pady=5)
         rate_entry.insert(0, str(current['interest_rate']))
 
-        ttk.Label(dialog, text="Account Type:").grid(row=4, column=0, sticky='e', padx=5, pady=5)
+        ttk.Label(dialog, text="Account Type:").grid(row=5, column=0, sticky='e', padx=5, pady=5)
         type_var = tk.StringVar(value=current['account_type'] or '')
         type_combo = ttk.Combobox(dialog, textvariable=type_var, width=27,
                                  values=['Savings', 'High-Yield Savings', 'Money Market',
                                         'CD', 'Checking', 'Other'])
-        type_combo.grid(row=4, column=1, padx=5, pady=5)
+        type_combo.grid(row=5, column=1, padx=5, pady=5)
 
-        ttk.Label(dialog, text="Notes:").grid(row=5, column=0, sticky='ne', padx=5, pady=5)
+        ttk.Label(dialog, text="Notes:").grid(row=6, column=0, sticky='ne', padx=5, pady=5)
         notes_text = tk.Text(dialog, width=30, height=3)
-        notes_text.grid(row=5, column=1, padx=5, pady=5)
+        notes_text.grid(row=6, column=1, padx=5, pady=5)
         notes_text.insert(1.0, current['notes'] or '')
 
         def save():
@@ -890,6 +925,7 @@ Return on Investment: {roi:.2f}%"""
                 balance=float(balance_entry.get() or 0),
                 interest_rate=float(rate_entry.get() or 0),
                 account_type=type_var.get(),
+                opened_date=date_entry.get(),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
 
@@ -899,7 +935,7 @@ Return on Investment: {roi:.2f}%"""
             else:
                 messagebox.showerror("Error", "Failed to update savings account")
 
-        ttk.Button(dialog, text="Save", command=save).grid(row=6, column=0, columnspan=2, pady=10)
+        ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
 
     def _edit_loan(self, loan_id):
         """Edit loan dialog"""
@@ -914,7 +950,7 @@ Return on Investment: {roi:.2f}%"""
 
         dialog = tk.Toplevel(self.frame)
         dialog.title("Edit Loan")
-        dialog.geometry("400x350")
+        dialog.geometry("400x390")
 
         ttk.Label(dialog, text="Loan Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
@@ -928,29 +964,34 @@ Return on Investment: {roi:.2f}%"""
                                         'Personal Loan', 'Credit Card', 'Other'])
         type_combo.grid(row=1, column=1, padx=5, pady=5)
 
-        ttk.Label(dialog, text="Original Amount:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+        ttk.Label(dialog, text="Origination Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+        date_entry = ttk.Entry(dialog, width=30)
+        date_entry.grid(row=2, column=1, padx=5, pady=5)
+        date_entry.insert(0, current['origination_date'] or '')
+
+        ttk.Label(dialog, text="Original Amount:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
         original_entry = ttk.Entry(dialog, width=30)
-        original_entry.grid(row=2, column=1, padx=5, pady=5)
+        original_entry.grid(row=3, column=1, padx=5, pady=5)
         original_entry.insert(0, str(current['original_amount']))
 
-        ttk.Label(dialog, text="Remaining Balance:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
+        ttk.Label(dialog, text="Remaining Balance:").grid(row=4, column=0, sticky='e', padx=5, pady=5)
         balance_entry = ttk.Entry(dialog, width=30)
-        balance_entry.grid(row=3, column=1, padx=5, pady=5)
+        balance_entry.grid(row=4, column=1, padx=5, pady=5)
         balance_entry.insert(0, str(current['remaining_balance']))
 
-        ttk.Label(dialog, text="Interest Rate (%):").grid(row=4, column=0, sticky='e', padx=5, pady=5)
+        ttk.Label(dialog, text="Interest Rate (%):").grid(row=5, column=0, sticky='e', padx=5, pady=5)
         rate_entry = ttk.Entry(dialog, width=30)
-        rate_entry.grid(row=4, column=1, padx=5, pady=5)
+        rate_entry.grid(row=5, column=1, padx=5, pady=5)
         rate_entry.insert(0, str(current['interest_rate']))
 
-        ttk.Label(dialog, text="Monthly Payment:").grid(row=5, column=0, sticky='e', padx=5, pady=5)
+        ttk.Label(dialog, text="Monthly Payment:").grid(row=6, column=0, sticky='e', padx=5, pady=5)
         payment_entry = ttk.Entry(dialog, width=30)
-        payment_entry.grid(row=5, column=1, padx=5, pady=5)
+        payment_entry.grid(row=6, column=1, padx=5, pady=5)
         payment_entry.insert(0, str(current['monthly_payment']))
 
-        ttk.Label(dialog, text="Notes:").grid(row=6, column=0, sticky='ne', padx=5, pady=5)
+        ttk.Label(dialog, text="Notes:").grid(row=7, column=0, sticky='ne', padx=5, pady=5)
         notes_text = tk.Text(dialog, width=30, height=3)
-        notes_text.grid(row=6, column=1, padx=5, pady=5)
+        notes_text.grid(row=7, column=1, padx=5, pady=5)
         notes_text.insert(1.0, current['notes'] or '')
 
         def save():
@@ -962,6 +1003,7 @@ Return on Investment: {roi:.2f}%"""
                 remaining_balance=float(balance_entry.get() or 0),
                 interest_rate=float(rate_entry.get() or 0),
                 monthly_payment=float(payment_entry.get() or 0),
+                origination_date=date_entry.get(),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
 
@@ -971,7 +1013,7 @@ Return on Investment: {roi:.2f}%"""
             else:
                 messagebox.showerror("Error", "Failed to update loan")
 
-        ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
+        ttk.Button(dialog, text="Save", command=save).grid(row=8, column=0, columnspan=2, pady=10)
 
     def update_display(self):
         """Update all displays"""
@@ -982,10 +1024,10 @@ Return on Investment: {roi:.2f}%"""
         net_worth = net_worth_data['net_worth']
 
         self.total_assets_label.config(text=f"Total Assets: ${total_assets:,.2f}")
-        self.total_debt_label.config(text=f"Total Debt: ${total_debt:,.2f}")
+        self.total_debt_label.config(text=f"Total Liabilities: ${total_debt:,.2f}")
 
         net_color = 'green' if net_worth >= 0 else 'red'
-        self.net_worth_label.config(text=f"Net Worth: ${net_worth:,.2f}", foreground=net_color)
+        self.net_worth_label.config(text=f"Assets-Liabilities: ${net_worth:,.2f}", foreground=net_color)
 
         # Update possessions
         for item in self.possessions_tree.get_children():
@@ -1011,6 +1053,7 @@ Return on Investment: {roi:.2f}%"""
             self.investments_tree.insert('', 'end', tags=(str(row['id']),), values=(
                 row['name'],
                 row['type'],
+                row['acquisition_date'] or '',
                 f"${row['initial_investment']:,.2f}",
                 f"${row['current_value']:,.2f}",
                 f"{row['return_rate']:.2f}%",
@@ -1026,6 +1069,7 @@ Return on Investment: {roi:.2f}%"""
             self.savings_tree.insert('', 'end', tags=(str(row['id']),), values=(
                 row['name'],
                 row['bank'],
+                row['opened_date'] or '',
                 f"${row['balance']:,.2f}",
                 f"{row['interest_rate']:.2f}%",
                 row['account_type'],
@@ -1041,6 +1085,7 @@ Return on Investment: {roi:.2f}%"""
             self.loans_tree.insert('', 'end', tags=(str(row['id']),), values=(
                 row['name'],
                 row['type'],
+                row['origination_date'] or '',
                 f"${row['original_amount']:,.2f}",
                 f"${row['remaining_balance']:,.2f}",
                 f"{row['interest_rate']:.2f}%",

@@ -175,6 +175,9 @@ class DataManager:
             # Populate default transaction types
             self._populate_default_transaction_types(conn)
 
+            # Add date columns to asset/liability tables if they don't exist
+            self._add_date_columns_to_assets(conn)
+
     def _populate_default_transaction_types(self, conn):
         """Populate transaction_types table with all possible combinations"""
         cursor = conn.cursor()
@@ -273,6 +276,36 @@ class DataManager:
                 print(col, end = " ")
             print()
         print(f"Populated {total} default transaction types")
+
+    def _add_date_columns_to_assets(self, conn):
+        """Add date columns to asset/liability tables if they don't exist"""
+        cursor = conn.cursor()
+
+        # Add acquisition_date to investments
+        try:
+            cursor.execute('ALTER TABLE investments ADD COLUMN acquisition_date DATE')
+            print("Added acquisition_date column to investments table")
+        except sqlite3.OperationalError:
+            # Column already exists
+            pass
+
+        # Add opened_date to savings_accounts
+        try:
+            cursor.execute('ALTER TABLE savings_accounts ADD COLUMN opened_date DATE')
+            print("Added opened_date column to savings_accounts table")
+        except sqlite3.OperationalError:
+            # Column already exists
+            pass
+
+        # Add origination_date to loans
+        try:
+            cursor.execute('ALTER TABLE loans ADD COLUMN origination_date DATE')
+            print("Added origination_date column to loans table")
+        except sqlite3.OperationalError:
+            # Column already exists
+            pass
+
+        conn.commit()
 
     def get_or_create_transaction_type(self, description: str, type: str, 
                                        category: str, subcategory: str = None) -> int:
@@ -947,16 +980,16 @@ class DataManager:
 
     def add_investment(self, name: str, type: str, initial_investment: float = 0,
                       current_value: float = 0, return_rate: float = 0,
-                      notes: str = None) -> Optional[int]:
+                      acquisition_date: str = None, notes: str = None) -> Optional[int]:
         """Add a new investment"""
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
                 cursor.execute('''
                     INSERT INTO investments (name, type, initial_investment,
-                                           current_value, return_rate, notes)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                ''', (name, type, initial_investment, current_value, return_rate, notes))
+                                           current_value, return_rate, acquisition_date, notes)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                ''', (name, type, initial_investment, current_value, return_rate, acquisition_date, notes))
                 return cursor.lastrowid
         except Exception as e:
             print(f"Error adding investment: {e}")
@@ -964,7 +997,7 @@ class DataManager:
 
     def update_investment(self, investment_id: int, name: str = None, type: str = None,
                          initial_investment: float = None, current_value: float = None,
-                         return_rate: float = None, notes: str = None) -> bool:
+                         return_rate: float = None, acquisition_date: str = None, notes: str = None) -> bool:
         """Update an existing investment"""
         try:
             with self.get_connection() as conn:
@@ -982,15 +1015,16 @@ class DataManager:
                 new_initial = initial_investment if initial_investment is not None else current['initial_investment']
                 new_current_value = current_value if current_value is not None else current['current_value']
                 new_return_rate = return_rate if return_rate is not None else current['return_rate']
+                new_acquisition_date = acquisition_date if acquisition_date is not None else current['acquisition_date']
                 new_notes = notes if notes is not None else current['notes']
 
                 cursor.execute('''
                     UPDATE investments
                     SET name = ?, type = ?, initial_investment = ?, current_value = ?,
-                        return_rate = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+                        return_rate = ?, acquisition_date = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                 ''', (new_name, new_type, new_initial, new_current_value,
-                      new_return_rate, new_notes, investment_id))
+                      new_return_rate, new_acquisition_date, new_notes, investment_id))
 
                 return cursor.rowcount > 0
         except Exception as e:
@@ -1036,16 +1070,16 @@ class DataManager:
 
     def add_savings_account(self, name: str, bank: str = None, balance: float = 0,
                            interest_rate: float = 0, account_type: str = None,
-                           notes: str = None) -> Optional[int]:
+                           opened_date: str = None, notes: str = None) -> Optional[int]:
         """Add a new savings account"""
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
                 cursor.execute('''
                     INSERT INTO savings_accounts (name, bank, balance, interest_rate,
-                                                 account_type, notes)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                ''', (name, bank, balance, interest_rate, account_type, notes))
+                                                 account_type, opened_date, notes)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                ''', (name, bank, balance, interest_rate, account_type, opened_date, notes))
                 return cursor.lastrowid
         except Exception as e:
             print(f"Error adding savings account: {e}")
@@ -1053,7 +1087,7 @@ class DataManager:
 
     def update_savings_account(self, account_id: int, name: str = None, bank: str = None,
                               balance: float = None, interest_rate: float = None,
-                              account_type: str = None, notes: str = None) -> bool:
+                              account_type: str = None, opened_date: str = None, notes: str = None) -> bool:
         """Update an existing savings account"""
         try:
             with self.get_connection() as conn:
@@ -1071,15 +1105,16 @@ class DataManager:
                 new_balance = balance if balance is not None else current['balance']
                 new_interest_rate = interest_rate if interest_rate is not None else current['interest_rate']
                 new_account_type = account_type if account_type is not None else current['account_type']
+                new_opened_date = opened_date if opened_date is not None else current['opened_date']
                 new_notes = notes if notes is not None else current['notes']
 
                 cursor.execute('''
                     UPDATE savings_accounts
                     SET name = ?, bank = ?, balance = ?, interest_rate = ?,
-                        account_type = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+                        account_type = ?, opened_date = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                 ''', (new_name, new_bank, new_balance, new_interest_rate,
-                      new_account_type, new_notes, account_id))
+                      new_account_type, new_opened_date, new_notes, account_id))
 
                 return cursor.rowcount > 0
         except Exception as e:
@@ -1125,17 +1160,17 @@ class DataManager:
 
     def add_loan(self, name: str, type: str, original_amount: float = 0,
                 remaining_balance: float = 0, interest_rate: float = 0,
-                monthly_payment: float = 0, notes: str = None) -> Optional[int]:
+                monthly_payment: float = 0, origination_date: str = None, notes: str = None) -> Optional[int]:
         """Add a new loan"""
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
                 cursor.execute('''
                     INSERT INTO loans (name, type, original_amount, remaining_balance,
-                                     interest_rate, monthly_payment, notes)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                                     interest_rate, monthly_payment, origination_date, notes)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ''', (name, type, original_amount, remaining_balance,
-                      interest_rate, monthly_payment, notes))
+                      interest_rate, monthly_payment, origination_date, notes))
                 return cursor.lastrowid
         except Exception as e:
             print(f"Error adding loan: {e}")
@@ -1144,7 +1179,7 @@ class DataManager:
     def update_loan(self, loan_id: int, name: str = None, type: str = None,
                    original_amount: float = None, remaining_balance: float = None,
                    interest_rate: float = None, monthly_payment: float = None,
-                   notes: str = None) -> bool:
+                   origination_date: str = None, notes: str = None) -> bool:
         """Update an existing loan"""
         try:
             with self.get_connection() as conn:
@@ -1163,16 +1198,17 @@ class DataManager:
                 new_remaining = remaining_balance if remaining_balance is not None else current['remaining_balance']
                 new_interest_rate = interest_rate if interest_rate is not None else current['interest_rate']
                 new_monthly_payment = monthly_payment if monthly_payment is not None else current['monthly_payment']
+                new_origination_date = origination_date if origination_date is not None else current['origination_date']
                 new_notes = notes if notes is not None else current['notes']
 
                 cursor.execute('''
                     UPDATE loans
                     SET name = ?, type = ?, original_amount = ?, remaining_balance = ?,
-                        interest_rate = ?, monthly_payment = ?, notes = ?,
+                        interest_rate = ?, monthly_payment = ?, origination_date = ?, notes = ?,
                         updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                 ''', (new_name, new_type, new_original, new_remaining,
-                      new_interest_rate, new_monthly_payment, new_notes, loan_id))
+                      new_interest_rate, new_monthly_payment, new_origination_date, new_notes, loan_id))
 
                 return cursor.rowcount > 0
         except Exception as e:
@@ -1239,6 +1275,62 @@ class DataManager:
             'total_liabilities': total_liabilities,
             'net_worth': net_worth
         }
+
+    def get_assets_liabilities_timeline(self) -> pd.DataFrame:
+        """
+        Get all assets and liabilities with their dates for timeline visualization.
+        Returns a DataFrame with columns: date, type, amount
+        """
+        timeline_data = []
+
+        # Get possessions with purchase dates
+        possessions_df = self.get_possessions_df()
+        for _, row in possessions_df.iterrows():
+            if pd.notna(row['purchase_date']):
+                timeline_data.append({
+                    'date': pd.to_datetime(row['purchase_date']),
+                    'type': 'asset',
+                    'category': 'possession',
+                    'amount': row['current_value']
+                })
+
+        # Get investments with acquisition dates
+        investments_df = self.get_investments_df()
+        for _, row in investments_df.iterrows():
+            if pd.notna(row['acquisition_date']):
+                timeline_data.append({
+                    'date': pd.to_datetime(row['acquisition_date']),
+                    'type': 'asset',
+                    'category': 'investment',
+                    'amount': row['current_value']
+                })
+
+        # Get savings accounts with opened dates
+        savings_df = self.get_savings_accounts_df()
+        for _, row in savings_df.iterrows():
+            if pd.notna(row['opened_date']):
+                timeline_data.append({
+                    'date': pd.to_datetime(row['opened_date']),
+                    'type': 'asset',
+                    'category': 'savings',
+                    'amount': row['balance']
+                })
+
+        # Get loans with origination dates (liabilities are negative)
+        loans_df = self.get_loans_df()
+        for _, row in loans_df.iterrows():
+            if pd.notna(row['origination_date']):
+                timeline_data.append({
+                    'date': pd.to_datetime(row['origination_date']),
+                    'type': 'liability',
+                    'category': 'loan',
+                    'amount': row['remaining_balance']  # This will be subtracted
+                })
+
+        if timeline_data:
+            return pd.DataFrame(timeline_data).sort_values('date')
+        else:
+            return pd.DataFrame(columns=['date', 'type', 'category', 'amount'])
 
     # ============================================================
     # DATA MIGRATION UTILITIES

@@ -71,6 +71,14 @@ class TimelineTab:
         self.timeline_canvas = FigureCanvasTkAgg(self.timeline_fig, chart_frame)
         self.timeline_canvas.get_tk_widget().pack(fill='both', expand=True)
 
+        # Tooltip support
+        self.bar_patches = []  # Store bar patches for hover detection
+        self.bar_data = []  # Store data associated with each bar segment
+        self.annotation = None  # Tooltip annotation object
+
+        # Connect hover event
+        self.timeline_fig.canvas.mpl_connect('motion_notify_event', self._on_hover)
+
     def _update_timeline_period_selector(self):
         """Update the period selector options based on view mode"""
         df = self.transaction_manager.get_transactions_df()
@@ -212,7 +220,11 @@ class TimelineTab:
 
         # Prepare data for chart
         chart_data = {cat: [] for cat in all_categories}
+        subcategory_data = {cat: [] for cat in all_categories}
         week_labels = []
+
+        # Get full dataframe for subcategory breakdown
+        full_df = df.copy()
 
         # Populate table and prepare chart data
         for week in weeks:
@@ -233,11 +245,16 @@ class TimelineTab:
                 row_values.append(f"${amount:,.2f}" if amount > 0 else "-")
                 week_total += amount
 
+                # Get subcategory breakdown for this category and week
+                week_cat_df = full_df[(full_df['week_start'] == week) & (full_df['category'] == cat)]
+                subcat_breakdown = week_cat_df.groupby('subcategory')['amount'].sum().to_dict()
+                subcategory_data[cat].append(subcat_breakdown)
+
             row_values.append(f"${week_total:,.2f}")
             self.timeline_tree.insert('', 'end', values=row_values)
 
         # Create stacked bar chart
-        self._create_stacked_bar_chart(week_labels, chart_data, "Weekly Breakdown")
+        self._create_stacked_bar_chart(week_labels, chart_data, "Weekly Breakdown", subcategory_data)
 
     def _update_timeline_yearly(self, df):
         """Update timeline for yearly view (month-by-month breakdown)"""
@@ -276,7 +293,11 @@ class TimelineTab:
 
         # Prepare data for chart
         chart_data = {cat: [] for cat in all_categories}
+        subcategory_data = {cat: [] for cat in all_categories}
         month_labels = []
+
+        # Get full dataframe for subcategory breakdown
+        full_df = df.copy()
 
         # Populate table and prepare chart data
         for month in months:
@@ -297,15 +318,27 @@ class TimelineTab:
                 row_values.append(f"${amount:,.2f}" if amount > 0 else "-")
                 month_total += amount
 
+                # Get subcategory breakdown for this category and month
+                month_cat_df = full_df[(full_df['month'] == month) & (full_df['category'] == cat)]
+                subcat_breakdown = month_cat_df.groupby('subcategory')['amount'].sum().to_dict()
+                subcategory_data[cat].append(subcat_breakdown)
+
             row_values.append(f"${month_total:,.2f}")
             self.timeline_tree.insert('', 'end', values=row_values)
 
         # Create stacked bar chart
-        self._create_stacked_bar_chart(month_labels, chart_data, "Monthly Breakdown")
+        self._create_stacked_bar_chart(month_labels, chart_data, "Monthly Breakdown", subcategory_data)
 
-    def _create_stacked_bar_chart(self, labels, data, title):
+    def _create_stacked_bar_chart(self, labels, data, title, subcategory_data=None):
         """Create a stacked bar chart from the provided data"""
         self.ax_timeline.clear()
+
+        # Clear previous bar data for tooltip
+        self.bar_patches = []
+        self.bar_data = []
+
+        # Reset annotation so it gets recreated on the cleared axis
+        self.annotation = None
 
         # Dark background
         self.timeline_fig.patch.set_facecolor("#1e1e1e")
@@ -332,8 +365,25 @@ class TimelineTab:
 
         for i, cat in enumerate(categories):
             values = data[cat]
-            self.ax_timeline.bar(x, values, width, label=cat, bottom=bottom,
+            bars = self.ax_timeline.bar(x, values, width, label=cat, bottom=bottom,
                                color=colors[i], edgecolor='white', linewidth=0.5)
+
+            # Store bar patches and associated data for tooltips
+            for j, (bar, value) in enumerate(zip(bars, values)):
+                if value > 0:  # Only store bars with actual data
+                    # Get subcategory breakdown if available
+                    subcats = {}
+                    if subcategory_data and cat in subcategory_data and j < len(subcategory_data[cat]):
+                        subcats = subcategory_data[cat][j]
+
+                    self.bar_patches.append(bar)
+                    self.bar_data.append({
+                        'period': labels[j],
+                        'category': cat,
+                        'amount': value,
+                        'subcategories': subcats
+                    })
+
             bottom += values
 
         # Styling
@@ -367,6 +417,56 @@ class TimelineTab:
         self.ax_timeline.text(0.5, 0.5, "No data available for selected period",
                              ha="center", va="center", fontsize=14, color='wheat')
         self.timeline_canvas.draw()
+
+    def _on_hover(self, event):
+        """Handle hover event to display tooltips on bar segments"""
+        if event.inaxes != self.ax_timeline:
+            if self.annotation:
+                self.annotation.set_visible(False)
+                self.timeline_canvas.draw_idle()
+            return
+
+        # Check if hovering over any bar patch
+        for patch, data in zip(self.bar_patches, self.bar_data):
+            if patch.contains(event)[0]:
+                # Get data for this segment
+                period_label = data['period']
+                category = data['category']
+                amount = data['amount']
+                subcategories = data['subcategories']
+
+                # Build tooltip text
+                tooltip_text = f"{category}\n"
+                tooltip_text += f"Total: ${amount:,.2f}\n"
+                if subcategories:
+                    tooltip_text += "\nBreakdown:\n"
+                    for subcat, subcat_amount in subcategories.items():
+                        tooltip_text += f"  • {subcat}: ${subcat_amount:,.2f}\n"
+
+                # Create or update annotation
+                if self.annotation is None:
+                    self.annotation = self.ax_timeline.annotate(
+                        tooltip_text,
+                        xy=(event.xdata, event.ydata),
+                        xytext=(10, 10),
+                        textcoords='offset points',
+                        bbox=dict(boxstyle='round,pad=0.5', fc='#2e2e2e', alpha=0.95, edgecolor='white'),
+                        color='white',
+                        fontsize=9,
+                        zorder=100
+                    )
+                else:
+                    self.annotation.set_text(tooltip_text)
+                    self.annotation.xy = (event.xdata, event.ydata)
+                    self.annotation.set_visible(True)
+
+                self.timeline_canvas.draw_idle()
+                return
+
+        # No bar hovered - hide tooltip
+        if self.annotation:
+            self.annotation.set_visible(False)
+            self.timeline_canvas.draw_idle()
 
     def update_timeline(self):
         """Public method to refresh timeline data"""
