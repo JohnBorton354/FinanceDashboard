@@ -2,6 +2,7 @@
 Constants
 Contains all constant values used throughout the application.
 """
+VALID_TRANSACTION_TYPES = ['Income', 'Expense', 'Retirement/Savings']
 
 # Transaction categories
 INCOME_CATEGORIES = [
@@ -19,7 +20,7 @@ SAVINGS_CATEGORIES = [
 
 # Subcategory mappings
 INCOME_SUBCATEGORIES = {
-    "Salary": ["Base Pay", "Overtime", "Bonus", "Commission"],
+    "Salary": ["Base Pay", "Overtime", "Bonus", "Commission", "Relocation"],
     "Freelance": ["Consulting", "Design", "Writing", "Development", "Other"],
     "Investment": ["Dividends", "Interest", "Capital Gains", "Rental Income"],
     "Business": ["Sales", "Services", "Products", "Other Revenue"],
@@ -29,7 +30,7 @@ INCOME_SUBCATEGORIES = {
 EXPENSE_SUBCATEGORIES = {
     "Food & Dining": ["Groceries", "Restaurant", "Fast Food", "Coffee", "Delivery", "Cafeteria","Specialty"],
     "Transportation": ["Gas", "Public Transit", "Uber/Taxi", "Parking", "Maintenance"],
-    "Shopping": ["Clothing", "Electronics", "Home", "Books", "Gift", "Self-Care", "Other"],
+    "Shopping": ["Clothing", "Electronics", "Home", "Books", "Gift", "Self-Care", "Unknown"],
     "Entertainment": ["Events", "Movies", "Games", "Hobbies", "Subscriptions"],
     "Bills & Utilities": ["Rent","Electricity", "Gas", "Water", "Internet", "Phone", "Insurance"],
     "Loans":["Interest","Principal"],

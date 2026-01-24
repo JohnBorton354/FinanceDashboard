@@ -34,9 +34,7 @@ class InputTab:
         # Create the interface
         self.create_input_form()
         self.create_transaction_list()
-
-        self.category_mapper = self.data_manager.category_mapper
-
+        
         # Learn from existing data
         self.data_manager.learn_from_existing_data()
         
@@ -314,12 +312,6 @@ class InputTab:
             # Save changes
             if self.data_manager.update_transaction(item_id,new_date,new_amount,new_description,new_type,new_category,new_subcategory):
                             # Save mapping if requested
-                self.category_mapper.learn_from_transaction(
-                    new_description,
-                    new_category,
-                    new_subcategory,
-                    new_type
-                )
                 self.data_manager.update_all_similar_transactions(new_description, new_type, new_category, new_subcategory)
                 self.refresh_callback()
                 messagebox.showinfo("Success", "Transaction updated successfully!")

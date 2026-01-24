@@ -5,7 +5,6 @@ Handles all financial data operations using SQLite database with multiple tables
 Transaction Management:
 - transaction_types: Stores unique transaction type definitions (category mappings)
 - transactions: Stores individual transaction records with foreign key to transaction_types
-- category_mappings: Learns and stores category predictions based on descriptions
 
 Asset Management:
 - possessions: Tracks physical assets (vehicles, electronics, etc.)
@@ -29,12 +28,10 @@ class DataManager:
     """Manages transaction data using SQLite database"""
     
     # Valid transaction types
-    VALID_TRANSACTION_TYPES = ['Income', 'Expense', 'Retirement/Savings']
     
     def __init__(self, db_file: str = "finance_data.db"):
         self.db_file = db_file
         self.init_database()
-        self.category_mapper = CategoryMapper(self)
     
     @contextmanager
     def get_connection(self):
@@ -82,22 +79,6 @@ class DataManager:
                     notes TEXT,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (transaction_type_id) REFERENCES transaction_types(id) ON DELETE RESTRICT
-                )
-            ''')
-
-            # Create category_mappings table (for learned predictions)
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS category_mappings (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    normalized_key TEXT NOT NULL UNIQUE,
-                    original_description TEXT NOT NULL,
-                    category TEXT NOT NULL,
-                    subcategory TEXT,
-                    transaction_type TEXT NOT NULL,
-                    is_ambiguous BOOLEAN DEFAULT 0,
-                    usage_count INTEGER DEFAULT 1,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
 
@@ -191,17 +172,6 @@ class DataManager:
                 ON transaction_types(type, category)
             ''')
 
-            # Category mapping indexes
-            cursor.execute('''
-                CREATE INDEX IF NOT EXISTS idx_category_mappings_key
-                ON category_mappings(normalized_key)
-            ''')
-
-            cursor.execute('''
-                CREATE INDEX IF NOT EXISTS idx_category_mappings_type
-                ON category_mappings(transaction_type)
-            ''')
-
             # Populate default transaction types
             self._populate_default_transaction_types(conn)
 
@@ -213,9 +183,9 @@ class DataManager:
         cursor.execute('SELECT COUNT(*) FROM transaction_types')
         count = cursor.fetchone()[0]
 
-        if count > 0:
-            # Already populated, skip
-            return
+        # if count > 0:
+        #     # Already populated, skip
+        #     return
 
         print("Populating default transaction types...")
 
@@ -296,6 +266,12 @@ class DataManager:
         # Count how many were inserted
         cursor.execute('SELECT COUNT(*) FROM transaction_types')
         total = cursor.fetchone()[0]
+        cursor.execute('SELECT * FROM transaction_types')
+        res = cursor.fetchall()
+        for row in res:
+            for col in row:
+                print(col, end = " ")
+            print()
         print(f"Populated {total} default transaction types")
 
     def get_or_create_transaction_type(self, description: str, type: str, 
@@ -304,9 +280,12 @@ class DataManager:
         Get existing transaction type ID or create new one.
         Returns the transaction_type_id.
         """
-        if type not in self.VALID_TRANSACTION_TYPES:
+        if type not in VALID_TRANSACTION_TYPES:
             raise ValueError(f"Invalid transaction type: {type}")
         
+        if category == "???" or subcategory == "???":
+            raise ValueError(f"Invalid transaction category: {category} or subcategory: {subcategory}")
+
         with self.get_connection() as conn:
             cursor = conn.cursor()
             
@@ -344,7 +323,7 @@ class DataManager:
         """Add a new transaction"""
         try:
             # Validate inputs
-            if type not in self.VALID_TRANSACTION_TYPES:
+            if type not in VALID_TRANSACTION_TYPES:
                 print(f"Invalid transaction type: {type}")
                 return False
             
@@ -371,12 +350,7 @@ class DataManager:
                     INSERT INTO transactions (date, amount, transaction_type_id, notes)
                     VALUES (?, ?, ?, ?)
                 ''', (date, amount, transaction_type_id, notes))
-            
-            # Learn from this transaction
-            self.category_mapper.learn_from_transaction(
-                description, category, subcategory or '', type
-            )
-            
+
             return True
             
         except Exception as e:
@@ -437,7 +411,7 @@ class DataManager:
                 new_notes = notes if notes is not None else current['notes']
                 
                 # Validate
-                if new_type not in self.VALID_TRANSACTION_TYPES:
+                if new_type not in VALID_TRANSACTION_TYPES:
                     print(f"Invalid transaction type: {new_type}")
                     return False
                 
@@ -488,13 +462,7 @@ class DataManager:
                 ''', (new_type_id, description))
                 
                 updated_count = cursor.rowcount
-            
-            # Learn from this update
-            if updated_count > 0:
-                self.category_mapper.learn_from_transaction(
-                    description, category, subcategory or '', type
-                )
-            
+
             return updated_count
             
         except Exception as e:
@@ -665,7 +633,7 @@ class DataManager:
     def get_category_breakdown(self, transaction_type: str, 
                               date_range: str = "All Time") -> pd.Series:
         """Get category breakdown for specific transaction type"""
-        if transaction_type not in self.VALID_TRANSACTION_TYPES:
+        if transaction_type not in VALID_TRANSACTION_TYPES:
             print(f"Invalid transaction type: {transaction_type}")
             return pd.Series()
         
@@ -728,22 +696,124 @@ class DataManager:
         return success_count, failure_count
     
     def learn_from_existing_data(self):
-        """Learn categories from existing transactions"""
+        """
+        Deprecated: This method is no longer needed as we use transaction_types table.
+        Kept for backward compatibility but does nothing.
+        """
+        pass
+
+    def predict_transaction_type(self, description: str, transaction_type: str = None) -> Optional[Dict]:
+        """
+        Predict transaction type details based on description matching.
+
+        Args:
+            description: The transaction description to match
+            transaction_type: Optional filter by type ('Income', 'Expense', 'Retirement/Savings')
+
+        Returns:
+            Dictionary with type, category, subcategory, and full description, or None if no match
+        """
+        if not description:
+            return None
+
+        # Normalize description for matching
+        normalized_desc = description.lower().strip()
+
         try:
-            df = self.get_transactions_df()
-            if not df.empty:
-                for _, row in df.iterrows():
-                    self.category_mapper.learn_from_transaction(
-                        row['description'],
-                        row['category'],
-                        row.get('subcategory', ''),
-                        row['type'],
-                        single=False
-                    )
-                self.category_mapper.save_mappings()
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+
+                # Build query to find best match
+                if transaction_type:
+                    query = '''
+                        SELECT description, type, category, subcategory
+                        FROM transaction_types
+                        WHERE type = ? AND LOWER(description) LIKE ?
+                        ORDER BY LENGTH(description) ASC
+                        LIMIT 1
+                    '''
+                    cursor.execute(query, (transaction_type, f'%{normalized_desc}%'))
+                else:
+                    query = '''
+                        SELECT description, type, category, subcategory
+                        FROM transaction_types
+                        WHERE LOWER(description) LIKE ?
+                        ORDER BY LENGTH(description) ASC
+                        LIMIT 1
+                    '''
+                    cursor.execute(query, (f'%{normalized_desc}%',))
+
+                result = cursor.fetchone()
+
+                if result:
+                    return {
+                        'description': result['description'],
+                        'type': result['type'],
+                        'category': result['category'],
+                        'subcategory': result['subcategory']
+                    }
+
         except Exception as e:
-            print(f"Error learning from existing data: {e}")
-    
+            print(f"Error predicting transaction type: {e}")
+
+        return None
+
+    def search_transaction_types(self, search_term: str, transaction_type: str = None, limit: int = 10) -> List[Dict]:
+        """
+        Search for transaction types by description.
+
+        Args:
+            search_term: Search term to match against descriptions
+            transaction_type: Optional filter by type
+            limit: Maximum number of results to return
+
+        Returns:
+            List of matching transaction type dictionaries
+        """
+        if not search_term:
+            return []
+
+        normalized_term = search_term.lower().strip()
+
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+
+                if transaction_type:
+                    query = '''
+                        SELECT id, description, type, category, subcategory
+                        FROM transaction_types
+                        WHERE type = ? AND LOWER(description) LIKE ?
+                        ORDER BY LENGTH(description) ASC
+                        LIMIT ?
+                    '''
+                    cursor.execute(query, (transaction_type, f'%{normalized_term}%', limit))
+                else:
+                    query = '''
+                        SELECT id, description, type, category, subcategory
+                        FROM transaction_types
+                        WHERE LOWER(description) LIKE ?
+                        ORDER BY LENGTH(description) ASC
+                        LIMIT ?
+                    '''
+                    cursor.execute(query, (f'%{normalized_term}%', limit))
+
+                results = []
+                for row in cursor.fetchall():
+                    results.append({
+                        'id': row['id'],
+                        'description': row['description'],
+                        'type': row['type'],
+                        'category': row['category'],
+                        'subcategory': row['subcategory']
+                    })
+
+                return results
+
+        except Exception as e:
+            print(f"Error searching transaction types: {e}")
+            return []
+
     def get_categories(self, type: str) -> List[str]:
         """Get all unique categories for a given transaction type from the database"""
         try:
@@ -1243,198 +1313,3 @@ class DataManager:
 
         except Exception as e:
             return {'success': False, 'message': f"Migration error: {str(e)}"}
-
-
-class CategoryMapper:
-    """Learns and applies category/subcategory mappings based on transaction descriptions using SQLite"""
-
-    def __init__(self, data_manager: DataManager, mapping_file='category_mappings.json'):
-        self.data_manager = data_manager
-        self.mapping_file = mapping_file
-        # Attempt to migrate from JSON on first run
-        self._migrate_from_json_if_needed()
-
-    def _migrate_from_json_if_needed(self):
-        """One-time migration from JSON to SQLite"""
-        # Check if database is empty and JSON file exists
-        try:
-            with self.data_manager.get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute('SELECT COUNT(*) FROM category_mappings')
-                count = cursor.fetchone()[0]
-
-                # If database is empty and JSON exists, migrate
-                if count == 0 and os.path.exists(self.mapping_file):
-                    print(f"Migrating category mappings from {self.mapping_file} to SQLite...")
-                    import json
-                    with open(self.mapping_file, 'r', encoding='utf-8') as f:
-                        mappings = json.load(f)
-
-                    migrated = 0
-                    for key, data in mappings.items():
-                        cursor.execute('''
-                            INSERT OR IGNORE INTO category_mappings
-                            (normalized_key, original_description, category, subcategory,
-                             transaction_type, is_ambiguous)
-                            VALUES (?, ?, ?, ?, ?, ?)
-                        ''', (key, data.get('original_description', ''),
-                              data['category'], data.get('subcategory', ''),
-                              data['type'], data.get('ambiguous', 0)))
-                        if cursor.rowcount > 0:
-                            migrated += 1
-
-                    print(f"Migrated {migrated} category mappings to SQLite")
-        except Exception as e:
-            print(f"Error during category mapping migration: {e}")
-
-    def load_mappings(self) -> Dict:
-        """Load saved category mappings from database (for backward compatibility)"""
-        mappings = {}
-        try:
-            with self.data_manager.get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute('SELECT * FROM category_mappings')
-                for row in cursor.fetchall():
-                    mappings[row['normalized_key']] = {
-                        'category': row['category'],
-                        'subcategory': row['subcategory'],
-                        'type': row['transaction_type'],
-                        'original_description': row['original_description'],
-                        'ambiguous': bool(row['is_ambiguous'])
-                    }
-        except Exception as e:
-            print(f"Error loading mappings from database: {e}")
-        return mappings
-
-    def save_mappings(self):
-        """Save category mappings (deprecated - now uses learn_from_transaction)"""
-        # This method is kept for backward compatibility but does nothing
-        # since we now save directly to database in learn_from_transaction
-        pass
-
-    def learn_from_transaction(self, description: str, category: str,
-                              subcategory: str, transaction_type: str,
-                              single: bool = True):
-        """Learn category/subcategory mapping from a transaction
-
-        Note: 'single' parameter kept for backward compatibility but no longer used
-        """
-        if not description:
-            return
-
-        # Create a normalized key from description
-        key = self._normalize_description(description)
-
-        try:
-            with self.data_manager.get_connection() as conn:
-                cursor = conn.cursor()
-
-                # Check if mapping already exists
-                cursor.execute('''
-                    SELECT id, usage_count FROM category_mappings
-                    WHERE normalized_key = ?
-                ''', (key,))
-
-                existing = cursor.fetchone()
-
-                if existing:
-                    # Update existing mapping and increment usage count
-                    cursor.execute('''
-                        UPDATE category_mappings
-                        SET category = ?, subcategory = ?, transaction_type = ?,
-                            usage_count = usage_count + 1,
-                            updated_at = CURRENT_TIMESTAMP
-                        WHERE id = ?
-                    ''', (category, subcategory, transaction_type, existing['id']))
-                else:
-                    # Insert new mapping
-                    cursor.execute('''
-                        INSERT INTO category_mappings
-                        (normalized_key, original_description, category, subcategory,
-                         transaction_type, is_ambiguous)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                    ''', (key, description, category, subcategory or '',
-                          transaction_type, 0))
-
-        except Exception as e:
-            print(f"Error learning from transaction: {e}")
-
-    def predict_category(self, description: str, transaction_type: str) -> Optional[Dict]:
-        """Predict category/subcategory based on description"""
-        if not description:
-            return None
-
-        key = self._normalize_description(description)
-
-        try:
-            with self.data_manager.get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute('''
-                    SELECT category, subcategory, is_ambiguous
-                    FROM category_mappings
-                    WHERE normalized_key = ? AND transaction_type = ?
-                ''', (key, transaction_type))
-
-                result = cursor.fetchone()
-
-                if result:
-                    # Don't predict if marked as ambiguous
-                    if result['is_ambiguous']:
-                        return None
-
-                    return {
-                        'category': result['category'],
-                        'subcategory': result['subcategory']
-                    }
-        except Exception as e:
-            print(f"Error predicting category: {e}")
-
-        return None
-
-    def _normalize_description(self, description: str) -> str:
-        """Normalize description for matching"""
-        # Convert to lowercase, remove extra whitespace
-        normalized = ' '.join(description.lower().split())
-        # Remove common punctuation
-        for char in '.,!?;:':
-            normalized = normalized.replace(char, '')
-        return normalized
-
-    def get_all_mappings(self) -> pd.DataFrame:
-        """Get all category mappings as DataFrame"""
-        try:
-            with self.data_manager.get_connection() as conn:
-                df = pd.read_sql_query('''
-                    SELECT * FROM category_mappings
-                    ORDER BY usage_count DESC, original_description
-                ''', conn)
-                return df
-        except Exception as e:
-            print(f"Error getting all mappings: {e}")
-            return pd.DataFrame()
-
-    def delete_mapping(self, mapping_id: int) -> bool:
-        """Delete a category mapping"""
-        try:
-            with self.data_manager.get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute('DELETE FROM category_mappings WHERE id = ?', (mapping_id,))
-                return cursor.rowcount > 0
-        except Exception as e:
-            print(f"Error deleting mapping: {e}")
-            return False
-
-    def mark_as_ambiguous(self, normalized_key: str, is_ambiguous: bool = True) -> bool:
-        """Mark a mapping as ambiguous (won't be used for predictions)"""
-        try:
-            with self.data_manager.get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute('''
-                    UPDATE category_mappings
-                    SET is_ambiguous = ?, updated_at = CURRENT_TIMESTAMP
-                    WHERE normalized_key = ?
-                ''', (1 if is_ambiguous else 0, normalized_key))
-                return cursor.rowcount > 0
-        except Exception as e:
-            print(f"Error marking as ambiguous: {e}")
-            return False

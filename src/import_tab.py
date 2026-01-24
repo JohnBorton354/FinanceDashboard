@@ -11,6 +11,7 @@ import os
 from datetime import datetime
 from typing import List, Dict, Callable, Optional
 import json
+from constants import *
 
 from utils import DateParser
 
@@ -32,9 +33,6 @@ class ImportTab:
         self.csv_preview_data = []
         self.unidentified_rows = []
         self.show_needs_review_only = tk.BooleanVar(value=False)
-        
-        # Initialize category mapper
-        self.category_mapper = data_manager.category_mapper
         
         # Create the interface
         self.create_instructions()
@@ -201,6 +199,7 @@ class ImportTab:
         
         # Find corresponding data row
         for row in self.csv_preview_data:
+           # print(row)
             if (row['date'] == values[0] and 
                 row['description'] == values[5] and 
                 row['amount'] == values[4]):
@@ -275,8 +274,8 @@ class ImportTab:
             new_category = category_var.get().strip()
             new_subcategory = subcategory_var.get().strip()
             
-            if not new_category:
-                messagebox.showwarning("Missing Category", "Please enter a category.")
+            if not new_category or not new_subcategory:
+                messagebox.showwarning("Missing Category or Subcategory", "Please enter a category or subcategory.")
                 return
             
             # Update row data
@@ -299,14 +298,9 @@ class ImportTab:
             ), tags=(row_data['tag'],))
             
             # Save mapping if requested
-
-            self.category_mapper.learn_from_transaction(
-                row_data['description'],
-                new_category,
-                new_subcategory,
-                new_type
-            )
-            
+            if self.data_manager.update_transaction(item_id,row_data['date'],row_data['amount'],row_data['description'],new_type,new_category,new_subcategory):
+                self.data_manager.update_all_similar_transactions(row_data['description'], new_type, new_category, new_subcategory)
+                self.refresh_callback()
             # Update counters
             self._update_status_counts()
             
@@ -408,7 +402,7 @@ class ImportTab:
                     
                     # Validate type
                     transaction_type = row['type'].strip()
-                    if transaction_type not in ['Income', 'Expense']:
+                    if transaction_type not in VALID_TRANSACTION_TYPES:
                         raise ValueError(f"Invalid type: {transaction_type}")
                     
                     # Validate amount
@@ -430,7 +424,7 @@ class ImportTab:
                     
                     # If category is missing, try to predict it
                     if not category:
-                        prediction = self.category_mapper.predict_category(description, transaction_type)
+                        prediction = self.data_manager.predict_transaction_type(description, transaction_type)
                         if prediction:
                             category = prediction['category']
                             subcategory = prediction['subcategory']
@@ -444,8 +438,17 @@ class ImportTab:
                             category = '???'
                     else:
                         identified_count += 1
-                    
-                    # Clean up data
+           
+                    res = self.validateCategorySubcategory(transaction_type, category, subcategory)
+                    if res != None:
+                        status = 'NEEDS REVIEW'
+                        tag = 'unidentified'
+                        unidentified_count += 1
+                        if res == "Category":
+                            category = '???'
+                        elif res == "Subcategory":
+                            subcategory = '???'
+                        # Clean up data
                     clean_row = {
                         'date': parsed_date,
                         'type': transaction_type,
@@ -489,14 +492,51 @@ class ImportTab:
             messagebox.showerror("Error", f"Failed to read CSV file: {str(e)}")
             self.import_status_var.set(f"Error: {str(e)}")
     
-    def clear_preview(self):
+    def clear_preview(self, clear_all = True):
         """Clear the CSV preview"""
-        for item in self.preview_tree.get_children():
-            self.preview_tree.delete(item)
-        self.csv_preview_data = []
-        self.unidentified_rows = []
-        self.import_status_var.set("Preview cleared")
+
+        if clear_all:
+            for item in self.preview_tree.get_children():
+                self.preview_tree.delete(item)
+            self.csv_preview_data = []
+            self.unidentified_rows = []
+            self.import_status_var.set("Preview cleared")
+        else:
+            for item in self.preview_tree.get_children():
+                values = self.preview_tree.item(item, 'values')
+                if not values[6] == "NEEDS REVIEW":
+                    self.preview_tree.delete(item)
+            self.csv_preview_data = self.unidentified_rows
+            self._update_status_counts()
     
+    def validateCategorySubcategory(self, transaction_type, category, subcategory):
+        reason = None
+        if transaction_type == "Income":
+            if category not in INCOME_CATEGORIES:
+                reason = "Category"
+            for cat in INCOME_CATEGORIES:
+                if category == cat:
+                    if subcategory not in INCOME_SUBCATEGORIES[cat]:
+                        reason = "Subcategory"
+                        break
+        elif transaction_type == "Expense":
+            if category not in EXPENSE_CATEGORIES:
+                reason = "Category"
+            for cat in EXPENSE_CATEGORIES:
+                if category == cat:
+                    if subcategory not in EXPENSE_SUBCATEGORIES[cat]:
+                        reason = "Subcategory"
+                        break
+        elif transaction_type == "Retirement/Savings":
+            if category not in SAVINGS_CATEGORIES:
+                reason = "Category"
+            for cat in SAVINGS_CATEGORIES:
+                if category == cat:
+                    if subcategory not in SAVINGS_SUBCATEGORIES[cat]:
+                        reason = "Subcategory"
+                        break
+        return reason
+
     def import_csv_data(self):
         """Import the previewed CSV data"""
         if not self.csv_preview_data:
@@ -520,10 +560,13 @@ class ImportTab:
             for row in self.csv_preview_data:
                 if row['category'] == "???": 
                     continue
+                if self.validateCategorySubcategory(row['type'], row['category'], row['subcategory']) != None:
+                    continue
                 try:
                     row['amount'] = float(row['amount'])
                 except:
                     continue
+
                 transaction = {
                     "date": row['date'],
                     "type": row['type'],
@@ -536,14 +579,8 @@ class ImportTab:
             
             # Import transactions
             if self.data_manager.import_transactions(transactions_to_import):
-                # Learn from newly imported transactions (only those with valid categories)
-                valid_transactions = [txn for txn in transactions_to_import if txn['category'] != '???']
-                if valid_transactions:
-                    for transaction in valid_transactions:
-                        self.category_mapper.learn_from_transaction(transaction['description'], transaction['category'], transaction['subcategory'], transaction['type'], False)
-
                 # Clear preview
-                self.clear_preview()
+                self.clear_preview(False)
                 self.csv_file_var.set("")
                 
                 # Refresh all tabs
