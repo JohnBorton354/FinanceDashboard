@@ -2,3 +2,4 @@
 __pycache__
 *dist/*
 finance_data.json
+finance_data.db

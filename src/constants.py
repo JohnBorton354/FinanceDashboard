@@ -9,12 +9,16 @@ INCOME_CATEGORIES = [
 ]
 
 EXPENSE_CATEGORIES = [
-    "Food & Dining", "Transportation", "Shopping", "Entertainment", 
+    "Food & Dining", "Transportation", "Shopping", "Entertainment",
     "Bills & Utilities", "Healthcare", "Education", "Travel", "Pet", "Other Expenses"
 ]
 
+SAVINGS_CATEGORIES = [
+    "401k", "IRA", "Roth IRA", "Emergency Fund", "General Savings", "Other Savings"
+]
+
 # Subcategory mappings
-INCOME_SUBTYPES = {
+INCOME_SUBCATEGORIES = {
     "Salary": ["Base Pay", "Overtime", "Bonus", "Commission"],
     "Freelance": ["Consulting", "Design", "Writing", "Development", "Other"],
     "Investment": ["Dividends", "Interest", "Capital Gains", "Rental Income"],
@@ -22,7 +26,7 @@ INCOME_SUBTYPES = {
     "Other Income": ["Gifts", "Refunds", "Cashback", "Other"]
 }
 
-EXPENSE_SUBTYPES = {
+EXPENSE_SUBCATEGORIES = {
     "Food & Dining": ["Groceries", "Restaurant", "Fast Food", "Coffee", "Delivery", "Cafeteria","Specialty"],
     "Transportation": ["Gas", "Public Transit", "Uber/Taxi", "Parking", "Maintenance"],
     "Shopping": ["Clothing", "Electronics", "Home", "Books", "Gift", "Self-Care", "Other"],
@@ -34,6 +38,15 @@ EXPENSE_SUBTYPES = {
     "Travel": ["Flights", "Hotels", "Car Rental", "Tours", "Food & Dining", "Logistics"],
     "Pet":["Vet","Basic Needs & Toys"],
     "Other": ["Gifts", "Donations", "Fees", "Miscellaneous"]
+}
+
+SAVINGS_SUBCATEGORIES = {
+    "401k": ["Employee Contribution", "Employer Match", "Rollover"],
+    "IRA": ["Traditional Contribution", "Rollover", "Conversion"],
+    "Roth IRA": ["Contribution", "Conversion", "Rollover"],
+    "Emergency Fund": ["Automatic Transfer", "Manual Deposit", "Other"],
+    "General Savings": ["Regular Deposit", "Windfall", "Other"],
+    "Other Savings": ["HSA", "529 Plan", "Brokerage", "Other"]
 }
 
 # Date range options

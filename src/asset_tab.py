@@ -14,81 +14,12 @@ from datetime import datetime, timedelta
 import json
 import os
 
-
-class AssetManager:
-    """Manages asset data persistence"""
-    
-    def __init__(self, filepath='assets.json'):
-        self.filepath = filepath
-        self.assets = self.load_assets()
-    
-    def load_assets(self):
-        """Load assets from file"""
-        if os.path.exists(self.filepath):
-            try:
-                with open(self.filepath, 'r') as f:
-                    return json.load(f)
-            except:
-                return {'possessions': [], 'investments': [], 'savings': [], 'loans': []}
-        return {'possessions': [], 'investments': [], 'savings': [], 'loans': []}
-    
-    def save_assets(self):
-        """Save assets to file"""
-        try:
-            with open(self.filepath, 'w') as f:
-                json.dump(self.assets, f, indent=2)
-            return True
-        except Exception as e:
-            print(f"Error saving assets: {e}")
-            return False
-    
-    def add_asset(self, asset_type, asset_data):
-        """Add a new asset"""
-        if asset_type in self.assets:
-            self.assets[asset_type].append(asset_data)
-            return self.save_assets()
-        return False
-    
-    def update_asset(self, asset_type, index, asset_data):
-        """Update an existing asset"""
-        if asset_type in self.assets and 0 <= index < len(self.assets[asset_type]):
-            self.assets[asset_type][index] = asset_data
-            return self.save_assets()
-        return False
-    
-    def delete_asset(self, asset_type, index):
-        """Delete an asset"""
-        if asset_type in self.assets and 0 <= index < len(self.assets[asset_type]):
-            self.assets[asset_type].pop(index)
-            return self.save_assets()
-        return False
-    
-    def get_total_value(self):
-        """Calculate total asset value"""
-        total = 0
-        for possession in self.assets['possessions']:
-            total += float(possession.get('current_value', 0))
-        for investment in self.assets['investments']:
-            total += float(investment.get('current_value', 0))
-        for savings in self.assets['savings']:
-            total += float(savings.get('balance', 0))
-        return total
-    
-    def get_total_debt(self):
-        """Calculate total debt"""
-        total = 0
-        for loan in self.assets['loans']:
-            total += float(loan.get('remaining_balance', 0))
-        return total
-
-
 class AssetTab:
     """Asset Management Tab"""
     
-    def __init__(self, notebook, transaction_manager):
+    def __init__(self, notebook, data_manager):
         self.notebook = notebook
-        self.transaction_manager = transaction_manager
-        self.asset_manager = AssetManager()
+        self.data_manager = data_manager
         
         # Main frame
         self.frame = ttk.Frame(self.notebook)
@@ -538,16 +469,16 @@ Return on Investment: {roi:.2f}%"""
         notes_text.grid(row=5, column=1, padx=5, pady=5)
         
         def save():
-            asset_data = {
-                'name': name_entry.get(),
-                'category': category_var.get(),
-                'purchase_date': date_entry.get(),
-                'purchase_price': float(purchase_entry.get() or 0),
-                'current_value': float(value_entry.get() or 0),
-                'notes': notes_text.get(1.0, tk.END).strip()
-            }
-            
-            if self.asset_manager.add_asset('possessions', asset_data):
+            result = self.data_manager.add_possession(
+                name=name_entry.get(),
+                category=category_var.get(),
+                purchase_date=date_entry.get(),
+                purchase_price=float(purchase_entry.get() or 0),
+                current_value=float(value_entry.get() or 0),
+                notes=notes_text.get(1.0, tk.END).strip()
+            )
+
+            if result:
                 self.update_display()
                 dialog.destroy()
             else:
@@ -589,16 +520,16 @@ Return on Investment: {roi:.2f}%"""
         notes_text.grid(row=5, column=1, padx=5, pady=5)
         
         def save():
-            asset_data = {
-                'name': name_entry.get(),
-                'type': type_var.get(),
-                'initial_investment': float(initial_entry.get() or 0),
-                'current_value': float(value_entry.get() or 0),
-                'return_rate': float(rate_entry.get() or 0),
-                'notes': notes_text.get(1.0, tk.END).strip()
-            }
-            
-            if self.asset_manager.add_asset('investments', asset_data):
+            result = self.data_manager.add_investment(
+                name=name_entry.get(),
+                type=type_var.get(),
+                initial_investment=float(initial_entry.get() or 0),
+                current_value=float(value_entry.get() or 0),
+                return_rate=float(rate_entry.get() or 0),
+                notes=notes_text.get(1.0, tk.END).strip()
+            )
+
+            if result:
                 self.update_display()
                 dialog.destroy()
             else:
@@ -640,16 +571,16 @@ Return on Investment: {roi:.2f}%"""
         notes_text.grid(row=5, column=1, padx=5, pady=5)
         
         def save():
-            asset_data = {
-                'name': name_entry.get(),
-                'bank': bank_entry.get(),
-                'balance': float(balance_entry.get() or 0),
-                'interest_rate': float(rate_entry.get() or 0),
-                'type': type_var.get(),
-                'notes': notes_text.get(1.0, tk.END).strip()
-            }
-            
-            if self.asset_manager.add_asset('savings', asset_data):
+            result = self.data_manager.add_savings_account(
+                name=name_entry.get(),
+                bank=bank_entry.get(),
+                balance=float(balance_entry.get() or 0),
+                interest_rate=float(rate_entry.get() or 0),
+                account_type=type_var.get(),
+                notes=notes_text.get(1.0, tk.END).strip()
+            )
+
+            if result:
                 self.update_display()
                 dialog.destroy()
             else:
@@ -695,17 +626,17 @@ Return on Investment: {roi:.2f}%"""
         notes_text.grid(row=6, column=1, padx=5, pady=5)
         
         def save():
-            asset_data = {
-                'name': name_entry.get(),
-                'type': type_var.get(),
-                'original_amount': float(original_entry.get() or 0),
-                'remaining_balance': float(balance_entry.get() or 0),
-                'interest_rate': float(rate_entry.get() or 0),
-                'monthly_payment': float(payment_entry.get() or 0),
-                'notes': notes_text.get(1.0, tk.END).strip()
-            }
-            
-            if self.asset_manager.add_asset('loans', asset_data):
+            result = self.data_manager.add_loan(
+                name=name_entry.get(),
+                type=type_var.get(),
+                original_amount=float(original_entry.get() or 0),
+                remaining_balance=float(balance_entry.get() or 0),
+                interest_rate=float(rate_entry.get() or 0),
+                monthly_payment=float(payment_entry.get() or 0),
+                notes=notes_text.get(1.0, tk.END).strip()
+            )
+
+            if result:
                 self.update_display()
                 dialog.destroy()
             else:
@@ -716,117 +647,403 @@ Return on Investment: {roi:.2f}%"""
     def _edit_asset(self, asset_type):
         """Edit selected asset"""
         tree_map = {
-            'possessions': self.possessions_tree,
-            'investments': self.investments_tree,
-            'savings': self.savings_tree,
-            'loans': self.loans_tree
+            'possessions': (self.possessions_tree, self._edit_possession),
+            'investments': (self.investments_tree, self._edit_investment),
+            'savings': (self.savings_tree, self._edit_savings),
+            'loans': (self.loans_tree, self._edit_loan)
         }
-        
-        tree = tree_map.get(asset_type)
-        if not tree:
+
+        tree_info = tree_map.get(asset_type)
+        if not tree_info:
             return
-        
+
+        tree, edit_func = tree_info
+
         selection = tree.selection()
         if not selection:
             messagebox.showwarning("No Selection", "Please select an item to edit")
             return
-        
-        index = tree.index(selection[0])
-        messagebox.showinfo("Edit", "Edit functionality coming soon - delete and re-add for now")
+
+        # Get the item's ID from the tree's tags
+        item_id = tree.item(selection[0])['tags'][0] if tree.item(selection[0])['tags'] else None
+
+        if item_id:
+            edit_func(int(item_id))
+        else:
+            messagebox.showerror("Error", "Could not retrieve item ID")
     
     def _delete_asset(self, asset_type):
         """Delete selected asset"""
         tree_map = {
-            'possessions': self.possessions_tree,
-            'investments': self.investments_tree,
-            'savings': self.savings_tree,
-            'loans': self.loans_tree
+            'possessions': (self.possessions_tree, self.data_manager.delete_possession),
+            'investments': (self.investments_tree, self.data_manager.delete_investment),
+            'savings': (self.savings_tree, self.data_manager.delete_savings_account),
+            'loans': (self.loans_tree, self.data_manager.delete_loan)
         }
-        
-        tree = tree_map.get(asset_type)
-        if not tree:
+
+        tree_info = tree_map.get(asset_type)
+        if not tree_info:
             return
-        
+
+        tree, delete_func = tree_info
+
         selection = tree.selection()
         if not selection:
             messagebox.showwarning("No Selection", "Please select an item to delete")
             return
-        
+
         if not messagebox.askyesno("Confirm Delete", "Are you sure you want to delete this item?"):
             return
-        
-        index = tree.index(selection[0])
-        if self.asset_manager.delete_asset(asset_type, index):
+
+        # Get the item's ID from the tree's tags
+        item_id = tree.item(selection[0])['tags'][0] if tree.item(selection[0])['tags'] else None
+
+        if item_id and delete_func(int(item_id)):
             self.update_display()
         else:
             messagebox.showerror("Error", "Failed to delete item")
-    
+
+    def _edit_possession(self, possession_id):
+        """Edit possession dialog"""
+        # Get current data
+        df = self.data_manager.get_possessions_df()
+        current = df[df['id'] == possession_id]
+        if current.empty:
+            messagebox.showerror("Error", "Possession not found")
+            return
+
+        current = current.iloc[0]
+
+        dialog = tk.Toplevel(self.frame)
+        dialog.title("Edit Possession")
+        dialog.geometry("400x350")
+
+        ttk.Label(dialog, text="Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
+        name_entry = ttk.Entry(dialog, width=30)
+        name_entry.grid(row=0, column=1, padx=5, pady=5)
+        name_entry.insert(0, current['name'])
+
+        ttk.Label(dialog, text="Category:").grid(row=1, column=0, sticky='e', padx=5, pady=5)
+        category_var = tk.StringVar(value=current['category'])
+        category_combo = ttk.Combobox(dialog, textvariable=category_var, width=27,
+                                     values=['Vehicle', 'Real Estate', 'Electronics',
+                                            'Jewelry', 'Furniture', 'Collectibles', 'Other'])
+        category_combo.grid(row=1, column=1, padx=5, pady=5)
+
+        ttk.Label(dialog, text="Purchase Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+        date_entry = ttk.Entry(dialog, width=30)
+        date_entry.grid(row=2, column=1, padx=5, pady=5)
+        date_entry.insert(0, current['purchase_date'] or '')
+
+        ttk.Label(dialog, text="Purchase Price:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
+        purchase_entry = ttk.Entry(dialog, width=30)
+        purchase_entry.grid(row=3, column=1, padx=5, pady=5)
+        purchase_entry.insert(0, str(current['purchase_price']))
+
+        ttk.Label(dialog, text="Current Value:").grid(row=4, column=0, sticky='e', padx=5, pady=5)
+        value_entry = ttk.Entry(dialog, width=30)
+        value_entry.grid(row=4, column=1, padx=5, pady=5)
+        value_entry.insert(0, str(current['current_value']))
+
+        ttk.Label(dialog, text="Notes:").grid(row=5, column=0, sticky='ne', padx=5, pady=5)
+        notes_text = tk.Text(dialog, width=30, height=4)
+        notes_text.grid(row=5, column=1, padx=5, pady=5)
+        notes_text.insert(1.0, current['notes'] or '')
+
+        def save():
+            result = self.data_manager.update_possession(
+                possession_id=possession_id,
+                name=name_entry.get(),
+                category=category_var.get(),
+                purchase_date=date_entry.get(),
+                purchase_price=float(purchase_entry.get() or 0),
+                current_value=float(value_entry.get() or 0),
+                notes=notes_text.get(1.0, tk.END).strip()
+            )
+
+            if result:
+                self.update_display()
+                dialog.destroy()
+            else:
+                messagebox.showerror("Error", "Failed to update possession")
+
+        ttk.Button(dialog, text="Save", command=save).grid(row=6, column=0, columnspan=2, pady=10)
+
+    def _edit_investment(self, investment_id):
+        """Edit investment dialog"""
+        # Get current data
+        df = self.data_manager.get_investments_df()
+        current = df[df['id'] == investment_id]
+        if current.empty:
+            messagebox.showerror("Error", "Investment not found")
+            return
+
+        current = current.iloc[0]
+
+        dialog = tk.Toplevel(self.frame)
+        dialog.title("Edit Investment")
+        dialog.geometry("400x320")
+
+        ttk.Label(dialog, text="Account Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
+        name_entry = ttk.Entry(dialog, width=30)
+        name_entry.grid(row=0, column=1, padx=5, pady=5)
+        name_entry.insert(0, current['name'])
+
+        ttk.Label(dialog, text="Type:").grid(row=1, column=0, sticky='e', padx=5, pady=5)
+        type_var = tk.StringVar(value=current['type'])
+        type_combo = ttk.Combobox(dialog, textvariable=type_var, width=27,
+                                 values=['401k', 'IRA', 'Roth IRA', 'Brokerage',
+                                        'Stocks', 'Bonds', 'Mutual Funds', 'ETF', 'Crypto', 'Other'])
+        type_combo.grid(row=1, column=1, padx=5, pady=5)
+
+        ttk.Label(dialog, text="Initial Investment:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+        initial_entry = ttk.Entry(dialog, width=30)
+        initial_entry.grid(row=2, column=1, padx=5, pady=5)
+        initial_entry.insert(0, str(current['initial_investment']))
+
+        ttk.Label(dialog, text="Current Value:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
+        value_entry = ttk.Entry(dialog, width=30)
+        value_entry.grid(row=3, column=1, padx=5, pady=5)
+        value_entry.insert(0, str(current['current_value']))
+
+        ttk.Label(dialog, text="Return Rate (%):").grid(row=4, column=0, sticky='e', padx=5, pady=5)
+        rate_entry = ttk.Entry(dialog, width=30)
+        rate_entry.grid(row=4, column=1, padx=5, pady=5)
+        rate_entry.insert(0, str(current['return_rate']))
+
+        ttk.Label(dialog, text="Notes:").grid(row=5, column=0, sticky='ne', padx=5, pady=5)
+        notes_text = tk.Text(dialog, width=30, height=3)
+        notes_text.grid(row=5, column=1, padx=5, pady=5)
+        notes_text.insert(1.0, current['notes'] or '')
+
+        def save():
+            result = self.data_manager.update_investment(
+                investment_id=investment_id,
+                name=name_entry.get(),
+                type=type_var.get(),
+                initial_investment=float(initial_entry.get() or 0),
+                current_value=float(value_entry.get() or 0),
+                return_rate=float(rate_entry.get() or 0),
+                notes=notes_text.get(1.0, tk.END).strip()
+            )
+
+            if result:
+                self.update_display()
+                dialog.destroy()
+            else:
+                messagebox.showerror("Error", "Failed to update investment")
+
+        ttk.Button(dialog, text="Save", command=save).grid(row=6, column=0, columnspan=2, pady=10)
+
+    def _edit_savings(self, account_id):
+        """Edit savings account dialog"""
+        # Get current data
+        df = self.data_manager.get_savings_accounts_df()
+        current = df[df['id'] == account_id]
+        if current.empty:
+            messagebox.showerror("Error", "Savings account not found")
+            return
+
+        current = current.iloc[0]
+
+        dialog = tk.Toplevel(self.frame)
+        dialog.title("Edit Savings Account")
+        dialog.geometry("400x320")
+
+        ttk.Label(dialog, text="Account Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
+        name_entry = ttk.Entry(dialog, width=30)
+        name_entry.grid(row=0, column=1, padx=5, pady=5)
+        name_entry.insert(0, current['name'])
+
+        ttk.Label(dialog, text="Bank:").grid(row=1, column=0, sticky='e', padx=5, pady=5)
+        bank_entry = ttk.Entry(dialog, width=30)
+        bank_entry.grid(row=1, column=1, padx=5, pady=5)
+        bank_entry.insert(0, current['bank'] or '')
+
+        ttk.Label(dialog, text="Balance:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+        balance_entry = ttk.Entry(dialog, width=30)
+        balance_entry.grid(row=2, column=1, padx=5, pady=5)
+        balance_entry.insert(0, str(current['balance']))
+
+        ttk.Label(dialog, text="Interest Rate (%):").grid(row=3, column=0, sticky='e', padx=5, pady=5)
+        rate_entry = ttk.Entry(dialog, width=30)
+        rate_entry.grid(row=3, column=1, padx=5, pady=5)
+        rate_entry.insert(0, str(current['interest_rate']))
+
+        ttk.Label(dialog, text="Account Type:").grid(row=4, column=0, sticky='e', padx=5, pady=5)
+        type_var = tk.StringVar(value=current['account_type'] or '')
+        type_combo = ttk.Combobox(dialog, textvariable=type_var, width=27,
+                                 values=['Savings', 'High-Yield Savings', 'Money Market',
+                                        'CD', 'Checking', 'Other'])
+        type_combo.grid(row=4, column=1, padx=5, pady=5)
+
+        ttk.Label(dialog, text="Notes:").grid(row=5, column=0, sticky='ne', padx=5, pady=5)
+        notes_text = tk.Text(dialog, width=30, height=3)
+        notes_text.grid(row=5, column=1, padx=5, pady=5)
+        notes_text.insert(1.0, current['notes'] or '')
+
+        def save():
+            result = self.data_manager.update_savings_account(
+                account_id=account_id,
+                name=name_entry.get(),
+                bank=bank_entry.get(),
+                balance=float(balance_entry.get() or 0),
+                interest_rate=float(rate_entry.get() or 0),
+                account_type=type_var.get(),
+                notes=notes_text.get(1.0, tk.END).strip()
+            )
+
+            if result:
+                self.update_display()
+                dialog.destroy()
+            else:
+                messagebox.showerror("Error", "Failed to update savings account")
+
+        ttk.Button(dialog, text="Save", command=save).grid(row=6, column=0, columnspan=2, pady=10)
+
+    def _edit_loan(self, loan_id):
+        """Edit loan dialog"""
+        # Get current data
+        df = self.data_manager.get_loans_df()
+        current = df[df['id'] == loan_id]
+        if current.empty:
+            messagebox.showerror("Error", "Loan not found")
+            return
+
+        current = current.iloc[0]
+
+        dialog = tk.Toplevel(self.frame)
+        dialog.title("Edit Loan")
+        dialog.geometry("400x350")
+
+        ttk.Label(dialog, text="Loan Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
+        name_entry = ttk.Entry(dialog, width=30)
+        name_entry.grid(row=0, column=1, padx=5, pady=5)
+        name_entry.insert(0, current['name'])
+
+        ttk.Label(dialog, text="Type:").grid(row=1, column=0, sticky='e', padx=5, pady=5)
+        type_var = tk.StringVar(value=current['type'])
+        type_combo = ttk.Combobox(dialog, textvariable=type_var, width=27,
+                                 values=['Mortgage', 'Auto Loan', 'Student Loan',
+                                        'Personal Loan', 'Credit Card', 'Other'])
+        type_combo.grid(row=1, column=1, padx=5, pady=5)
+
+        ttk.Label(dialog, text="Original Amount:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
+        original_entry = ttk.Entry(dialog, width=30)
+        original_entry.grid(row=2, column=1, padx=5, pady=5)
+        original_entry.insert(0, str(current['original_amount']))
+
+        ttk.Label(dialog, text="Remaining Balance:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
+        balance_entry = ttk.Entry(dialog, width=30)
+        balance_entry.grid(row=3, column=1, padx=5, pady=5)
+        balance_entry.insert(0, str(current['remaining_balance']))
+
+        ttk.Label(dialog, text="Interest Rate (%):").grid(row=4, column=0, sticky='e', padx=5, pady=5)
+        rate_entry = ttk.Entry(dialog, width=30)
+        rate_entry.grid(row=4, column=1, padx=5, pady=5)
+        rate_entry.insert(0, str(current['interest_rate']))
+
+        ttk.Label(dialog, text="Monthly Payment:").grid(row=5, column=0, sticky='e', padx=5, pady=5)
+        payment_entry = ttk.Entry(dialog, width=30)
+        payment_entry.grid(row=5, column=1, padx=5, pady=5)
+        payment_entry.insert(0, str(current['monthly_payment']))
+
+        ttk.Label(dialog, text="Notes:").grid(row=6, column=0, sticky='ne', padx=5, pady=5)
+        notes_text = tk.Text(dialog, width=30, height=3)
+        notes_text.grid(row=6, column=1, padx=5, pady=5)
+        notes_text.insert(1.0, current['notes'] or '')
+
+        def save():
+            result = self.data_manager.update_loan(
+                loan_id=loan_id,
+                name=name_entry.get(),
+                type=type_var.get(),
+                original_amount=float(original_entry.get() or 0),
+                remaining_balance=float(balance_entry.get() or 0),
+                interest_rate=float(rate_entry.get() or 0),
+                monthly_payment=float(payment_entry.get() or 0),
+                notes=notes_text.get(1.0, tk.END).strip()
+            )
+
+            if result:
+                self.update_display()
+                dialog.destroy()
+            else:
+                messagebox.showerror("Error", "Failed to update loan")
+
+        ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
+
     def update_display(self):
         """Update all displays"""
-        # Update summary
-        total_assets = self.asset_manager.get_total_value()
-        total_debt = self.asset_manager.get_total_debt()
-        net_worth = total_assets - total_debt
-        
+        # Update summary using net worth calculation
+        net_worth_data = self.data_manager.get_net_worth()
+        total_assets = net_worth_data['total_assets']
+        total_debt = net_worth_data['total_liabilities']
+        net_worth = net_worth_data['net_worth']
+
         self.total_assets_label.config(text=f"Total Assets: ${total_assets:,.2f}")
         self.total_debt_label.config(text=f"Total Debt: ${total_debt:,.2f}")
-        
+
         net_color = 'green' if net_worth >= 0 else 'red'
         self.net_worth_label.config(text=f"Net Worth: ${net_worth:,.2f}", foreground=net_color)
-        
+
         # Update possessions
         for item in self.possessions_tree.get_children():
             self.possessions_tree.delete(item)
-        
-        for possession in self.asset_manager.assets['possessions']:
-            self.possessions_tree.insert('', 'end', values=(
-                possession['name'],
-                possession['category'],
-                possession['purchase_date'],
-                f"${possession['purchase_price']:,.2f}",
-                f"${possession['current_value']:,.2f}",
-                possession['notes']
+
+        possessions_df = self.data_manager.get_possessions_df()
+        for _, row in possessions_df.iterrows():
+            self.possessions_tree.insert('', 'end', tags=(str(row['id']),), values=(
+                row['name'],
+                row['category'],
+                row['purchase_date'],
+                f"${row['purchase_price']:,.2f}",
+                f"${row['current_value']:,.2f}",
+                row['notes']
             ))
-        
+
         # Update investments
         for item in self.investments_tree.get_children():
             self.investments_tree.delete(item)
-        
-        for investment in self.asset_manager.assets['investments']:
-            self.investments_tree.insert('', 'end', values=(
-                investment['name'],
-                investment['type'],
-                f"${investment['initial_investment']:,.2f}",
-                f"${investment['current_value']:,.2f}",
-                f"{investment['return_rate']:.2f}%",
-                investment['notes']
+
+        investments_df = self.data_manager.get_investments_df()
+        for _, row in investments_df.iterrows():
+            self.investments_tree.insert('', 'end', tags=(str(row['id']),), values=(
+                row['name'],
+                row['type'],
+                f"${row['initial_investment']:,.2f}",
+                f"${row['current_value']:,.2f}",
+                f"{row['return_rate']:.2f}%",
+                row['notes']
             ))
-        
+
         # Update savings
         for item in self.savings_tree.get_children():
             self.savings_tree.delete(item)
-        
-        for savings in self.asset_manager.assets['savings']:
-            self.savings_tree.insert('', 'end', values=(
-                savings['name'],
-                savings['bank'],
-                f"${savings['balance']:,.2f}",
-                f"{savings['interest_rate']:.2f}%",
-                savings['type'],
-                savings['notes']
+
+        savings_df = self.data_manager.get_savings_accounts_df()
+        for _, row in savings_df.iterrows():
+            self.savings_tree.insert('', 'end', tags=(str(row['id']),), values=(
+                row['name'],
+                row['bank'],
+                f"${row['balance']:,.2f}",
+                f"{row['interest_rate']:.2f}%",
+                row['account_type'],
+                row['notes']
             ))
-        
+
         # Update loans
         for item in self.loans_tree.get_children():
             self.loans_tree.delete(item)
-        
-        for loan in self.asset_manager.assets['loans']:
-            self.loans_tree.insert('', 'end', values=(
-                loan['name'],
-                loan['type'],
-                f"${loan['original_amount']:,.2f}",
-                f"${loan['remaining_balance']:,.2f}",
-                f"{loan['interest_rate']:.2f}%",
-                f"${loan['monthly_payment']:,.2f}",
-                loan['notes']
+
+        loans_df = self.data_manager.get_loans_df()
+        for _, row in loans_df.iterrows():
+            self.loans_tree.insert('', 'end', tags=(str(row['id']),), values=(
+                row['name'],
+                row['type'],
+                f"${row['original_amount']:,.2f}",
+                f"${row['remaining_balance']:,.2f}",
+                f"{row['interest_rate']:.2f}%",
+                f"${row['monthly_payment']:,.2f}",
+                row['notes']
             ))

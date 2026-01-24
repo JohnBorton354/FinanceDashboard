@@ -61,7 +61,7 @@ class ImportTab:
 • Click column headers to sort
 • Unidentified transactions will be exported to a separate CSV for manual review"""
         
-        ttk.Label(instructions_frame, text=instructions, justify='left', font=('Courier', 9)).pack(anchor='w')
+        ttk.Label(instructions_frame, text=instructions, justify='left', font=('Courier', 9)).pack(anchor='center')
     
     def create_file_selection(self):
         """Create the file selection section"""
@@ -99,7 +99,7 @@ class ImportTab:
             self.preview_tree.heading(col, text=col.title(), 
                                      command=lambda c=col: self._sort_column(c))
             width = column_widths.get(col, 120)
-            anchor = 'e' if col == 'amount' else 'w'
+            anchor = 'center' if col == 'amount' else 'center'
             self.preview_tree.column(col, width=width, anchor=anchor)
         
         # Preview scrollbar
@@ -237,7 +237,7 @@ class ImportTab:
         category_var = tk.StringVar(value=row_data['category'] if row_data['category'] != '???' else '')
         
         # Get existing categories
-        existing_categories = self.data_manager.getCategories(type_var.get())
+        existing_categories = self.data_manager.get_categories(type_var.get())
         
         category_combo = ttk.Combobox(dialog, textvariable=category_var, 
                                     values=existing_categories, width=28)
@@ -248,7 +248,7 @@ class ImportTab:
         subcategory_var = tk.StringVar(value=row_data['subcategory'])
 
         if category_var.get() != "":
-            subcategory_options = self.data_manager.getsubcategories(type_var.get(), category_var.get())
+            subcategory_options = self.data_manager.get_subcategories(type_var.get(), category_var.get())
         else:
             subcategory_options = []
 
@@ -256,22 +256,16 @@ class ImportTab:
         subcategory_combo.grid(row=4, column=1, sticky='w', padx=10, pady=5)
 
         def updateCategoryOptions(event):
-            category_combo.config(values=self.data_manager.getCategories(type_combo.get()))
+            category_combo.config(values=self.data_manager.get_categories(type_combo.get()))
             category_combo.set('')  # Clear category
             subcategory_combo.set('')   # Clear subcategory
             
-        def updateSubTypeOptions(event): 
-            subcategory_combo.config(values=self.data_manager.getsubcategories(type_combo.get(), category_combo.get()))
+        def updateSubCategoryOptions(event): 
+            subcategory_combo.config(values=self.data_manager.get_subcategories(type_combo.get(), category_combo.get()))
             subcategory_combo.set('')  # Clear subcategory
 
         type_combo.bind("<<ComboboxSelected>>", updateCategoryOptions)
-        category_combo.bind("<<ComboboxSelected>>", updateSubTypeOptions)
-        
-        # Save mapping checkbox
-        save_mapping_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(dialog, text="Remember this mapping for similar transactions",
-                    variable=save_mapping_var).grid(row=5, column=0, columnspan=2, 
-                                                    padx=10, pady=10)
+        category_combo.bind("<<ComboboxSelected>>", updateSubCategoryOptions)
         
         # Buttons
         button_frame = ttk.Frame(dialog)
@@ -305,13 +299,13 @@ class ImportTab:
             ), tags=(row_data['tag'],))
             
             # Save mapping if requested
-            if save_mapping_var.get():
-                self.category_mapper.learn_from_transaction(
-                    row_data['description'],
-                    new_category,
-                    new_subcategory,
-                    new_type
-                )
+
+            self.category_mapper.learn_from_transaction(
+                row_data['description'],
+                new_category,
+                new_subcategory,
+                new_type
+            )
             
             # Update counters
             self._update_status_counts()
@@ -338,11 +332,6 @@ class ImportTab:
         
         # Update unidentified rows list
         self.unidentified_rows = [row for row in self.csv_preview_data if row['needs_review']]
-    
-    def save_mappings(self):
-        """Save current category mappings"""
-        self.category_mapper.save_mappings()
-        messagebox.showinfo("Mappings Saved", "Category mappings have been saved successfully!")
     
     def browse_csv_file(self):
         """Browse for CSV file"""
@@ -552,7 +541,6 @@ class ImportTab:
                 if valid_transactions:
                     for transaction in valid_transactions:
                         self.category_mapper.learn_from_transaction(transaction['description'], transaction['category'], transaction['subcategory'], transaction['type'], False)
-                    self.category_mapper.save_mappings()
 
                 # Clear preview
                 self.clear_preview()

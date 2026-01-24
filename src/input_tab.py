@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Callable
 import csv
 
-from constants import INCOME_CATEGORIES, EXPENSE_CATEGORIES, INCOME_SUBTYPES, EXPENSE_SUBTYPES
+from constants import INCOME_CATEGORIES, EXPENSE_CATEGORIES, INCOME_SUBCATEGORIES, EXPENSE_SUBCATEGORIES
 
 
 class InputTab:
@@ -171,32 +171,28 @@ class InputTab:
                 self.transaction_tree.heading(other_col, text=other_col)
     
     def _on_double_click(self, event):
-        """Handle double-click to edit transaction"""
+        """Handle double-click to edit category/subcategory"""
         item = self.transaction_tree.selection()
         if not item:
             return
         
         item_id = item[0]
         values = self.transaction_tree.item(item_id, 'values')
-        
-        # Find the corresponding transaction
-        date_str = values[0]
-        transaction_type = values[1]
-        category = values[2]
         amount_str = values[4].replace('$', '').replace('-', '').replace(',', '')
-        
+        # Find matching transaction
+        transaction = self.data_manager.get_transaction(values[0], values[5],amount_str)
         try:
-            amount = float(amount_str)
-            
-            # Find matching transaction
-            for transaction in self.data_manager.get_transactions_df():
-                if (transaction['date'] == date_str and 
-                    transaction['type'] == transaction_type and
-                    transaction['category'] == category and
-                    abs(transaction['amount'] - amount) < 0.01):
-                    self._show_edit_dialog(item_id, transaction)
-                    break
-        except:
+
+            # print(values[0], values[5], abs(transaction.loc['amount'] - float(amount_str)))
+            if (str(transaction.loc[0,'date'].date()) == str(values[0]) and 
+                transaction.loc[0,'description'] == values[5]):
+                self._show_edit_dialog(item_id, transaction)
+            else:
+                print("Failed to match date: ({}) Tree - '{}', DB - '{}' or".format(values[0]==transaction.loc[0,'date'].date(), values[0], transaction.loc[0,'date'].date()))
+                print("Failed to match description ({}): Tree - '{}', DB - '{}'".format(values[5]==transaction.loc[0,'description'], values[5], transaction.loc[0,'description']))
+
+        except Exception as e:
+            messagebox.showerror("Error", f"Error accessing transaction: {str(e)}")
             pass
     
     def _show_edit_dialog(self, item_id, transaction):
@@ -209,12 +205,12 @@ class InputTab:
         
         # Date
         ttk.Label(dialog, text="Date:").grid(row=0, column=0, sticky='w', padx=10, pady=5)
-        date_var = tk.StringVar(value=transaction['date'])
+        date_var = tk.StringVar(value=transaction.loc[0,'date'].date())
         ttk.Entry(dialog, textvariable=date_var, width=30).grid(row=0, column=1, sticky='w', padx=10, pady=5)
         
         # Type
         ttk.Label(dialog, text="Type:").grid(row=1, column=0, sticky='w', padx=10, pady=5)
-        type_var = tk.StringVar(value=transaction['type'])
+        type_var = tk.StringVar(value=transaction.loc[0,'type'])
         type_combo = ttk.Combobox(dialog, textvariable=type_var, 
                                 values=['Income', 'Expense', 'Retirement/Savings'], 
                                 state='readonly', width=28)
@@ -222,10 +218,10 @@ class InputTab:
         
         # Category
         ttk.Label(dialog, text="Category:").grid(row=2, column=0, sticky='w', padx=10, pady=5)
-        category_var = tk.StringVar(value=transaction['category'])
+        category_var = tk.StringVar(value=transaction.loc[0,'category'])
         
         # Get existing categories
-        existing_categories = self.data_manager.getCategories(type_var.get())
+        existing_categories = self.data_manager.get_categories(type_var.get())
         
         category_combo = ttk.Combobox(dialog, textvariable=category_var, 
                                     values=existing_categories, width=28)
@@ -233,10 +229,10 @@ class InputTab:
         
         # Subcategory
         ttk.Label(dialog, text="Subcategory:").grid(row=3, column=0, sticky='w', padx=10, pady=5)
-        subcategory_var = tk.StringVar(value=transaction.get('subcategory', ''))
+        subcategory_var = tk.StringVar(value=transaction.loc[0,'subcategory'])
         
         if category_var.get() != "":
-            subcategory_options = self.data_manager.getsubcategories(type_var.get(), category_var.get())
+            subcategory_options = self.data_manager.get_subcategories(type_var.get(), category_var.get())
         else:
             subcategory_options = []
         
@@ -246,22 +242,22 @@ class InputTab:
         
         # Amount
         ttk.Label(dialog, text="Amount:").grid(row=4, column=0, sticky='w', padx=10, pady=5)
-        amount_var = tk.StringVar(value=str(transaction['amount']))
+        amount_var = tk.StringVar(value=str(transaction.loc[0,'amount']))
         ttk.Entry(dialog, textvariable=amount_var, width=30).grid(row=4, column=1, sticky='w', padx=10, pady=5)
         
         # Description
         ttk.Label(dialog, text="Description:").grid(row=5, column=0, sticky='w', padx=10, pady=5)
-        description_var = tk.StringVar(value=transaction['description'])
+        description_var = tk.StringVar(value=transaction.loc[0,'description'])
         ttk.Entry(dialog, textvariable=description_var, width=30).grid(row=5, column=1, sticky='w', padx=10, pady=5)
         
         # Update category/subcategory options when type changes
         def update_category_options(event):
-            category_combo.config(values=self.data_manager.getCategories(type_combo.get()))
+            category_combo.config(values=self.data_manager.get_categories(type_combo.get()))
             category_combo.set('')
             subcategory_combo.set('')
         
         def update_subcategory_options(event):
-            subcategory_combo.config(values=self.data_manager.getsubcategories(type_combo.get(), category_combo.get()))
+            subcategory_combo.config(values=self.data_manager.get_subcategories(type_combo.get(), category_combo.get()))
             subcategory_combo.set('')
         
         type_combo.bind("<<ComboboxSelected>>", update_category_options)
@@ -309,8 +305,14 @@ class InputTab:
             transaction['amount'] = new_amount
             transaction['description'] = new_description
             
+    # def update_transaction(self, transaction_id: int, date: str = None, 
+    #                       amount: float = None, description: str = None,
+    #                       type: str = None, category: str = None, 
+    #                       subcategory: str = None, notes: str = None) -> bool:
+            
+
             # Save changes
-            if self.data_manager.save_data():
+            if self.data_manager.update_transaction(item_id,new_date,new_amount,new_description,new_type,new_category,new_subcategory):
                             # Save mapping if requested
                 self.category_mapper.learn_from_transaction(
                     new_description,
@@ -356,9 +358,9 @@ class InputTab:
         transaction_type = self.type_var.get()
         
         if transaction_type == "Income":
-            subcategories = INCOME_SUBTYPES.get(category, [])
+            subcategories = INCOME_SUBCATEGORIES.get(category, [])
         else:
-            subcategories = EXPENSE_SUBTYPES.get(category, [])
+            subcategories = EXPENSE_SUBCATEGORIES.get(category, [])
         
         self.subcategory_combo['values'] = subcategories
         self.subcategory_var.set("")
@@ -466,8 +468,8 @@ class InputTab:
             elif transaction.loc['type'] == 'Retirement/Savings':
                 tag = "Retirement"
             
-            self.transaction_tree.insert('', 'end', values=(
-                transaction.loc['date'],
+            self.transaction_tree.insert('', 'end', iid=transaction.loc['id'], values=(
+                transaction.loc['date'].date(),
                 transaction.loc['type'],
                 transaction.loc['category'],
                 transaction.loc['subcategory'],

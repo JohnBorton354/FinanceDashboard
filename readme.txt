@@ -5,7 +5,7 @@ A comprehensive Python application for managing personal finances with data inpu
 ## Features
 
 ### 📊 Transaction Management
-- **Manual Input**: Add income and expenses with categories and subtypes
+- **Manual Input**: Add income and expenses with categories and subcategories
 - **CSV Import**: Bulk import transactions with flexible date format support
 - **Data Validation**: Automatic validation and error checking
 - **Persistent Storage**: JSON-based data storage with backup capabilities
@@ -13,7 +13,7 @@ A comprehensive Python application for managing personal finances with data inpu
 ### 📈 Financial Analysis
 - **Summary Statistics**: Total income, expenses, net income, and averages
 - **Category Breakdown**: Detailed analysis by income/expense categories
-- **Subtype Analysis**: Granular tracking with subtypes for better categorization
+- **Subcategory Analysis**: Granular tracking with subcategories for better categorization
 - **Savings Rate Tracking**: Monitor your financial health over time
 
 ### 🎨 Interactive Visualizations
