@@ -1,0 +1,373 @@
+import tkinter as tk
+from tkinter import ttk
+import matplotlib.pyplot as plt
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+import pandas as pd
+import numpy as np
+
+
+class TimelineTab:
+    def __init__(self, notebook, transaction_manager):
+        self.notebook = notebook
+        self.transaction_manager = transaction_manager
+
+        # Main frame
+        self.frame = ttk.Frame(self.notebook)
+        self.notebook.add(self.frame, text="Timeline")
+
+        # Timeline controls
+        self._create_controls()
+
+        # Timeline content
+        self._create_timeline_content()
+
+        # Initialize period selector
+        self._update_timeline_period_selector()
+
+    def _create_controls(self):
+        """Create control panel for timeline view"""
+        timeline_ctrl_frame = ttk.Frame(self.frame)
+        timeline_ctrl_frame.pack(fill='x', padx=10, pady=5)
+
+        # View mode (Monthly/Yearly)
+        ttk.Label(timeline_ctrl_frame, text="View:").pack(side=tk.LEFT, padx=(0, 5))
+        self.timeline_mode_var = tk.StringVar(value="Monthly")
+        ttk.Radiobutton(timeline_ctrl_frame, text="Monthly", variable=self.timeline_mode_var,
+                       value="Monthly", command=self._update_timeline_period_selector).pack(side=tk.LEFT, padx=5)
+        ttk.Radiobutton(timeline_ctrl_frame, text="Yearly", variable=self.timeline_mode_var,
+                       value="Yearly", command=self._update_timeline_period_selector).pack(side=tk.LEFT, padx=5)
+
+        # Period selector
+        ttk.Label(timeline_ctrl_frame, text="Period:").pack(side=tk.LEFT, padx=(20, 5))
+        self.timeline_period_var = tk.StringVar()
+        self.timeline_period_menu = ttk.OptionMenu(timeline_ctrl_frame, self.timeline_period_var, "")
+        self.timeline_period_menu.pack(side=tk.LEFT, padx=5)
+
+    def _create_timeline_content(self):
+        """Create the timeline content area with table and chart"""
+        # Create paned window for table and chart
+        timeline_paned = ttk.PanedWindow(self.frame, orient=tk.VERTICAL)
+        timeline_paned.pack(fill='both', expand=True, padx=10, pady=5)
+
+        # Table frame
+        table_frame = ttk.Frame(timeline_paned)
+        timeline_paned.add(table_frame, weight=1)
+
+        # Scrollbar for table
+        table_scroll = ttk.Scrollbar(table_frame)
+        table_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+
+        # Treeview for breakdown data
+        self.timeline_tree = ttk.Treeview(table_frame, yscrollcommand=table_scroll.set, height=8)
+        self.timeline_tree.pack(fill='both', expand=True)
+        table_scroll.config(command=self.timeline_tree.yview)
+
+        # Chart frame
+        chart_frame = ttk.Frame(timeline_paned)
+        timeline_paned.add(chart_frame, weight=2)
+
+        # Create matplotlib figure for stacked bar chart
+        self.timeline_fig, self.ax_timeline = plt.subplots(figsize=(12, 6))
+        self.timeline_canvas = FigureCanvasTkAgg(self.timeline_fig, chart_frame)
+        self.timeline_canvas.get_tk_widget().pack(fill='both', expand=True)
+
+    def _update_timeline_period_selector(self):
+        """Update the period selector options based on view mode"""
+        df = self.transaction_manager.get_transactions_df()
+
+        if df.empty:
+            return
+
+        mode = self.timeline_mode_var.get()
+
+        # Get available periods from data
+        if mode == "Monthly":
+            # Generate list of available months
+            df['year_month'] = df['date'].dt.to_period('M')
+            periods = df['year_month'].unique()
+            periods = sorted(periods, reverse=True)
+            period_options = [str(p) for p in periods]
+        else:  # Yearly
+            # Generate list of available years
+            years = df['date'].dt.year.unique()
+            years = sorted(years, reverse=True)
+            period_options = [str(y) for y in years]
+
+        # Update the OptionMenu
+        menu = self.timeline_period_menu["menu"]
+        menu.delete(0, "end")
+
+        if period_options:
+            for option in period_options:
+                menu.add_command(label=option,
+                               command=lambda value=option: self._on_period_selected(value))
+
+            # Set default to most recent period
+            if mode == "Yearly" and len(period_options) > 0:
+                self.timeline_period_var.set(period_options[0])
+            else:
+                self.timeline_period_var.set(period_options[0])
+
+            # Auto-update the timeline view
+            self._update_timeline()
+        else:
+            self.timeline_period_var.set("No data")
+
+    def _on_period_selected(self, value):
+        """Handle period selection change"""
+        self.timeline_period_var.set(value)
+        self._update_timeline()
+
+    def _update_timeline(self):
+        """Update the timeline breakdown table and chart"""
+        df = self.transaction_manager.get_transactions_df()
+
+        if df.empty:
+            self._clear_timeline()
+            return
+
+        mode = self.timeline_mode_var.get()
+        period = self.timeline_period_var.get()
+
+        if not period or period == "No data":
+            self._clear_timeline()
+            return
+
+        # Filter data based on selected period
+        if mode == "Monthly":
+            # Parse year-month (format: YYYY-MM)
+            year, month = period.split('-')
+            year, month = int(year), int(month)
+
+            # Filter to selected month
+            df_filtered = df[(df['date'].dt.year == year) & (df['date'].dt.month == month)].copy()
+
+            if df_filtered.empty:
+                self._clear_timeline()
+                return
+
+            # Group by week
+            df_filtered['week'] = df_filtered['date'].dt.isocalendar().week
+            df_filtered['week_start'] = df_filtered['date'] - pd.to_timedelta(df_filtered['date'].dt.dayofweek, unit='d')
+
+            self._update_timeline_monthly(df_filtered)
+        else:  # Yearly
+            year = int(period)
+
+            # Filter to selected year
+            df_filtered = df[df['date'].dt.year == year].copy()
+
+            if df_filtered.empty:
+                self._clear_timeline()
+                return
+
+            self._update_timeline_yearly(df_filtered)
+
+    def _update_timeline_monthly(self, df):
+        """Update timeline for monthly view (week-by-week breakdown)"""
+        # Clear existing data
+        self.timeline_tree.delete(*self.timeline_tree.get_children())
+
+        # Get the selected month/year from the period
+        period = self.timeline_period_var.get()
+        year, month = period.split('-')
+        year, month = int(year), int(month)
+
+        # Generate all weeks in the selected month
+        month_start = pd.Timestamp(year=year, month=month, day=1)
+        if month == 12:
+            month_end = pd.Timestamp(year=year + 1, month=1, day=1) - pd.Timedelta(days=1)
+        else:
+            month_end = pd.Timestamp(year=year, month=month + 1, day=1) - pd.Timedelta(days=1)
+
+        # Generate all week starts for the month
+        all_weeks = []
+        current_date = month_start - pd.to_timedelta(month_start.dayofweek, unit='d')  # Start of first week
+        while current_date <= month_end:
+            all_weeks.append(current_date)
+            current_date += pd.Timedelta(days=7)
+
+        # Group by week and category
+        df['week_start'] = df['date'] - pd.to_timedelta(df['date'].dt.dayofweek, unit='d')
+        week_category_data = df.groupby(['week_start', 'category', 'type'])['amount'].sum().reset_index()
+
+        # Get all unique categories from the entire dataset (not just this month)
+        all_df = self.transaction_manager.get_transactions_df()
+        if not all_df.empty:
+            all_categories = sorted(all_df['category'].unique())
+        else:
+            all_categories = sorted(df['category'].unique()) if not df.empty else []
+
+        # Use all weeks in the month
+        weeks = sorted(all_weeks)
+
+        # Configure treeview columns
+        columns = ['Week'] + all_categories + ['Total']
+        self.timeline_tree['columns'] = columns
+        self.timeline_tree['show'] = 'headings'
+
+        for col in columns:
+            self.timeline_tree.heading(col, text=col)
+            self.timeline_tree.column(col, width=100, anchor='center')
+
+        # Prepare data for chart
+        chart_data = {cat: [] for cat in all_categories}
+        week_labels = []
+
+        # Populate table and prepare chart data
+        for week in weeks:
+            week_data = week_category_data[week_category_data['week_start'] == week]
+            week_str = week.strftime('%Y-%m-%d')
+            week_labels.append(week_str)
+
+            row_values = [week_str]
+            week_total = 0
+
+            for cat in all_categories:
+                cat_data = week_data[week_data['category'] == cat]
+
+                # Sum all transaction types for this category
+                amount = cat_data['amount'].sum()
+
+                chart_data[cat].append(amount)
+                row_values.append(f"${amount:,.2f}" if amount > 0 else "-")
+                week_total += amount
+
+            row_values.append(f"${week_total:,.2f}")
+            self.timeline_tree.insert('', 'end', values=row_values)
+
+        # Create stacked bar chart
+        self._create_stacked_bar_chart(week_labels, chart_data, "Weekly Breakdown")
+
+    def _update_timeline_yearly(self, df):
+        """Update timeline for yearly view (month-by-month breakdown)"""
+        # Clear existing data
+        self.timeline_tree.delete(*self.timeline_tree.get_children())
+
+        # Get the selected year
+        period = self.timeline_period_var.get()
+        year = int(period)
+
+        # Generate all 12 months for the year
+        all_months = [pd.Period(year=year, month=m, freq='M') for m in range(1, 13)]
+
+        # Group by month and category
+        df['month'] = df['date'].dt.to_period('M')
+        month_category_data = df.groupby(['month', 'category', 'type'])['amount'].sum().reset_index()
+
+        # Get all unique categories from the entire dataset (not just this year)
+        all_df = self.transaction_manager.get_transactions_df()
+        if not all_df.empty:
+            all_categories = sorted(all_df['category'].unique())
+        else:
+            all_categories = sorted(df['category'].unique()) if not df.empty else []
+
+        # Use all 12 months
+        months = sorted(all_months)
+
+        # Configure treeview columns
+        columns = ['Month'] + all_categories + ['Total']
+        self.timeline_tree['columns'] = columns
+        self.timeline_tree['show'] = 'headings'
+
+        for col in columns:
+            self.timeline_tree.heading(col, text=col)
+            self.timeline_tree.column(col, width=100, anchor='center')
+
+        # Prepare data for chart
+        chart_data = {cat: [] for cat in all_categories}
+        month_labels = []
+
+        # Populate table and prepare chart data
+        for month in months:
+            month_data = month_category_data[month_category_data['month'] == month]
+            month_str = str(month)
+            month_labels.append(month_str)
+
+            row_values = [month_str]
+            month_total = 0
+
+            for cat in all_categories:
+                cat_data = month_data[month_data['category'] == cat]
+
+                # Sum all transaction types for this category
+                amount = cat_data['amount'].sum()
+
+                chart_data[cat].append(amount)
+                row_values.append(f"${amount:,.2f}" if amount > 0 else "-")
+                month_total += amount
+
+            row_values.append(f"${month_total:,.2f}")
+            self.timeline_tree.insert('', 'end', values=row_values)
+
+        # Create stacked bar chart
+        self._create_stacked_bar_chart(month_labels, chart_data, "Monthly Breakdown")
+
+    def _create_stacked_bar_chart(self, labels, data, title):
+        """Create a stacked bar chart from the provided data"""
+        self.ax_timeline.clear()
+
+        # Dark background
+        self.timeline_fig.patch.set_facecolor("#1e1e1e")
+        self.ax_timeline.set_facecolor("#1e1e1e")
+
+        # Filter out categories with no data
+        categories = [cat for cat in data.keys() if sum(data[cat]) > 0]
+
+        if not categories:
+            self.ax_timeline.text(0.5, 0.5, "No data for selected period",
+                                 ha="center", va="center", fontsize=14, color='wheat')
+            self.timeline_canvas.draw()
+            return
+
+        # Prepare data for stacking
+        x = np.arange(len(labels))
+        width = 0.6
+
+        # Color palette
+        colors = plt.cm.Set3(np.linspace(0, 1, len(categories)))
+
+        # Create stacked bars
+        bottom = np.zeros(len(labels))
+
+        for i, cat in enumerate(categories):
+            values = data[cat]
+            self.ax_timeline.bar(x, values, width, label=cat, bottom=bottom,
+                               color=colors[i], edgecolor='white', linewidth=0.5)
+            bottom += values
+
+        # Styling
+        self.ax_timeline.set_xlabel("Period", fontsize=11, color='wheat', fontweight='bold')
+        self.ax_timeline.set_ylabel("Amount ($)", fontsize=11, color='wheat', fontweight='bold')
+        self.ax_timeline.set_title(title, fontsize=13, fontweight='bold', color='wheat', pad=15)
+        self.ax_timeline.set_xticks(x)
+        self.ax_timeline.set_xticklabels(labels, rotation=45, ha='right', fontsize=9)
+        self.ax_timeline.tick_params(colors='wheat', labelsize=9)
+        self.ax_timeline.grid(True, alpha=0.3, linestyle='--', axis='y', color='gray')
+
+        # Legend
+        legend = self.ax_timeline.legend(loc='upper left', fontsize=9, framealpha=0.9,
+                                        bbox_to_anchor=(1, 1))
+        for text in legend.get_texts():
+            text.set_color('wheat')
+
+        # Style spines
+        for spine in self.ax_timeline.spines.values():
+            spine.set_color('white')
+            spine.set_linewidth(0.5)
+
+        self.timeline_fig.tight_layout()
+        self.timeline_canvas.draw()
+
+    def _clear_timeline(self):
+        """Clear timeline tab when no data is available"""
+        self.timeline_tree.delete(*self.timeline_tree.get_children())
+        self.ax_timeline.clear()
+        self.ax_timeline.set_facecolor("#1e1e1e")
+        self.ax_timeline.text(0.5, 0.5, "No data available for selected period",
+                             ha="center", va="center", fontsize=14, color='wheat')
+        self.timeline_canvas.draw()
+
+    def update_timeline(self):
+        """Public method to refresh timeline data"""
+        self._update_timeline_period_selector()
