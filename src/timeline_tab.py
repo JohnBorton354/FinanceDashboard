@@ -4,12 +4,14 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import pandas as pd
 import numpy as np
+from typing import Callable
 
 
 class TimelineTab:
-    def __init__(self, notebook, transaction_manager):
+    def __init__(self, notebook, transaction_manager, refresh_callback: Callable):
         self.notebook = notebook
         self.transaction_manager = transaction_manager
+        self.refresh_callback = refresh_callback
 
         # Main frame
         self.frame = ttk.Frame(self.notebook)

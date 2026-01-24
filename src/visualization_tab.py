@@ -12,13 +12,13 @@ from matplotlib.backends.backend_pdf import PdfPages
 import tkinter as tk
 from tkcalendar import Calendar, DateEntry
 import datetime
-
+from typing import Callable
 class VisualizationTab:
-    def __init__(self, notebook, transaction_manager):
+    def __init__(self, notebook, transaction_manager, refresh_callback: Callable):
         self.notebook = notebook
         self.transaction_manager = transaction_manager
         self.selected_category = None
-
+        self.refresh_callback = refresh_callback
         # Main frame
         self.frame = ttk.Frame(self.notebook)
         self.notebook.add(self.frame, text="Visualization")

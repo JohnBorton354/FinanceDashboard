@@ -10,14 +10,15 @@ from typing import Dict
 
 from constants import DATE_RANGES
 from utils import format_currency
-
+from typing import Callable
 
 class AnalysisTab:
     """Handles financial analysis interface"""
     
-    def __init__(self, parent_notebook, data_manager):
+    def __init__(self, parent_notebook, data_manager, refresh_callback: Callable):
         self.parent_notebook = parent_notebook
         self.data_manager = data_manager
+        self.refresh_callback = refresh_callback
         
         # Create the tab frame
         self.frame = ttk.Frame(parent_notebook)

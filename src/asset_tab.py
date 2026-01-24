@@ -13,14 +13,15 @@ import numpy as np
 from datetime import datetime, timedelta
 import json
 import os
+from typing import Callable
 
 class AssetTab:
     """Asset Management Tab"""
     
-    def __init__(self, notebook, data_manager):
+    def __init__(self, notebook, data_manager, refresh_callback: Callable ):
         self.notebook = notebook
         self.data_manager = data_manager
-        
+        self.refresh_callback = refresh_callback
         # Main frame
         self.frame = ttk.Frame(self.notebook)
         self.notebook.add(self.frame, text="Assets")
@@ -485,7 +486,7 @@ Return on Investment: {roi:.2f}%"""
             )
 
             if result:
-                self.update_display()
+                self.refresh_callback()
                 dialog.destroy()
             else:
                 messagebox.showerror("Error", "Failed to save possession")
@@ -542,7 +543,7 @@ Return on Investment: {roi:.2f}%"""
             )
 
             if result:
-                self.update_display()
+                self.refresh_callback()
                 dialog.destroy()
             else:
                 messagebox.showerror("Error", "Failed to save investment")
@@ -599,7 +600,7 @@ Return on Investment: {roi:.2f}%"""
             )
 
             if result:
-                self.update_display()
+                self.refresh_callback()
                 dialog.destroy()
             else:
                 messagebox.showerror("Error", "Failed to save savings account")
@@ -661,7 +662,7 @@ Return on Investment: {roi:.2f}%"""
             )
 
             if result:
-                self.update_display()
+                self.refresh_callback()
                 dialog.destroy()
             else:
                 messagebox.showerror("Error", "Failed to save loan")
@@ -723,7 +724,7 @@ Return on Investment: {roi:.2f}%"""
         item_id = tree.item(selection[0])['tags'][0] if tree.item(selection[0])['tags'] else None
 
         if item_id and delete_func(int(item_id)):
-            self.update_display()
+            self.refresh_callback()
         else:
             messagebox.showerror("Error", "Failed to delete item")
 
@@ -786,7 +787,7 @@ Return on Investment: {roi:.2f}%"""
             )
 
             if result:
-                self.update_display()
+                self.refresh_callback()
                 dialog.destroy()
             else:
                 messagebox.showerror("Error", "Failed to update possession")
@@ -858,7 +859,7 @@ Return on Investment: {roi:.2f}%"""
             )
 
             if result:
-                self.update_display()
+                self.refresh_callback()
                 dialog.destroy()
             else:
                 messagebox.showerror("Error", "Failed to update investment")
@@ -930,7 +931,7 @@ Return on Investment: {roi:.2f}%"""
             )
 
             if result:
-                self.update_display()
+                self.refresh_callback()
                 dialog.destroy()
             else:
                 messagebox.showerror("Error", "Failed to update savings account")
@@ -1008,7 +1009,7 @@ Return on Investment: {roi:.2f}%"""
             )
 
             if result:
-                self.update_display()
+                self.refresh_callback()
                 dialog.destroy()
             else:
                 messagebox.showerror("Error", "Failed to update loan")

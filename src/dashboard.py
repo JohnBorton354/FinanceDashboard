@@ -51,10 +51,10 @@ class FinanceDashboard:
         
         # Initialize tabs
         self.home_tab = HomeTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
-        self.visualization_tab = VisualizationTab(self.sidebook, self.data_manager)
-        self.timeline_tab = TimelineTab(self.sidebook, self.data_manager)
-        self.analysis_tab = AnalysisTab(self.sidebook, self.data_manager)
-        self.asset_tab = AssetTab(self.sidebook, self.data_manager)
+        self.visualization_tab = VisualizationTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
+        self.timeline_tab = TimelineTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
+        self.analysis_tab = AnalysisTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
+        self.asset_tab = AssetTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.import_tab = ImportTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.input_tab = InputTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
 
