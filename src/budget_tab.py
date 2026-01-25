@@ -42,30 +42,28 @@ class BudgetTab:
 
     def _create_controls(self):
         """Create control buttons and selectors"""
-        control_frame = ttk.Frame(self.frame)
-        control_frame.pack(fill='x', padx=10, pady=5)
+        # Top control frame for period type and action buttons
+        top_control_frame = ttk.Frame(self.frame)
+        top_control_frame.pack(fill='x', padx=10, pady=5)
 
         # Period type selector
-        ttk.Label(control_frame, text="Budget Period:").pack(side='left', padx=5)
-        period_combo = ttk.Combobox(control_frame, textvariable=self.period_type_var,
+        ttk.Label(top_control_frame, text="Budget Period:").pack(side='left', padx=5)
+        period_combo = ttk.Combobox(top_control_frame, textvariable=self.period_type_var,
                                     values=['Monthly', 'Yearly'], state='readonly', width=10)
         period_combo.pack(side='left', padx=5)
         period_combo.bind('<<ComboboxSelected>>', lambda e: self._on_period_type_changed())
 
-        # Period selector
-        ttk.Label(control_frame, text="Period:").pack(side='left', padx=5)
-        self.period_selector = ttk.Combobox(control_frame, textvariable=self.period_var,
-                                           state='readonly', width=15)
-        self.period_selector.pack(side='left', padx=5)
-        self.period_selector.bind('<<ComboboxSelected>>', lambda e: self.update_display())
-
         # Set budgets button
-        ttk.Button(control_frame, text="Set Budgets",
+        ttk.Button(top_control_frame, text="Set Budgets",
                   command=self._open_budget_dialog).pack(side='left', padx=15)
 
         # Refresh button
-        ttk.Button(control_frame, text="Refresh",
+        ttk.Button(top_control_frame, text="Refresh",
                   command=self.update_display).pack(side='left', padx=5)
+
+        # Period selector frame (for month/year buttons)
+        self.period_button_frame = ttk.Frame(self.frame)
+        self.period_button_frame.pack(fill='x', padx=10, pady=5)
 
     def _create_content(self):
         """Create main content area"""
@@ -125,27 +123,237 @@ class BudgetTab:
         self.update_display()
 
     def _update_period_selector(self):
-        """Update period selector based on period type"""
+        """Update period selector buttons based on period type"""
+        # Clear existing buttons
+        for widget in self.period_button_frame.winfo_children():
+            widget.destroy()
+
         df = self.data_manager.get_transactions_df()
 
         if df.empty:
-            self.period_selector['values'] = []
+            ttk.Label(self.period_button_frame, text="No data available",
+                     foreground='gray').pack(pady=10)
             return
 
         period_type = self.period_type_var.get()
+
+        # Reset period buttons dictionary
+        self.period_buttons = {}
+        self.period_budget_status = {}  # Store budget status for each period
+
+        # Get budgets for color coding
+        monthly_budgets = self.data_manager.get_budgets('monthly')
+        annual_budgets = self.data_manager.get_budgets('yearly')
+        monthly_budget_dict = {b['category']: b['amount'] for b in monthly_budgets}
+        annual_budget_dict = {b['category']: b['amount'] for b in annual_budgets}
 
         if period_type == 'Monthly':
             # Get all unique months
             months = df['date'].dt.to_period('M').unique()
             periods = sorted([str(m) for m in months], reverse=True)
+
+            # Month name mapping
+            month_names = {
+                1: 'January', 2: 'February', 3: 'March', 4: 'April',
+                5: 'May', 6: 'June', 7: 'July', 8: 'August',
+                9: 'September', 10: 'October', 11: 'November', 12: 'December'
+            }
+
+            # Calculate budget status for each period
+            for period_str in periods:
+                status = self._calculate_period_budget_status(period_str, 'monthly',
+                                                             monthly_budget_dict, annual_budget_dict, df)
+                self.period_budget_status[period_str] = status
+
+            # Group periods by year
+            years_data = {}
+            for period_str in periods:
+                year, month = period_str.split('-')
+                if year not in years_data:
+                    years_data[year] = []
+                years_data[year].append((period_str, int(month)))
+
+            # Sort years in reverse order (most recent first)
+            sorted_years = sorted(years_data.keys(), reverse=True)
+
+            # Create a row for each year
+            for year in sorted_years:
+                # Year row frame
+                year_row = ttk.Frame(self.period_button_frame)
+                year_row.pack(fill='x', pady=2)
+
+                # Year label
+                ttk.Label(year_row, text=f"{year}:", font=('Arial', 10, 'bold')).pack(side='left', padx=(5, 10))
+
+                # Sort months for this year (1-12)
+                year_months = sorted(years_data[year], key=lambda x: x[1])
+
+                # Create button for each month
+                for period_str, month_num in year_months:
+                    display_text = month_names[month_num]
+
+                    btn = tk.Button(year_row, text=display_text, width=10,
+                                   command=lambda p=period_str: self._select_period(p),
+                                   relief='raised', borderwidth=2)
+
+                    # Set color based on budget status
+                    status = self.period_budget_status.get(period_str, 'on_track')
+                    if status == 'over_budget':
+                        btn.configure(bg='#8B0000', fg='white', activebackground='#A00000')
+                    elif status == 'warning':
+                        btn.configure(bg='#DAA520', fg='black', activebackground='#F0B520')
+                    else:  # on_track
+                        btn.configure(bg='#228B22', fg='white', activebackground='#32A032')
+
+                    btn.pack(side='left', padx=2)
+
+                    # Store button reference for styling
+                    self.period_buttons[period_str] = btn
+
         else:  # Yearly
             # Get all unique years
             years = df['date'].dt.year.unique()
             periods = sorted([str(y) for y in years], reverse=True)
 
-        self.period_selector['values'] = periods
+            # Calculate budget status for each year
+            for period_str in periods:
+                status = self._calculate_period_budget_status(period_str, 'yearly',
+                                                             monthly_budget_dict, annual_budget_dict, df)
+                self.period_budget_status[period_str] = status
+
+            # Create container for year buttons
+            button_container = ttk.Frame(self.period_button_frame)
+            button_container.pack(fill='x', pady=5)
+
+            # Create buttons for each year
+            for period_str in periods:
+                btn = tk.Button(button_container, text=period_str,
+                               command=lambda p=period_str: self._select_period(p),
+                               relief='raised', borderwidth=2)
+
+                # Set color based on budget status
+                status = self.period_budget_status.get(period_str, 'on_track')
+                if status == 'over_budget':
+                    btn.configure(bg='#8B0000', fg='white', activebackground='#A00000')
+                elif status == 'warning':
+                    btn.configure(bg='#DAA520', fg='black', activebackground='#F0B520')
+                else:  # on_track
+                    btn.configure(bg='#228B22', fg='white', activebackground='#32A032')
+
+                btn.pack(side='left', padx=2, pady=2)
+
+                # Store button reference for styling
+                self.period_buttons[period_str] = btn
+
+        # Set initial period if not set
         if periods and not self.period_var.get():
             self.period_var.set(periods[0])
+            self._highlight_selected_button()
+        else:
+            self._highlight_selected_button()
+
+    def _calculate_period_budget_status(self, period, period_type, monthly_budget_dict, annual_budget_dict, df):
+        """Calculate overall budget status for a period"""
+        # Build effective budgets based on period type
+        effective_budgets = []
+
+        if period_type == 'monthly':
+            for category in monthly_budget_dict.keys():
+                if category not in ANNUAL_ONLY_CATEGORIES:
+                    effective_budgets.append({
+                        'category': category,
+                        'amount': monthly_budget_dict[category]
+                    })
+            for category in annual_budget_dict.keys():
+                if category in ANNUAL_ONLY_CATEGORIES:
+                    effective_budgets.append({
+                        'category': category,
+                        'amount': annual_budget_dict[category] / 12
+                    })
+        else:  # yearly
+            for category in monthly_budget_dict.keys():
+                if category not in ANNUAL_ONLY_CATEGORIES:
+                    effective_budgets.append({
+                        'category': category,
+                        'amount': monthly_budget_dict[category] * 12
+                    })
+            for category in annual_budget_dict.keys():
+                if category in ANNUAL_ONLY_CATEGORIES:
+                    effective_budgets.append({
+                        'category': category,
+                        'amount': annual_budget_dict[category]
+                    })
+
+        if not effective_budgets:
+            return 'on_track'
+
+        # Filter transactions by period
+        if period_type == 'monthly':
+            df_filtered = df[df['date'].dt.to_period('M') == pd.Period(period)]
+        else:  # yearly
+            year_str = period.split('-')[0] if '-' in period else period
+            df_filtered = df[df['date'].dt.year == int(year_str)]
+
+        # Filter expenses only
+        df_expenses = df_filtered[df_filtered['type'] == 'Expense']
+        spending = df_expenses.groupby('category')['amount'].sum().to_dict()
+
+        # Calculate worst budget status
+        worst_status = 'on_track'
+        max_percentage = 0
+
+        for budget in effective_budgets:
+            category = budget['category']
+            budget_amount = budget['amount']
+            spent = spending.get(category, 0)
+
+            if budget_amount > 0:
+                percentage = (spent / budget_amount * 100)
+                max_percentage = max(max_percentage, percentage)
+
+                if percentage > 100:
+                    worst_status = 'over_budget'
+                elif percentage > 80 and worst_status != 'over_budget':
+                    worst_status = 'warning'
+
+        return worst_status
+
+    def _select_period(self, period):
+        """Handle period button click"""
+        self.period_var.set(period)
+        self._highlight_selected_button()
+        self.update_display()
+
+    def _highlight_selected_button(self):
+        """Highlight the currently selected period button"""
+        if not hasattr(self, 'period_buttons'):
+            return
+
+        selected_period = self.period_var.get()
+
+        # Reset all buttons to their budget status colors
+        for period, btn in self.period_buttons.items():
+            status = self.period_budget_status.get(period, 'on_track')
+
+            if status == 'over_budget':
+                btn.configure(bg='#8B0000', fg='white', relief='raised', borderwidth=2)
+            elif status == 'warning':
+                btn.configure(bg='#DAA520', fg='black', relief='raised', borderwidth=2)
+            else:  # on_track
+                btn.configure(bg='#228B22', fg='white', relief='raised', borderwidth=2)
+
+        # Highlight selected button with a border
+        if selected_period in self.period_buttons:
+            btn = self.period_buttons[selected_period]
+            status = self.period_budget_status.get(selected_period, 'on_track')
+
+            # Use sunken relief and thicker border for selected button
+            if status == 'over_budget':
+                btn.configure(relief='sunken', borderwidth=4, bg='#A00000')
+            elif status == 'warning':
+                btn.configure(relief='sunken', borderwidth=4, bg='#F0B520')
+            else:  # on_track
+                btn.configure(relief='sunken', borderwidth=4, bg='#32A032')
 
     def _open_budget_dialog(self):
         """Open dialog to set budgets for categories"""
@@ -263,6 +471,9 @@ class BudgetTab:
 
     def update_display(self):
         """Update the budget display"""
+        # Refresh period selector buttons to update colors based on new data/budgets
+        self._update_period_selector()
+
         # Clear existing data
         for item in self.budget_tree.get_children():
             self.budget_tree.delete(item)
