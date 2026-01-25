@@ -47,8 +47,9 @@ class BudgetTab:
         top_control_frame.pack(fill='x', padx=10, pady=5)
 
         # Set budgets button on the left (larger)
-        ttk.Button(top_control_frame, text="Set Budgets",
-                  command=self._open_budget_dialog, width=20).pack(side='left', padx=5)
+        self.set_budget_button = ttk.Button(top_control_frame, text="Set Monthly Budget",
+                  command=self._open_budget_dialog, width=20)
+        self.set_budget_button.pack(side='left', padx=5)
 
         # Period type selector on the right as radio buttons
         period_frame = ttk.LabelFrame(top_control_frame, text="Budget Period", padding=5)
@@ -117,6 +118,13 @@ class BudgetTab:
 
     def _on_period_type_changed(self):
         """Handle period type change"""
+        # Update the button text based on selected period type
+        period_type = self.period_type_var.get()
+        if period_type == "Monthly":
+            self.set_budget_button.configure(text="Set Monthly Budget")
+        else:
+            self.set_budget_button.configure(text="Set Annual Budget")
+
         self._update_period_selector()
         self.update_display()
 
@@ -231,7 +239,7 @@ class BudgetTab:
                 btn = tk.Button(button_container, text=period_str,
                                command=lambda p=period_str: self._select_period(p),
                                relief='raised', borderwidth=2,
-                               font=('Arial', 14, 'bold'), width=8, height=1)
+                               font=('Arial', 12, 'bold'), width=8, height=1)
 
                 # Set color based on budget status
                 status = self.period_budget_status.get(period_str, 'on_track')
