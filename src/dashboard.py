@@ -52,10 +52,10 @@ class FinanceDashboard:
         
         # Initialize tabs
         self.home_tab = HomeTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
-        self.visualization_tab = VisualizationTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
-        self.timeline_tab = TimelineTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
-        self.analysis_tab = AnalysisTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
+       # self.visualization_tab = VisualizationTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.budget_tab = BudgetTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
+        self.timeline_tab = TimelineTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
+       # self.analysis_tab = AnalysisTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.asset_tab = AssetTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.import_tab = ImportTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.input_tab = InputTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
@@ -68,8 +68,8 @@ class FinanceDashboard:
         """Refresh all tabs with updated data"""
         try:
             self.input_tab.update_display()
-            self.analysis_tab.update_display()
-            self.visualization_tab.update_all_visualizations()
+           # self.analysis_tab.update_display()
+           # self.visualization_tab.update_all_visualizations()
             self.timeline_tab._update_timeline()
             self.budget_tab.update_display()
             self.home_tab.update_dashboard()

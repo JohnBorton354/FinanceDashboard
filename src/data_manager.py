@@ -190,7 +190,7 @@ class DataManager:
         #     # Already populated, skip
         #     return
 
-        print("Populating default transaction types...")
+       # print("Populating default transaction types...")
 
         # Income combinations
         for category in INCOME_CATEGORIES:
@@ -271,11 +271,11 @@ class DataManager:
         total = cursor.fetchone()[0]
         cursor.execute('SELECT * FROM transaction_types')
         res = cursor.fetchall()
-        for row in res:
-            for col in row:
-                print(col, end = " ")
-            print()
-        print(f"Populated {total} default transaction types")
+        # for row in res:
+        #     for col in row:
+        #         print(col, end = " ")
+        #     print()
+        # print(f"Populated {total} default transaction types")
 
     def _add_date_columns_to_assets(self, conn):
         """Add date columns to asset/liability tables if they don't exist"""
@@ -465,7 +465,6 @@ class DataManager:
                     SET date = {}, amount = {}, transaction_type_id = {} WHERE id = {}
                 '''.format(new_date, new_amount, transaction_type_id, transaction_id)
                 cursor.execute(query)
-                print(query)
                 
                 return cursor.rowcount > 0
                 
@@ -561,9 +560,7 @@ class DataManager:
                     WHERE t.date = '{}' AND t.amount = '{}' AND tt.description = "{}"
                 '''.format(date, amount, details)
             
-                print(query)
                 df = pd.read_sql_query(query, conn, parse_dates=['date'])
-                print(df)
                 return df
                 
         except Exception as e:
@@ -880,7 +877,6 @@ class DataManager:
                     ORDER BY subcategory
                 '''.format(type, category)
                 cursor.execute(query)
-                print(query)
                 res = [row[0] for row in cursor.fetchall()]
                 print("returning: ", res)
                 return res

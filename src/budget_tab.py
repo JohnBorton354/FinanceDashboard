@@ -46,20 +46,18 @@ class BudgetTab:
         top_control_frame = ttk.Frame(self.frame)
         top_control_frame.pack(fill='x', padx=10, pady=5)
 
-        # Period type selector
-        ttk.Label(top_control_frame, text="Budget Period:").pack(side='left', padx=5)
-        period_combo = ttk.Combobox(top_control_frame, textvariable=self.period_type_var,
-                                    values=['Monthly', 'Yearly'], state='readonly', width=10)
-        period_combo.pack(side='left', padx=5)
-        period_combo.bind('<<ComboboxSelected>>', lambda e: self._on_period_type_changed())
-
-        # Set budgets button
+        # Set budgets button on the left (larger)
         ttk.Button(top_control_frame, text="Set Budgets",
-                  command=self._open_budget_dialog).pack(side='left', padx=15)
+                  command=self._open_budget_dialog, width=20).pack(side='left', padx=5)
 
-        # Refresh button
-        ttk.Button(top_control_frame, text="Refresh",
-                  command=self.update_display).pack(side='left', padx=5)
+        # Period type selector on the right as radio buttons
+        period_frame = ttk.LabelFrame(top_control_frame, text="Budget Period", padding=5)
+        period_frame.pack(side='right', padx=5)
+
+        ttk.Radiobutton(period_frame, text="Monthly", variable=self.period_type_var,
+                       value="Monthly", command=self._on_period_type_changed).pack(side='left', padx=10)
+        ttk.Radiobutton(period_frame, text="Yearly", variable=self.period_type_var,
+                       value="Yearly", command=self._on_period_type_changed).pack(side='left', padx=10)
 
         # Period selector frame (for month/year buttons)
         self.period_button_frame = ttk.Frame(self.frame)
@@ -221,15 +219,16 @@ class BudgetTab:
                                                              monthly_budget_dict, annual_budget_dict, df)
                 self.period_budget_status[period_str] = status
 
-            # Create container for year buttons
+            # Create container for year buttons (centered)
             button_container = ttk.Frame(self.period_button_frame)
-            button_container.pack(fill='x', pady=5)
+            button_container.pack(expand=True, pady=10)
 
             # Create buttons for each year
             for period_str in periods:
                 btn = tk.Button(button_container, text=period_str,
                                command=lambda p=period_str: self._select_period(p),
-                               relief='raised', borderwidth=2)
+                               relief='raised', borderwidth=2,
+                               font=('Arial', 14, 'bold'), width=8, height=1)
 
                 # Set color based on budget status
                 status = self.period_budget_status.get(period_str, 'on_track')
@@ -240,7 +239,7 @@ class BudgetTab:
                 else:  # on_track
                     btn.configure(bg='#228B22', fg='white', activebackground='#32A032')
 
-                btn.pack(side='left', padx=2, pady=2)
+                btn.pack(side='left', padx=5, pady=2)
 
                 # Store button reference for styling
                 self.period_buttons[period_str] = btn
@@ -375,6 +374,10 @@ class BudgetTab:
             ttk.Label(dialog,
                      text="Note: Travel, Healthcare, Pet, and Education are annual-only budgets",
                      font=('Arial', 9, 'italic'), foreground='#ffd93d').pack(pady=5)
+        else:  # yearly
+            ttk.Label(dialog,
+                     text="Note: Setting annual budgets will automatically set monthly budgets to 1/12 of the amount",
+                     font=('Arial', 9, 'italic'), foreground='#6bcf7f').pack(pady=5)
 
         # Scrollable frame for budget entries
         canvas = tk.Canvas(dialog, bg='#1e1e1e')
@@ -414,19 +417,6 @@ class BudgetTab:
                          foreground='#ffd93d').grid(
                     row=row_num, column=1, padx=10, pady=5)
 
-            elif period_type_lower == 'yearly' and not is_annual_only:
-                # For non-annual-only categories in yearly view, show as calculated from monthly
-                ttk.Label(scrollable_frame, text=f"{category}:").grid(
-                    row=row_num, column=0, sticky='e', padx=10, pady=5)
-
-                monthly_amount = monthly_budget_dict.get(category, 0)
-                calculated_annual = monthly_amount * 12
-
-                ttk.Label(scrollable_frame,
-                         text=f"${calculated_annual:,.2f} (12 × ${monthly_amount:,.2f}/month)",
-                         foreground='#6bcf7f').grid(
-                    row=row_num, column=1, padx=10, pady=5, sticky='w')
-
             else:
                 # Regular budget entry
                 ttk.Label(scrollable_frame, text=f"{category}:").grid(
@@ -440,8 +430,15 @@ class BudgetTab:
                     if category in monthly_budget_dict:
                         entry.insert(0, str(monthly_budget_dict[category]))
                 else:  # yearly
-                    if category in annual_budget_dict:
-                        entry.insert(0, str(annual_budget_dict[category]))
+                    if is_annual_only:
+                        # For annual-only categories, use the yearly budget
+                        if category in annual_budget_dict:
+                            entry.insert(0, str(annual_budget_dict[category]))
+                    else:
+                        # For non-annual-only categories, show monthly × 12
+                        if category in monthly_budget_dict:
+                            annual_amount = monthly_budget_dict[category] * 12
+                            entry.insert(0, str(annual_amount))
 
                 entries[category] = entry
 
@@ -457,7 +454,16 @@ class BudgetTab:
                 if amount_str:
                     try:
                         amount = float(amount_str)
-                        self.data_manager.set_budget(category, amount, period_type_lower)
+                        is_annual_only = category in ANNUAL_ONLY_CATEGORIES
+
+                        if period_type_lower == 'yearly' and not is_annual_only:
+                            # For non-annual-only categories in yearly view,
+                            # save to monthly budget as annual/12
+                            monthly_amount = amount / 12
+                            self.data_manager.set_budget(category, monthly_amount, 'monthly')
+                        else:
+                            # For monthly budgets or annual-only categories, save as-is
+                            self.data_manager.set_budget(category, amount, period_type_lower)
                     except ValueError:
                         messagebox.showerror("Invalid Amount",
                                            f"Invalid amount for {category}: {amount_str}")
@@ -567,6 +573,10 @@ class BudgetTab:
             spent = spending.get(category, 0)
             remaining = budget_amount - spent
             percentage = (spent / budget_amount * 100) if budget_amount > 0 else 0
+
+            # Skip annual-only categories in monthly table view
+            if period_type == 'monthly' and category in ANNUAL_ONLY_CATEGORIES:
+                continue
 
             # Determine status and tag
             if percentage > 100:
