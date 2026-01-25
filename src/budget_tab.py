@@ -1,0 +1,453 @@
+"""
+Budget Tracking Tab
+Allows users to set budgets for categories and track spending against them
+"""
+
+import tkinter as tk
+from tkinter import ttk, messagebox
+import matplotlib.pyplot as plt
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+import pandas as pd
+import numpy as np
+from datetime import datetime
+from typing import Callable
+
+# Categories that only have annual budgets
+ANNUAL_ONLY_CATEGORIES = ["Travel", "Healthcare", "Pet", "Education"]
+
+
+class BudgetTab:
+    def __init__(self, notebook, data_manager, refresh_callback: Callable):
+        self.notebook = notebook
+        self.data_manager = data_manager
+        self.refresh_callback = refresh_callback
+
+        # Main frame
+        self.frame = ttk.Frame(self.notebook)
+        self.notebook.add(self.frame, text="Budget")
+
+        # Period type (monthly or yearly)
+        self.period_type_var = tk.StringVar(value="Monthly")
+        self.period_var = tk.StringVar()
+
+        # Create controls
+        self._create_controls()
+
+        # Create content area
+        self._create_content()
+
+        # Initialize
+        self._update_period_selector()
+        self.update_display()
+
+    def _create_controls(self):
+        """Create control buttons and selectors"""
+        control_frame = ttk.Frame(self.frame)
+        control_frame.pack(fill='x', padx=10, pady=5)
+
+        # Period type selector
+        ttk.Label(control_frame, text="Budget Period:").pack(side='left', padx=5)
+        period_combo = ttk.Combobox(control_frame, textvariable=self.period_type_var,
+                                    values=['Monthly', 'Yearly'], state='readonly', width=10)
+        period_combo.pack(side='left', padx=5)
+        period_combo.bind('<<ComboboxSelected>>', lambda e: self._on_period_type_changed())
+
+        # Period selector
+        ttk.Label(control_frame, text="Period:").pack(side='left', padx=5)
+        self.period_selector = ttk.Combobox(control_frame, textvariable=self.period_var,
+                                           state='readonly', width=15)
+        self.period_selector.pack(side='left', padx=5)
+        self.period_selector.bind('<<ComboboxSelected>>', lambda e: self.update_display())
+
+        # Set budgets button
+        ttk.Button(control_frame, text="Set Budgets",
+                  command=self._open_budget_dialog).pack(side='left', padx=15)
+
+        # Refresh button
+        ttk.Button(control_frame, text="Refresh",
+                  command=self.update_display).pack(side='left', padx=5)
+
+    def _create_content(self):
+        """Create main content area"""
+        # Create paned window for table and chart
+        paned = ttk.PanedWindow(self.frame, orient='vertical')
+        paned.pack(fill='both', expand=True, padx=10, pady=5)
+
+        # Budget table frame
+        table_frame = ttk.LabelFrame(paned, text="Budget vs Actual", padding=10)
+        paned.add(table_frame, weight=1)
+
+        # Create treeview
+        columns = ('category', 'budget', 'spent', 'remaining', 'percentage', 'status')
+        self.budget_tree = ttk.Treeview(table_frame, columns=columns, show='headings', height=12)
+
+        self.budget_tree.heading('category', text='Category')
+        self.budget_tree.heading('budget', text='Budget')
+        self.budget_tree.heading('spent', text='Spent')
+        self.budget_tree.heading('remaining', text='Remaining')
+        self.budget_tree.heading('percentage', text='% Used')
+        self.budget_tree.heading('status', text='Status')
+
+        self.budget_tree.column('category', width=150)
+        self.budget_tree.column('budget', width=100, anchor='e')
+        self.budget_tree.column('spent', width=100, anchor='e')
+        self.budget_tree.column('remaining', width=100, anchor='e')
+        self.budget_tree.column('percentage', width=80, anchor='center')
+        self.budget_tree.column('status', width=100, anchor='center')
+
+        # Scrollbar
+        scrollbar = ttk.Scrollbar(table_frame, orient='vertical', command=self.budget_tree.yview)
+        self.budget_tree.configure(yscrollcommand=scrollbar.set)
+
+        self.budget_tree.pack(side='left', fill='both', expand=True)
+        scrollbar.pack(side='right', fill='y')
+
+        # Configure tags for color coding
+        self.budget_tree.tag_configure('over_budget', background='#4a1a1a', foreground='#ff6b6b')
+        self.budget_tree.tag_configure('warning', background='#4a3a1a', foreground='#ffd93d')
+        self.budget_tree.tag_configure('on_track', background='#1a3a1a', foreground='#6bcf7f')
+
+        # Chart frame
+        chart_frame = ttk.LabelFrame(paned, text="Budget Usage Visualization", padding=10)
+        paned.add(chart_frame, weight=1)
+
+        # Create matplotlib figure
+        self.fig, self.ax = plt.subplots(figsize=(12, 5))
+        self.fig.patch.set_facecolor("#1e1e1e")
+        self.ax.set_facecolor("#1e1e1e")
+
+        self.canvas = FigureCanvasTkAgg(self.fig, chart_frame)
+        self.canvas.get_tk_widget().pack(fill='both', expand=True)
+
+    def _on_period_type_changed(self):
+        """Handle period type change"""
+        self._update_period_selector()
+        self.update_display()
+
+    def _update_period_selector(self):
+        """Update period selector based on period type"""
+        df = self.data_manager.get_transactions_df()
+
+        if df.empty:
+            self.period_selector['values'] = []
+            return
+
+        period_type = self.period_type_var.get()
+
+        if period_type == 'Monthly':
+            # Get all unique months
+            months = df['date'].dt.to_period('M').unique()
+            periods = sorted([str(m) for m in months], reverse=True)
+        else:  # Yearly
+            # Get all unique years
+            years = df['date'].dt.year.unique()
+            periods = sorted([str(y) for y in years], reverse=True)
+
+        self.period_selector['values'] = periods
+        if periods and not self.period_var.get():
+            self.period_var.set(periods[0])
+
+    def _open_budget_dialog(self):
+        """Open dialog to set budgets for categories"""
+        dialog = tk.Toplevel(self.frame)
+        dialog.title("Set Budgets")
+        dialog.geometry("600x700")
+
+        period_type = self.period_type_var.get()
+        period_type_lower = period_type.lower()
+
+        # Instructions
+        ttk.Label(dialog, text="Set budget amounts for each category:",
+                 font=('Arial', 11, 'bold')).pack(pady=10)
+
+        ttk.Label(dialog, text=f"Budget Period: {period_type}",
+                 font=('Arial', 10)).pack(pady=5)
+
+        if period_type_lower == 'monthly':
+            ttk.Label(dialog,
+                     text="Note: Travel, Healthcare, Pet, and Education are annual-only budgets",
+                     font=('Arial', 9, 'italic'), foreground='#ffd93d').pack(pady=5)
+
+        # Scrollable frame for budget entries
+        canvas = tk.Canvas(dialog, bg='#1e1e1e')
+        scrollbar = ttk.Scrollbar(dialog, orient="vertical", command=canvas.yview)
+        scrollable_frame = ttk.Frame(canvas)
+
+        scrollable_frame.bind(
+            "<Configure>",
+            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+        )
+
+        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        # Get expense categories
+        from constants import EXPENSE_CATEGORIES
+
+        # Load existing budgets
+        monthly_budgets = self.data_manager.get_budgets('monthly')
+        annual_budgets = self.data_manager.get_budgets('yearly')
+        monthly_budget_dict = {b['category']: b['amount'] for b in monthly_budgets}
+        annual_budget_dict = {b['category']: b['amount'] for b in annual_budgets}
+
+        # Create entry fields for each category
+        entries = {}
+        row_num = 0
+
+        for category in EXPENSE_CATEGORIES:
+            is_annual_only = category in ANNUAL_ONLY_CATEGORIES
+
+            if period_type_lower == 'monthly' and is_annual_only:
+                # For annual-only categories in monthly view, show them as disabled/info only
+                ttk.Label(scrollable_frame, text=f"{category}:").grid(
+                    row=row_num, column=0, sticky='e', padx=10, pady=5)
+
+                ttk.Label(scrollable_frame, text="(Annual Only)",
+                         foreground='#ffd93d').grid(
+                    row=row_num, column=1, padx=10, pady=5)
+
+            elif period_type_lower == 'yearly' and not is_annual_only:
+                # For non-annual-only categories in yearly view, show as calculated from monthly
+                ttk.Label(scrollable_frame, text=f"{category}:").grid(
+                    row=row_num, column=0, sticky='e', padx=10, pady=5)
+
+                monthly_amount = monthly_budget_dict.get(category, 0)
+                calculated_annual = monthly_amount * 12
+
+                ttk.Label(scrollable_frame,
+                         text=f"${calculated_annual:,.2f} (12 × ${monthly_amount:,.2f}/month)",
+                         foreground='#6bcf7f').grid(
+                    row=row_num, column=1, padx=10, pady=5, sticky='w')
+
+            else:
+                # Regular budget entry
+                ttk.Label(scrollable_frame, text=f"{category}:").grid(
+                    row=row_num, column=0, sticky='e', padx=10, pady=5)
+
+                entry = ttk.Entry(scrollable_frame, width=20)
+                entry.grid(row=row_num, column=1, padx=10, pady=5)
+
+                # Pre-fill with existing budget if available
+                if period_type_lower == 'monthly':
+                    if category in monthly_budget_dict:
+                        entry.insert(0, str(monthly_budget_dict[category]))
+                else:  # yearly
+                    if category in annual_budget_dict:
+                        entry.insert(0, str(annual_budget_dict[category]))
+
+                entries[category] = entry
+
+            row_num += 1
+
+        canvas.pack(side="left", fill="both", expand=True, padx=10, pady=10)
+        scrollbar.pack(side="right", fill="y")
+
+        # Save button
+        def save_budgets():
+            for category, entry in entries.items():
+                amount_str = entry.get().strip()
+                if amount_str:
+                    try:
+                        amount = float(amount_str)
+                        self.data_manager.set_budget(category, amount, period_type_lower)
+                    except ValueError:
+                        messagebox.showerror("Invalid Amount",
+                                           f"Invalid amount for {category}: {amount_str}")
+                        return
+
+            messagebox.showinfo("Success", "Budgets saved successfully!")
+            dialog.destroy()
+            self.update_display()
+
+        ttk.Button(dialog, text="Save All Budgets", command=save_budgets).pack(pady=10)
+
+    def update_display(self):
+        """Update the budget display"""
+        # Clear existing data
+        for item in self.budget_tree.get_children():
+            self.budget_tree.delete(item)
+
+        period = self.period_var.get()
+        if not period:
+            self._show_empty_state()
+            return
+
+        period_type = self.period_type_var.get().lower()
+
+        # Get both monthly and annual budgets
+        monthly_budgets = self.data_manager.get_budgets('monthly')
+        annual_budgets = self.data_manager.get_budgets('yearly')
+
+        monthly_budget_dict = {b['category']: b['amount'] for b in monthly_budgets}
+        annual_budget_dict = {b['category']: b['amount'] for b in annual_budgets}
+
+        # Build the effective budget dict based on period type
+        effective_budgets = []
+
+        if period_type == 'monthly':
+            # For monthly view:
+            # - Use monthly budgets for non-annual-only categories
+            # - Use annual budgets / 12 for annual-only categories
+            for category in monthly_budget_dict.keys():
+                if category not in ANNUAL_ONLY_CATEGORIES:
+                    effective_budgets.append({
+                        'category': category,
+                        'amount': monthly_budget_dict[category]
+                    })
+
+            for category in annual_budget_dict.keys():
+                if category in ANNUAL_ONLY_CATEGORIES:
+                    effective_budgets.append({
+                        'category': category,
+                        'amount': annual_budget_dict[category] / 12
+                    })
+        else:  # yearly
+            # For yearly view:
+            # - Use annual budgets for annual-only categories
+            # - Use monthly budgets * 12 for non-annual-only categories
+            for category in monthly_budget_dict.keys():
+                if category not in ANNUAL_ONLY_CATEGORIES:
+                    effective_budgets.append({
+                        'category': category,
+                        'amount': monthly_budget_dict[category] * 12
+                    })
+
+            for category in annual_budget_dict.keys():
+                if category in ANNUAL_ONLY_CATEGORIES:
+                    effective_budgets.append({
+                        'category': category,
+                        'amount': annual_budget_dict[category]
+                    })
+
+        if not effective_budgets:
+            self._show_empty_state("No budgets set. Click 'Set Budgets' to create budgets.")
+            return
+
+        # Get transactions for the period
+        df = self.data_manager.get_transactions_df()
+        if df.empty:
+            self._show_empty_state("No transactions available")
+            return
+
+        # Filter by period
+        if period_type == 'monthly':
+            df_filtered = df[df['date'].dt.to_period('M') == pd.Period(period)]
+        else:  # yearly
+            # Extract year from period string (handle both "2024" and "2024-01" formats)
+            year_str = period.split('-')[0] if '-' in period else period
+            df_filtered = df[df['date'].dt.year == int(year_str)]
+
+        # Filter expenses only
+        df_expenses = df_filtered[df_filtered['type'] == 'Expense']
+
+        # Calculate spending by category
+        spending = df_expenses.groupby('category')['amount'].sum().to_dict()
+
+        # Prepare data for visualization
+        categories = []
+        budget_amounts = []
+        spent_amounts = []
+        percentages = []
+
+        # Populate table
+        for budget in effective_budgets:
+            category = budget['category']
+            budget_amount = budget['amount']
+            spent = spending.get(category, 0)
+            remaining = budget_amount - spent
+            percentage = (spent / budget_amount * 100) if budget_amount > 0 else 0
+
+            # Determine status and tag
+            if percentage > 100:
+                status = "Over Budget"
+                tag = 'over_budget'
+            elif percentage > 80:
+                status = "Warning"
+                tag = 'warning'
+            else:
+                status = "On Track"
+                tag = 'on_track'
+
+            self.budget_tree.insert('', 'end', values=(
+                category,
+                f"${budget_amount:,.2f}",
+                f"${spent:,.2f}",
+                f"${remaining:,.2f}",
+                f"{percentage:.1f}%",
+                status
+            ), tags=(tag,))
+
+            # Store for chart - exclude annual-only categories in monthly view
+            if period_type == 'monthly' and category in ANNUAL_ONLY_CATEGORIES:
+                continue  # Skip annual-only categories in monthly chart
+
+            categories.append(category)
+            budget_amounts.append(budget_amount)
+            spent_amounts.append(spent)
+            percentages.append(min(percentage, 150))  # Cap at 150% for display
+
+        # Update chart
+        self._update_chart(categories, budget_amounts, spent_amounts, percentages)
+
+    def _update_chart(self, categories, budgets, spent, percentages):
+        """Update the budget visualization chart"""
+        self.ax.clear()
+        self.ax.set_facecolor("#1e1e1e")
+
+        if not categories:
+            self._show_empty_state()
+            return
+
+        x = np.arange(len(categories))
+        width = 0.35
+
+        # Create bars
+        bars1 = self.ax.bar(x - width/2, budgets, width, label='Budget',
+                           color='#4a90e2', alpha=0.8, edgecolor='white', linewidth=1)
+        bars2 = self.ax.bar(x + width/2, spent, width, label='Spent',
+                           edgecolor='white', linewidth=1)
+
+        # Color spent bars based on percentage
+        for i, (bar, pct) in enumerate(zip(bars2, percentages)):
+            if pct > 100:
+                bar.set_color('#ff6b6b')  # Red for over budget
+            elif pct > 80:
+                bar.set_color('#ffd93d')  # Yellow for warning
+            else:
+                bar.set_color('#6bcf7f')  # Green for on track
+
+        # Formatting
+        self.ax.set_xlabel('Category', fontsize=11, color='wheat', fontweight='bold')
+        self.ax.set_ylabel('Amount ($)', fontsize=11, color='wheat', fontweight='bold')
+
+        period_type = self.period_type_var.get()
+        period = self.period_var.get()
+        self.ax.set_title(f'{period_type} Budget vs Actual - {period}',
+                         fontsize=13, fontweight='bold', color='wheat', pad=15)
+
+        self.ax.set_xticks(x)
+        self.ax.set_xticklabels(categories, rotation=45, ha='right', fontsize=9, color='wheat')
+        self.ax.tick_params(colors='wheat')
+
+        self.ax.legend(facecolor='#2e2e2e', edgecolor='wheat', labelcolor='wheat')
+        self.ax.grid(True, alpha=0.3, color='gray', axis='y')
+
+        # Style spines
+        for spine in self.ax.spines.values():
+            spine.set_color('wheat')
+            spine.set_linewidth(0.5)
+
+        self.fig.tight_layout()
+        self.canvas.draw()
+
+    def _show_empty_state(self, message="No data available"):
+        """Show empty state message"""
+        self.ax.clear()
+        self.ax.set_facecolor("#1e1e1e")
+        self.ax.text(0.5, 0.5, message, ha='center', va='center',
+                    color='wheat', fontsize=12, transform=self.ax.transAxes)
+        self.ax.set_xticks([])
+        self.ax.set_yticks([])
+        for spine in self.ax.spines.values():
+            spine.set_color('wheat')
+        self.canvas.draw()

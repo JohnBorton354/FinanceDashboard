@@ -18,6 +18,7 @@ from visualization_tab import VisualizationTab
 from timeline_tab import TimelineTab
 from home_tab import HomeTab
 from asset_tab import AssetTab
+from budget_tab import BudgetTab
 
 class FinanceDashboard:
     """Main dashboard application class"""
@@ -54,6 +55,7 @@ class FinanceDashboard:
         self.visualization_tab = VisualizationTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.timeline_tab = TimelineTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.analysis_tab = AnalysisTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
+        self.budget_tab = BudgetTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.asset_tab = AssetTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.import_tab = ImportTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.input_tab = InputTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
@@ -69,6 +71,7 @@ class FinanceDashboard:
             self.analysis_tab.update_display()
             self.visualization_tab.update_all_visualizations()
             self.timeline_tab._update_timeline()
+            self.budget_tab.update_display()
             self.home_tab.update_dashboard()
             self.asset_tab.update_display()
         except Exception as e:
