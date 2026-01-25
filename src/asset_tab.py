@@ -24,7 +24,7 @@ class AssetTab:
         self.refresh_callback = refresh_callback
         # Main frame
         self.frame = ttk.Frame(self.notebook)
-        self.notebook.add(self.frame, text="Assets")
+        self.notebook.add(self.frame, text="Manage Assets")
         
         # Create interface
         self._create_layout()

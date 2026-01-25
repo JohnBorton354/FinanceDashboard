@@ -13,6 +13,8 @@ from typing import Callable
 import csv
 import re
 import numpy as np
+import pandas as pd
+import sys
 
 from constants import INCOME_CATEGORIES, EXPENSE_CATEGORIES, INCOME_SUBCATEGORIES, EXPENSE_SUBCATEGORIES
 
@@ -27,7 +29,7 @@ class InputTab:
         
         # Create the tab frame
         self.frame = ttk.Frame(parent_notebook)
-        parent_notebook.add(self.frame, text="Input Transactions")
+        parent_notebook.add(self.frame, text="Manage Transactions")
         
         # Initialize variables
         self.init_variables()
@@ -41,7 +43,10 @@ class InputTab:
 
         # Learn from existing data
         self.data_manager.learn_from_existing_data()
-        
+
+        # Set filter defaults from data
+        self._set_filter_defaults()
+
         # Update display
         self.update_display()
     
@@ -182,16 +187,34 @@ class InputTab:
         ttk.Label(filter_button_frame, textvariable=self.filtered_count_var).pack(side='left', padx=5)
 
     def clear_filters(self):
-        """Clear all filter fields"""
-        self.filter_date_start.set_date(0, 'end')
-        self.filter_date_end.set_date(0, 'end')
+        """Clear all filter fields and reset to min/max from data"""
+        self._set_filter_defaults()
         self.filter_type_var.set("")
         self.filter_category_var.set("")
         self.filter_subcategory_var.set("")
-        self.filter_amount_min_var.set("")
-        self.filter_amount_max_var.set("")
         self.filter_description_var.set("")
         self.apply_filters()
+
+    def _set_filter_defaults(self):
+        """Set date and amount filters to min/max values from transaction data"""
+        all_transactions = self.data_manager.get_transactions_df()
+        if len(all_transactions) > 0:
+            # Get min/max dates
+            min_date = all_transactions['date'].min()
+
+            max_date = all_transactions['date'].max()
+            if not isinstance(min_date, type(pd.NaT)) and not pd.isna(min_date):
+                self.filter_date_start.set_date(min_date)
+            if not isinstance(max_date, type(pd.NaT)) and not pd.isna(max_date):
+                self.filter_date_end.set_date(max_date)
+
+            # Get min/max amounts
+            min_amount = all_transactions['amount'].min()
+            max_amount = all_transactions['amount'].max()
+            if not np.isnan(min_amount):
+                self.filter_amount_min_var.set(f"{min_amount:.2f}")
+            if not np.isnan(max_amount):
+                self.filter_amount_max_var.set(f"{max_amount:.2f}")
 
     def apply_filters(self):
         """Apply filters and update the display"""
@@ -617,7 +640,6 @@ class InputTab:
             description_str = transaction.loc['description']
 
             # Apply date range filter
-
             try:
                 if date_start and transaction_date < date_start:
                     continue

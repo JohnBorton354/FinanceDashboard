@@ -57,8 +57,9 @@ class FinanceDashboard:
         self.timeline_tab = TimelineTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
        # self.analysis_tab = AnalysisTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.asset_tab = AssetTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
-        self.import_tab = ImportTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.input_tab = InputTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
+        self.import_tab = ImportTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
+
 
         # Initial refresh of all tabs
         self.refresh_all_tabs()
