@@ -8,6 +8,7 @@ numpy>=1.21.0
 tkinter  # Usually comes with Python
 matplotlib>=3.5.0
 seaborn>=0.11.0
+tkcalendar>=1.6.0  # For date picker widgets
 
 # Data processing
 python-dateutil>=2.8.0

@@ -9,7 +9,9 @@ from tkinter import ttk, messagebox, filedialog
 from datetime import datetime
 from typing import Callable
 import csv
+import re
 
+from tkcalendar import DateEntry
 from constants import INCOME_CATEGORIES, EXPENSE_CATEGORIES, INCOME_SUBCATEGORIES, EXPENSE_SUBCATEGORIES
 
 
@@ -49,47 +51,156 @@ class InputTab:
         self.subcategory_var = tk.StringVar()
         self.amount_var = tk.StringVar()
         self.description_var = tk.StringVar()
+
+        # Filter variables
+        self.filter_date_start_var = tk.StringVar()
+        self.filter_date_end_var = tk.StringVar()
+        self.filter_type_var = tk.StringVar()
+        self.filter_category_var = tk.StringVar()
+        self.filter_subcategory_var = tk.StringVar()
+        self.filter_amount_min_var = tk.StringVar()
+        self.filter_amount_max_var = tk.StringVar()
+        self.filter_description_var = tk.StringVar()
+
+        # Transaction count variables
+        self.total_count_var = tk.StringVar(value="Total: 0")
+        self.filtered_count_var = tk.StringVar(value="Showing: 0")
     
     def create_input_form(self):
-        """Create the transaction input form"""
-        form_frame = ttk.LabelFrame(self.frame, text="Add New Transaction", padding="10")
-        form_frame.pack(fill='x', padx=10, pady=5)
-        
+        """Create the transaction input form and filter section"""
+        # Top container frame to hold both input form and filters side by side
+        top_container = ttk.Frame(self.frame)
+        top_container.pack(fill='x', padx=10, pady=5)
+
+        # Configure grid weights for equal sizing
+        top_container.columnconfigure(0, weight=1)
+        top_container.columnconfigure(1, weight=1)
+
+        # Left side: Input form
+        form_frame = ttk.LabelFrame(top_container, text="Add New Transaction", padding="10")
+        form_frame.grid(row=0, column=0, sticky='nsew', padx=(0, 5))
+
         # Date
         ttk.Label(form_frame, text="Date:").grid(row=0, column=0, sticky='w', pady=2)
         ttk.Entry(form_frame, textvariable=self.date_var, width=15).grid(row=0, column=1, sticky='w', padx=5)
-        
+
         # Type
         ttk.Label(form_frame, text="Type:").grid(row=0, column=2, sticky='w', pady=2, padx=(20,0))
         type_combo = ttk.Combobox(form_frame, textvariable=self.type_var, values=["Income", "Expense"], width=12)
         type_combo.grid(row=0, column=3, sticky='w', padx=5)
         type_combo.bind('<<ComboboxSelected>>', self.update_categories)
-        
+
         # Category
         ttk.Label(form_frame, text="Category:").grid(row=1, column=0, sticky='w', pady=2)
         self.category_combo = ttk.Combobox(form_frame, textvariable=self.category_var, width=15)
         self.category_combo.grid(row=1, column=1, sticky='w', padx=5)
         self.category_combo.bind('<<ComboboxSelected>>', self.update_subcategories)
-        
+
         # Subcategory
         ttk.Label(form_frame, text="Subcategory:").grid(row=1, column=2, sticky='w', pady=2, padx=(20,0))
         self.subcategory_combo = ttk.Combobox(form_frame, textvariable=self.subcategory_var, width=12)
         self.subcategory_combo.grid(row=1, column=3, sticky='w', padx=5)
-        
+
         # Amount
         ttk.Label(form_frame, text="Amount:").grid(row=2, column=0, sticky='w', pady=2)
         ttk.Entry(form_frame, textvariable=self.amount_var, width=12).grid(row=2, column=1, sticky='w', padx=5)
-        
+
         # Description
         ttk.Label(form_frame, text="Description:").grid(row=2, column=2, sticky='w', pady=2, padx=(20,0))
         ttk.Entry(form_frame, textvariable=self.description_var, width=30).grid(row=2, column=3, sticky='w', padx=5)
-        
+
         # Buttons
         button_frame = ttk.Frame(form_frame)
         button_frame.grid(row=3, column=0, columnspan=4, pady=10)
-        
+
         ttk.Button(button_frame, text="Add Transaction", command=self.add_transaction).pack(side='left', padx=5)
         ttk.Button(button_frame, text="Clear Form", command=self.clear_form).pack(side='left', padx=5)
+
+        # Right side: Filters (takes half the width)
+        filter_frame = ttk.LabelFrame(top_container, text="Filters", padding="10")
+        filter_frame.grid(row=0, column=1, sticky='nsew', padx=(5, 0))
+
+        # Date range filter with calendar selectors
+        ttk.Label(filter_frame, text="Date From:").grid(row=0, column=0, sticky='w', pady=2)
+        self.filter_date_start = DateEntry(filter_frame, textvariable=self.filter_date_start_var,
+                                           width=10, date_pattern='yyyy-mm-dd')
+        self.filter_date_start.grid(row=0, column=1, sticky='w', padx=5)
+        self.filter_date_start.delete(0, 'end')  # Clear default date
+        self.filter_date_start.bind('<<DateEntrySelected>>', lambda e: self.apply_filters())
+        self.filter_date_start.bind('<KeyRelease>', lambda e: self.apply_filters())
+
+        ttk.Label(filter_frame, text="Date To:").grid(row=0, column=2, sticky='w', pady=2, padx=(10, 0))
+        self.filter_date_end = DateEntry(filter_frame, textvariable=self.filter_date_end_var,
+                                         width=10, date_pattern='yyyy-mm-dd')
+        
+        self.filter_date_end.grid(row=0, column=3, sticky='w', padx=5)
+        self.filter_date_end.delete(0, 'end')  # Clear default date
+        self.filter_date_end.bind('<<DateEntrySelected>>', lambda e: self.apply_filters())
+        self.filter_date_end.bind('<KeyRelease>', lambda e: self.apply_filters())
+
+        # Type filter
+        ttk.Label(filter_frame, text="Type:").grid(row=1, column=0, sticky='w', pady=2)
+        type_filter_combo = ttk.Combobox(filter_frame, textvariable=self.filter_type_var,
+                                         values=["", "Income", "Expense", "Retirement/Savings"], width=12)
+        type_filter_combo.grid(row=1, column=1, sticky='w', padx=5)
+        type_filter_combo.bind('<<ComboboxSelected>>', lambda e: self.apply_filters())
+
+        # Category filter
+        ttk.Label(filter_frame, text="Category:").grid(row=1, column=2, sticky='w', pady=2, padx=(10, 0))
+        self.filter_category_combo = ttk.Combobox(filter_frame, textvariable=self.filter_category_var, width=12)
+        self.filter_category_combo.grid(row=1, column=3, sticky='w', padx=5)
+        self.filter_category_combo.bind('<<ComboboxSelected>>', lambda e: self.apply_filters())
+        self.filter_category_combo.bind('<KeyRelease>', lambda e: self.apply_filters())
+
+        # Subcategory filter
+        ttk.Label(filter_frame, text="Subcategory:").grid(row=2, column=0, sticky='w', pady=2)
+        self.filter_subcategory_combo = ttk.Combobox(filter_frame, textvariable=self.filter_subcategory_var, width=12)
+        self.filter_subcategory_combo.grid(row=2, column=1, sticky='w', padx=5)
+        self.filter_subcategory_combo.bind('<<ComboboxSelected>>', lambda e: self.apply_filters())
+        self.filter_subcategory_combo.bind('<KeyRelease>', lambda e: self.apply_filters())
+
+        # Description filter (regex-based)
+        ttk.Label(filter_frame, text="Description:").grid(row=2, column=2, sticky='w', pady=2, padx=(10, 0))
+        description_filter_entry = ttk.Entry(filter_frame, textvariable=self.filter_description_var, width=14)
+        description_filter_entry.grid(row=2, column=3, sticky='w', padx=5)
+        description_filter_entry.bind('<KeyRelease>', lambda e: self.apply_filters())
+
+        # Amount range filter
+        ttk.Label(filter_frame, text="Amount Min:").grid(row=3, column=0, sticky='w', pady=2)
+        amount_min_entry = ttk.Entry(filter_frame, textvariable=self.filter_amount_min_var, width=10)
+        amount_min_entry.grid(row=3, column=1, sticky='w', padx=5)
+        amount_min_entry.bind('<KeyRelease>', lambda e: self.apply_filters())
+
+        ttk.Label(filter_frame, text="Amount Max:").grid(row=3, column=2, sticky='w', pady=2, padx=(10, 0))
+        amount_max_entry = ttk.Entry(filter_frame, textvariable=self.filter_amount_max_var, width=10)
+        amount_max_entry.grid(row=3, column=3, sticky='w', padx=5)
+        amount_max_entry.bind('<KeyRelease>', lambda e: self.apply_filters())
+
+        # Clear filters button and counts
+        filter_button_frame = ttk.Frame(filter_frame)
+        filter_button_frame.grid(row=4, column=0, columnspan=4, pady=5)
+
+        ttk.Button(filter_button_frame, text="Clear Filters", command=self.clear_filters).pack(side='left', padx=5)
+        ttk.Label(filter_button_frame, textvariable=self.total_count_var).pack(side='left', padx=10)
+        ttk.Label(filter_button_frame, textvariable=self.filtered_count_var).pack(side='left', padx=5)
+
+    def clear_filters(self):
+        """Clear all filter fields"""
+        self.filter_date_start.delete(0, 'end')
+        self.filter_date_end.delete(0, 'end')
+        self.filter_date_start_var.set("")
+        self.filter_date_end_var.set("")
+        self.filter_type_var.set("")
+        self.filter_category_var.set("")
+        self.filter_subcategory_var.set("")
+        self.filter_amount_min_var.set("")
+        self.filter_amount_max_var.set("")
+        self.filter_description_var.set("")
+        self.apply_filters()
+
+    def apply_filters(self):
+        """Apply filters and update the display"""
+        self.update_display()
     
     def create_transaction_list(self):
         """Create the transaction list display"""
@@ -435,30 +546,130 @@ class InputTab:
                 messagebox.showerror("Error", f"Error deleting transaction: {str(e)}")
     
     def update_display(self):
-        """Update the transaction list display"""
+        """Update the transaction list display with filters applied"""
         # Clear existing items
         for item in self.transaction_tree.get_children():
             self.transaction_tree.delete(item)
-        
+
+        # Get filter values
+        filter_date_start = self.filter_date_start_var.get().strip()
+        filter_date_end = self.filter_date_end_var.get().strip()
+        filter_type = self.filter_type_var.get().strip()
+        filter_category = self.filter_category_var.get().strip().lower()
+        filter_subcategory = self.filter_subcategory_var.get().strip().lower()
+        filter_amount_min = self.filter_amount_min_var.get().strip()
+        filter_amount_max = self.filter_amount_max_var.get().strip()
+        filter_description = self.filter_description_var.get().strip()
+
+        # Parse date filters
+        date_start = None
+        date_end = None
+        if filter_date_start:
+            try:
+                date_start = datetime.strptime(filter_date_start, "%Y-%m-%d").date()
+            except ValueError:
+                pass
+        if filter_date_end:
+            try:
+                date_end = datetime.strptime(filter_date_end, "%Y-%m-%d").date()
+            except ValueError:
+                pass
+
+        # Parse amount filters
+        amount_min = None
+        amount_max = None
+        if filter_amount_min:
+            try:
+                amount_min = float(filter_amount_min)
+            except ValueError:
+                pass
+        if filter_amount_max:
+            try:
+                amount_max = float(filter_amount_max)
+            except ValueError:
+                pass
+
+        # Compile regex pattern for description (case-insensitive)
+        description_pattern = None
+        if filter_description:
+            try:
+                description_pattern = re.compile(filter_description, re.IGNORECASE)
+            except re.error:
+                # If invalid regex, treat as literal string
+                description_pattern = re.compile(re.escape(filter_description), re.IGNORECASE)
+
+        # Get all transactions
+        all_transactions = self.data_manager.get_transactions_df().sort_values(by='date', ascending=False)
+        total_count = len(all_transactions)
+        filtered_count = 0
+
+        # Update filter dropdowns with unique values
+        categories = sorted(all_transactions['category'].dropna().unique().tolist())
+        subcategories = sorted(all_transactions['subcategory'].dropna().unique().tolist())
+        self.filter_category_combo['values'] = [""] + categories
+        self.filter_subcategory_combo['values'] = [""] + subcategories
+
         # Add transactions (most recent first)
-        for index, transaction in self.data_manager.get_transactions_df().sort_values(by='date', ascending = False).iterrows():
-            amount_str = f"${transaction.loc['amount']:.2f}"
+        for index, transaction in all_transactions.iterrows():
+            transaction_date = transaction.loc['date'].date()
+            date_str = str(transaction_date)
+            type_str = transaction.loc['type']
+            category_str = transaction.loc['category']
+            subcategory_str = transaction.loc['subcategory']
+            amount_val = transaction.loc['amount']
+            description_str = transaction.loc['description']
+
+            # Apply date range filter
+            if date_start and transaction_date < date_start:
+                continue
+            if date_end and transaction_date > date_end:
+                continue
+
+            # Apply type filter
+            if filter_type and filter_type != type_str:
+                continue
+
+            # Apply category filter
+            if filter_category and filter_category not in category_str.lower():
+                continue
+
+            # Apply subcategory filter
+            if filter_subcategory and filter_subcategory not in subcategory_str.lower():
+                continue
+
+            # Apply amount range filter
+            if amount_min is not None and amount_val < amount_min:
+                continue
+            if amount_max is not None and amount_val > amount_max:
+                continue
+
+            # Apply description regex filter
+            if description_pattern and not description_pattern.search(description_str):
+                continue
+
+            filtered_count += 1
+
+            amount_str = f"${amount_val:.2f}"
             tag = "Income"
-            if transaction.loc['type'] == 'Expense':
+            if type_str == 'Expense':
                 amount_str = f"-{amount_str}"
                 tag = "Expense"
-            elif transaction.loc['type'] == 'Retirement/Savings':
+            elif type_str == 'Retirement/Savings':
                 tag = "Retirement"
-            
+
             self.transaction_tree.insert('', 'end', iid=transaction.loc['id'], values=(
-                transaction.loc['date'].date(),
-                transaction.loc['type'],
-                transaction.loc['category'],
-                transaction.loc['subcategory'],
+                date_str,
+                type_str,
+                category_str,
+                subcategory_str,
                 amount_str,
-                transaction.loc['description']
+                description_str
             ), tags=(tag,))
-        
+
+        # Update counts
+        self.total_count_var.set(f"Total: {total_count}")
+        self.filtered_count_var.set(f"Showing: {filtered_count}")
+
         self.transaction_tree.tag_configure('Income', background="#03310e")
         self.transaction_tree.tag_configure('Expense', background="#530b0b")
         self.transaction_tree.tag_configure('Retirement', background="#1a3a52")
