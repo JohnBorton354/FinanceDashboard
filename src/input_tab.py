@@ -265,6 +265,10 @@ class InputTab:
         button_frame = ttk.Frame(dialog)
         button_frame.grid(row=6, column=0, columnspan=2, pady=20)
         
+        # Save original transaction values at dialog creation time (before any edits)
+        original_id = transaction.loc[0, 'id']
+        original_description = transaction.loc[0, 'description']
+
         def save_edit():
             new_date = date_var.get().strip()
             new_type = type_var.get()
@@ -272,19 +276,19 @@ class InputTab:
             new_subcategory = subcategory_var.get().strip()
             new_amount_str = amount_var.get().strip()
             new_description = description_var.get().strip()
-            
+
             # Validate inputs
             if not all([new_date, new_type, new_category, new_amount_str]):
                 messagebox.showwarning("Missing Fields", "Please fill in all required fields.")
                 return
-            
+
             # Validate date format
             try:
                 datetime.strptime(new_date, "%Y-%m-%d")
             except ValueError:
                 messagebox.showwarning("Invalid Date", "Date must be in YYYY-MM-DD format.")
                 return
-            
+
             # Validate amount
             try:
                 new_amount = float(new_amount_str)
@@ -294,39 +298,11 @@ class InputTab:
             except ValueError:
                 messagebox.showwarning("Invalid Amount", "Please enter a valid number for amount.")
                 return
-            
-            # get id of matching transaction:
-            if type(transaction.loc[0,'date']) != str:
-                prev_date = transaction.loc[0,'date'].date()
-            else:
-                prev_date = transaction.loc[0,'date']
-            prev_row = self.data_manager.get_transaction(prev_date, 
-                                                         transaction.loc[0,'description'],
-                                                         transaction.loc[0,'amount'])
 
-
-            if len(prev_row) == 0:
-                messagebox.showerror("Error", "Unable to find transaction in DB.")
-                return
-            prev_id = prev_row.loc[0, 'id']
-            # Update transaction
-            transaction['date'] = new_date
-            transaction['type'] = new_type
-            transaction['category'] = new_category
-            transaction['subcategory'] = new_subcategory
-            transaction['amount'] = new_amount
-            transaction['description'] = new_description
-            
-    # def update_transaction(self, transaction_id: int, date: str = None, 
-    #                       amount: float = None, description: str = None,
-    #                       type: str = None, category: str = None, 
-    #                       subcategory: str = None, notes: str = None) -> bool:
-            
-
-            # Save changes
-            if self.data_manager.update_transaction(prev_id,new_date,new_amount,new_description,new_type,new_category,new_subcategory):
-                            # Save mapping if requested
-                self.data_manager.update_all_similar_transactions(new_description, new_type, new_category, new_subcategory)
+            # Use the original transaction ID saved at dialog creation
+            if self.data_manager.update_transaction(original_id, new_date, new_amount, new_description, new_type, new_category, new_subcategory):
+                # Update all similar transactions with the same original description
+                self.data_manager.update_all_similar_transactions(original_description, new_type, new_category, new_subcategory)
                 self.refresh_callback()
                 messagebox.showinfo("Success", "Transaction updated successfully!")
                 dialog.destroy()

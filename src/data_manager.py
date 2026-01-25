@@ -462,7 +462,7 @@ class DataManager:
                 # Update transaction
                 query = '''
                     UPDATE transactions 
-                    SET date = {}, amount = {}, transaction_type_id = {} WHERE id = {}
+                    SET date = '{}', amount = '{}', transaction_type_id = '{}' WHERE id = '{}'
                 '''.format(new_date, new_amount, transaction_type_id, transaction_id)
                 cursor.execute(query)
                 print(query)
