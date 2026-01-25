@@ -14,20 +14,46 @@ import os
 
 from data_manager import DataManager
 
-def get_data_path(filename: str) -> str:
-    """Get path for data files (database) that persists across runs.
+def get_app_base_path() -> str:
+    """Get the base path for app data folders.
 
-    For executables: uses the directory containing the executable
-    For development: uses the current working directory
+    For executables: directory containing the executable
+    For development: current working directory
     """
     if getattr(sys, 'frozen', False):
-        # Running as compiled executable
-        # Use the directory containing the executable
-        base_path = os.path.dirname(sys.executable)
+        return os.path.dirname(sys.executable)
     else:
-        # Running in development
-        base_path = os.getcwd()
-    return os.path.join(base_path, filename)
+        return os.getcwd()
+
+
+def get_data_path(filename: str) -> str:
+    """Get path for data files (database) in the Database subfolder.
+
+    Creates the Database folder if it doesn't exist.
+    """
+    base_path = get_app_base_path()
+    db_folder = os.path.join(base_path, "Database")
+
+    # Create Database folder if it doesn't exist
+    if not os.path.exists(db_folder):
+        os.makedirs(db_folder)
+
+    return os.path.join(db_folder, filename)
+
+
+def get_logs_path(filename: str) -> str:
+    """Get path for log files in the Logs subfolder.
+
+    Creates the Logs folder if it doesn't exist.
+    """
+    base_path = get_app_base_path()
+    logs_folder = os.path.join(base_path, "Logs")
+
+    # Create Logs folder if it doesn't exist
+    if not os.path.exists(logs_folder):
+        os.makedirs(logs_folder)
+
+    return os.path.join(logs_folder, filename)
 from input_tab import InputTab
 from import_tab import ImportTab
 from analysis_tab import AnalysisTab

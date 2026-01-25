@@ -5,6 +5,7 @@ Entry point for the finance dashboard application.
 """
 import sys
 import os
+from datetime import datetime
 
 # Set up import path for PyInstaller bundled executable
 # This MUST happen before importing local modules like dashboard
@@ -18,6 +19,39 @@ else:
     script_dir = os.path.dirname(os.path.abspath(__file__))
     if script_dir not in sys.path:
         sys.path.insert(0, script_dir)
+
+
+def setup_logging():
+    """Set up logging to file when running as executable."""
+    if getattr(sys, 'frozen', False):
+        # Running as executable - set up log file
+        exe_dir = os.path.dirname(sys.executable)
+        logs_folder = os.path.join(exe_dir, "Logs")
+
+        # Create Logs folder if it doesn't exist
+        if not os.path.exists(logs_folder):
+            os.makedirs(logs_folder)
+
+        # Create log file with current date
+        log_filename = f"finance_dashboard_{datetime.now().strftime('%Y-%m-%d')}.log"
+        log_path = os.path.join(logs_folder, log_filename)
+
+        # Redirect stdout and stderr to log file
+        log_file = open(log_path, 'a', encoding='utf-8')
+        sys.stdout = log_file
+        sys.stderr = log_file
+
+        # Write startup message
+        print(f"\n{'='*50}")
+        print(f"Finance Dashboard started at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        print(f"{'='*50}")
+
+        return log_file
+    return None
+
+
+# Set up logging before importing other modules
+log_file = setup_logging()
 
 # Now import other modules after path is set up
 import tkinter as tk
@@ -60,8 +94,14 @@ def main():
         print("\nApplication closed by user")
     except Exception as e:
         print(f"Application error: {e}")
+        import traceback
+        traceback.print_exc()
     finally:
+        print(f"Application closed at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         root.quit()
+        # Close log file if it was opened
+        if log_file:
+            log_file.close()
 
 if __name__ == "__main__":
     main()
