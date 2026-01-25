@@ -166,11 +166,14 @@ class BudgetTab:
             # Group periods by year
             years_data = {}
             for period_str in periods:
-                year, month = period_str.split('-')
-                if year not in years_data:
-                    years_data[year] = []
-                years_data[year].append((period_str, int(month)))
-
+                try:
+                    year, month = period_str.split('-')
+                    if year not in years_data:
+                        years_data[year] = []
+                    years_data[year].append((period_str, int(month)))
+                except:
+                    print(period_str)
+                    return
             # Sort years in reverse order (most recent first)
             sorted_years = sorted(years_data.keys(), reverse=True)
 

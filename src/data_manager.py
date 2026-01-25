@@ -465,6 +465,7 @@ class DataManager:
                     SET date = {}, amount = {}, transaction_type_id = {} WHERE id = {}
                 '''.format(new_date, new_amount, transaction_type_id, transaction_id)
                 cursor.execute(query)
+                print(query)
                 
                 return cursor.rowcount > 0
                 
@@ -488,15 +489,16 @@ class DataManager:
                 cursor = conn.cursor()
                 
                 # Update all transactions with this description
-                cursor.execute('''
+                query = '''
                     UPDATE transactions 
-                    SET transaction_type_id = ?
+                    SET transaction_type_id = '{}'
                     WHERE transaction_type_id IN (
-                        SELECT id FROM transaction_types WHERE description = ?
+                        SELECT id FROM transaction_types WHERE description = '{}'
                     )
-                ''', (new_type_id, description))
-                
+                '''.format(new_type_id, description)
+                cursor.execute(query)
                 updated_count = cursor.rowcount
+                print(query, updated_count)
 
             return updated_count
             
@@ -878,7 +880,6 @@ class DataManager:
                 '''.format(type, category)
                 cursor.execute(query)
                 res = [row[0] for row in cursor.fetchall()]
-                print("returning: ", res)
                 return res
         except Exception as e:
             print(f"Error getting subcategories: {e}")

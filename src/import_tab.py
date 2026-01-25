@@ -297,10 +297,16 @@ class ImportTab:
                 row_data['status']
             ), tags=(row_data['tag'],))
             
-            # Save mapping if requested
-            if self.data_manager.update_transaction(item_id,row_data['date'],row_data['amount'],row_data['description'],new_type,new_category,new_subcategory):
-                self.data_manager.update_all_similar_transactions(row_data['description'], new_type, new_category, new_subcategory)
-                self.refresh_callback()
+            for row in self.csv_preview_data:
+            # print(row)
+                if (row['description'] == row_data['description']):
+                    row['type'] = row_data['type']
+                    row['category'] = row_data['category']
+                    row['subcategory'] = row_data['subcategory']
+                    row['status'] = row_data['status']
+                    row['tag'] = row_data['tag']
+
+            self._refresh_preview_display()
             # Update counters
             self._update_status_counts()
             
