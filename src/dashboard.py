@@ -68,7 +68,7 @@ class FinanceDashboard:
             self.input_tab.update_display()
             self.analysis_tab.update_display()
             self.visualization_tab.update_all_visualizations()
-            self.timeline_tab.update_timeline()
+            self.timeline_tab._update_timeline()
             self.home_tab.update_dashboard()
             self.asset_tab.update_display()
         except Exception as e:

@@ -421,17 +421,19 @@ class DataManager:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
                 
-                # Get current transaction
-                cursor.execute('''
+                query = '''
                     SELECT t.*, tt.description, tt.type, tt.category, tt.subcategory
                     FROM transactions t
                     JOIN transaction_types tt ON t.transaction_type_id = tt.id
-                    WHERE t.id = ?
-                ''', (transaction_id,))
+                    WHERE t.id = {}
+                '''.format(transaction_id)
+                # Get current transaction
+                cursor.execute(query)
                 
                 current = cursor.fetchone()
                 if not current:
                     print(f"Transaction {transaction_id} not found")
+                    print("Using query: \n{}".format(query))
                     return False
                 
                 # Use current values if not provided
@@ -458,11 +460,12 @@ class DataManager:
                 )
                 
                 # Update transaction
-                cursor.execute('''
+                query = '''
                     UPDATE transactions 
-                    SET date = ?, amount = ?, transaction_type_id = ?, notes = ?
-                    WHERE id = ?
-                ''', (new_date, new_amount, transaction_type_id, new_notes, transaction_id))
+                    SET date = {}, amount = {}, transaction_type_id = {} WHERE id = {}
+                '''.format(new_date, new_amount, transaction_type_id, transaction_id)
+                cursor.execute(query)
+                print(query)
                 
                 return cursor.rowcount > 0
                 

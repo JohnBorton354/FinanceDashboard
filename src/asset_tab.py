@@ -333,8 +333,8 @@ class AssetTab:
         # Generate amortization schedule
         balance = principal
         balances = [balance]
-        principal_paid = []
-        interest_paid = []
+        principal_paid = [0]
+        interest_paid = [0]
         
         for month in range(months):
             interest = balance * monthly_rate
@@ -342,17 +342,24 @@ class AssetTab:
             balance -= principal_payment
             
             balances.append(max(0, balance))
-            principal_paid.append(principal_payment)
-            interest_paid.append(interest)
+            principal_paid.append(principal_paid[len(principal_paid)-1] + principal_payment)
+            interest_paid.append(interest_paid[len(interest_paid)-1] + interest)
             
+
             if balance <= 0:
                 break
+            
         
         # Plot
         months_range = range(len(balances))
         self.calc_ax.plot(months_range, balances, 'cyan', linewidth=2, label='Remaining Balance')
-        self.calc_ax.fill_between(months_range, balances, alpha=0.3, color='cyan')
-        
+        # self.calc_ax.fill_between(months_range, balances, alpha=0.3, color='cyan')
+
+        self.calc_ax.plot(months_range, principal_paid, 'lime', linewidth=2, label='Principal Paid')
+        self.calc_ax.fill_between(months_range, principal_paid, alpha=0.3, color='lime')
+        self.calc_ax.plot(months_range, interest_paid, 'orange', linewidth=2, label='Interest Paid')
+        self.calc_ax.fill_between(months_range, interest_paid, alpha=0.3, color='orange')
+
         self.calc_ax.set_title("Loan Amortization Schedule", fontsize=12, fontweight='bold', color='wheat')
         self.calc_ax.set_xlabel("Month", color='wheat')
         self.calc_ax.set_ylabel("Amount ($)", color='wheat')
@@ -366,15 +373,15 @@ class AssetTab:
         self.calc_canvas.draw()
         
         # Display results
-        total_paid = payment * len(principal_paid)
-        total_interest = sum(interest_paid)
+        total_paid = principal_paid[len(principal_paid)-1]
+        total_interest = interest_paid[len(interest_paid)-1]
         
         results = f"""Loan Amortization Results:
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Monthly Payment: ${payment:,.2f}
 Total Amount Paid: ${total_paid:,.2f}
 Total Interest Paid: ${total_interest:,.2f}
-Payoff Time: {len(principal_paid)} months ({len(principal_paid)/12:.1f} years)"""
+Payoff Time: {len(principal_paid)-1} months ({(len(principal_paid)-1)/12:.1f} years)"""
         
         self.calc_results_text.delete(1.0, tk.END)
         self.calc_results_text.insert(1.0, results)
@@ -395,18 +402,22 @@ Payoff Time: {len(principal_paid)} months ({len(principal_paid)/12:.1f} years)""
             total_contributions += monthly_contribution
             
             balances.append(balance)
+
             contributions_total.append(total_contributions)
-        
+
         # Plot
         months_range = range(len(balances))
         self.calc_ax.plot(months_range, balances, 'lime', linewidth=2, label='Investment Value')
         self.calc_ax.plot(months_range, contributions_total, 'orange', linewidth=2, 
                          linestyle='--', label='Total Contributions')
+                         
         self.calc_ax.fill_between(months_range, balances, contributions_total, 
                                  alpha=0.3, color='lime', label='Gains')
         
         self.calc_ax.set_title("Investment Growth Projection", fontsize=12, fontweight='bold', color='wheat')
         self.calc_ax.set_xlabel("Month", color='wheat')
+        self.calc_ax.set_xlim(0, None)
+        self.calc_ax.set_ylim(0, None)
         self.calc_ax.set_ylabel("Amount ($)", color='wheat')
         self.calc_ax.tick_params(colors='wheat')
         self.calc_ax.legend(facecolor='#2e2e2e', edgecolor='wheat', labelcolor='wheat')

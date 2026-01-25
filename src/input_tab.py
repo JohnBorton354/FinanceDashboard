@@ -34,7 +34,7 @@ class InputTab:
         # Create the interface
         self.create_input_form()
         self.create_transaction_list()
-        
+
         # Learn from existing data
         self.data_manager.learn_from_existing_data()
         
@@ -295,6 +295,20 @@ class InputTab:
                 messagebox.showwarning("Invalid Amount", "Please enter a valid number for amount.")
                 return
             
+            # get id of matching transaction:
+            if type(transaction.loc[0,'date']) != str:
+                prev_date = transaction.loc[0,'date'].date()
+            else:
+                prev_date = transaction.loc[0,'date']
+            prev_row = self.data_manager.get_transaction(prev_date, 
+                                                         transaction.loc[0,'description'],
+                                                         transaction.loc[0,'amount'])
+
+
+            if len(prev_row) == 0:
+                messagebox.showerror("Error", "Unable to find transaction in DB.")
+                return
+            prev_id = prev_row.loc[0, 'id']
             # Update transaction
             transaction['date'] = new_date
             transaction['type'] = new_type
@@ -310,7 +324,7 @@ class InputTab:
             
 
             # Save changes
-            if self.data_manager.update_transaction(item_id,new_date,new_amount,new_description,new_type,new_category,new_subcategory):
+            if self.data_manager.update_transaction(prev_id,new_date,new_amount,new_description,new_type,new_category,new_subcategory):
                             # Save mapping if requested
                 self.data_manager.update_all_similar_transactions(new_description, new_type, new_category, new_subcategory)
                 self.refresh_callback()
