@@ -5,13 +5,15 @@ Now includes column sorting, inline editing, and CSV export of existing transact
 """
 
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import messagebox, filedialog
+import ttkbootstrap as ttk
+from ttkbootstrap.widgets import DateEntry
 from datetime import datetime
 from typing import Callable
 import csv
 import re
+import numpy as np
 
-from tkcalendar import DateEntry
 from constants import INCOME_CATEGORIES, EXPENSE_CATEGORIES, INCOME_SUBCATEGORIES, EXPENSE_SUBCATEGORIES
 
 
@@ -53,8 +55,6 @@ class InputTab:
         self.description_var = tk.StringVar()
 
         # Filter variables
-        self.filter_date_start_var = tk.StringVar()
-        self.filter_date_end_var = tk.StringVar()
         self.filter_type_var = tk.StringVar()
         self.filter_category_var = tk.StringVar()
         self.filter_subcategory_var = tk.StringVar()
@@ -77,7 +77,7 @@ class InputTab:
         top_container.columnconfigure(1, weight=1)
 
         # Left side: Input form
-        form_frame = ttk.LabelFrame(top_container, text="Add New Transaction", padding="10")
+        form_frame = ttk.LabelFrame(top_container, text="Add New Transaction")
         form_frame.grid(row=0, column=0, sticky='nsew', padx=(0, 5))
 
         # Date
@@ -117,24 +117,21 @@ class InputTab:
         ttk.Button(button_frame, text="Clear Form", command=self.clear_form).pack(side='left', padx=5)
 
         # Right side: Filters (takes half the width)
-        filter_frame = ttk.LabelFrame(top_container, text="Filters", padding="10")
+        filter_frame = ttk.LabelFrame(top_container, text="Filters")
         filter_frame.grid(row=0, column=1, sticky='nsew', padx=(5, 0))
 
         # Date range filter with calendar selectors
         ttk.Label(filter_frame, text="Date From:").grid(row=0, column=0, sticky='w', pady=2)
-        self.filter_date_start = DateEntry(filter_frame, textvariable=self.filter_date_start_var,
-                                           width=10, date_pattern='yyyy-mm-dd')
+        self.filter_date_start = DateEntry(filter_frame, width=10)
         self.filter_date_start.grid(row=0, column=1, sticky='w', padx=5)
-        self.filter_date_start.delete(0, 'end')  # Clear default date
+        #self.filter_date_start.entry.set(0, 'end')  # Clear default date
         self.filter_date_start.bind('<<DateEntrySelected>>', lambda e: self.apply_filters())
         self.filter_date_start.bind('<KeyRelease>', lambda e: self.apply_filters())
 
         ttk.Label(filter_frame, text="Date To:").grid(row=0, column=2, sticky='w', pady=2, padx=(10, 0))
-        self.filter_date_end = DateEntry(filter_frame, textvariable=self.filter_date_end_var,
-                                         width=10, date_pattern='yyyy-mm-dd')
-        
+        self.filter_date_end = DateEntry(filter_frame, width=10)
         self.filter_date_end.grid(row=0, column=3, sticky='w', padx=5)
-        self.filter_date_end.delete(0, 'end')  # Clear default date
+       # self.filter_date_end.delete(0, 'end')  # Clear default date
         self.filter_date_end.bind('<<DateEntrySelected>>', lambda e: self.apply_filters())
         self.filter_date_end.bind('<KeyRelease>', lambda e: self.apply_filters())
 
@@ -186,10 +183,8 @@ class InputTab:
 
     def clear_filters(self):
         """Clear all filter fields"""
-        self.filter_date_start.delete(0, 'end')
-        self.filter_date_end.delete(0, 'end')
-        self.filter_date_start_var.set("")
-        self.filter_date_end_var.set("")
+        self.filter_date_start.set_date(0, 'end')
+        self.filter_date_end.set_date(0, 'end')
         self.filter_type_var.set("")
         self.filter_category_var.set("")
         self.filter_subcategory_var.set("")
@@ -204,7 +199,7 @@ class InputTab:
     
     def create_transaction_list(self):
         """Create the transaction list display"""
-        list_frame = ttk.LabelFrame(self.frame, text="Recent Transactions (Double-click to edit, Click headers to sort)", padding="10")
+        list_frame = ttk.LabelFrame(self.frame, text="Recent Transactions (Double-click to edit, Click headers to sort)")
         list_frame.pack(fill='both', expand=True, padx=10, pady=5)
         
         # Create treeview
@@ -552,8 +547,8 @@ class InputTab:
             self.transaction_tree.delete(item)
 
         # Get filter values
-        filter_date_start = self.filter_date_start_var.get().strip()
-        filter_date_end = self.filter_date_end_var.get().strip()
+        filter_date_start = self.filter_date_start.get_date()
+        filter_date_end = self.filter_date_end.get_date()
         filter_type = self.filter_type_var.get().strip()
         filter_category = self.filter_category_var.get().strip().lower()
         filter_subcategory = self.filter_subcategory_var.get().strip().lower()
@@ -566,12 +561,14 @@ class InputTab:
         date_end = None
         if filter_date_start:
             try:
-                date_start = datetime.strptime(filter_date_start, "%Y-%m-%d").date()
+                #date_start = datetime.strptime(filter_date_start, "%Y-%m-%d").date()
+                date_start = filter_date_start.date()
             except ValueError:
                 pass
         if filter_date_end:
             try:
-                date_end = datetime.strptime(filter_date_end, "%Y-%m-%d").date()
+                date_end = filter_date_end.date()
+                #date_end = datetime.strptime(filter_date_end, "%Y-%m-%d").date()
             except ValueError:
                 pass
 
@@ -620,9 +617,13 @@ class InputTab:
             description_str = transaction.loc['description']
 
             # Apply date range filter
-            if date_start and transaction_date < date_start:
-                continue
-            if date_end and transaction_date > date_end:
+
+            try:
+                if date_start and transaction_date < date_start:
+                    continue
+                if date_end and transaction_date > date_end:
+                    continue
+            except:
                 continue
 
             # Apply type filter
