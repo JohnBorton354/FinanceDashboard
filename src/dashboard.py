@@ -7,10 +7,27 @@ import tkinter as tk
 from tkinter import ttk
 import matplotlib.pyplot as plt
 import seaborn as sns
+import sys
+import os
 
 #from tksidebar import Sidebook
 
 from data_manager import DataManager
+
+def get_data_path(filename: str) -> str:
+    """Get path for data files (database) that persists across runs.
+
+    For executables: uses the directory containing the executable
+    For development: uses the current working directory
+    """
+    if getattr(sys, 'frozen', False):
+        # Running as compiled executable
+        # Use the directory containing the executable
+        base_path = os.path.dirname(sys.executable)
+    else:
+        # Running in development
+        base_path = os.getcwd()
+    return os.path.join(base_path, filename)
 from input_tab import InputTab
 from import_tab import ImportTab
 from analysis_tab import AnalysisTab
@@ -33,8 +50,9 @@ class FinanceDashboard:
         sns.set_palette("husl")
         plt.style.use('seaborn-v0_8')
         
-        # Initialize data manager
-        self.data_manager = DataManager()
+        # Initialize data manager with proper database path
+        db_path = get_data_path("finance_data.db")
+        self.data_manager = DataManager(db_path)
         
         # Create main notebook for tabs
         self.sidebook = ttk.Notebook(root)

@@ -3,3 +3,6 @@ __pycache__
 *dist/*
 finance_data.json
 finance_data.db
+build/*
+dist/finance_db.db
+__pycache__
