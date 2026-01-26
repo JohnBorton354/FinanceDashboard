@@ -239,23 +239,43 @@ class ImportTab:
                                 state='readonly', width=28)
         type_combo.grid(row=2, column=1, sticky='w', padx=10, pady=5)
         
+        # Helper to get all categories for a type from constants
+        def get_all_categories_for_type(trans_type):
+            if trans_type == 'Income':
+                return INCOME_CATEGORIES
+            elif trans_type == 'Expense':
+                return EXPENSE_CATEGORIES
+            elif trans_type == 'Retirement/Savings':
+                return SAVINGS_CATEGORIES
+            return []
+
+        # Helper to get all subcategories for a type and category from constants
+        def get_all_subcategories_for_category(trans_type, category):
+            if trans_type == 'Income':
+                return INCOME_SUBCATEGORIES.get(category, [])
+            elif trans_type == 'Expense':
+                return EXPENSE_SUBCATEGORIES.get(category, [])
+            elif trans_type == 'Retirement/Savings':
+                return SAVINGS_SUBCATEGORIES.get(category, [])
+            return []
+
         # Category
         ttk.Label(dialog, text="Category:").grid(row=3, column=0, sticky='w', padx=10, pady=5)
         category_var = tk.StringVar(value=row_data['category'] if row_data['category'] != '???' else '')
-        
-        # Get existing categories
-        existing_categories = self.data_manager.get_categories(type_var.get())
-        
-        category_combo = ttk.Combobox(dialog, textvariable=category_var, 
-                                    values=existing_categories, width=28)
+
+        # Get all categories for the type from constants
+        all_categories = get_all_categories_for_type(type_var.get())
+
+        category_combo = ttk.Combobox(dialog, textvariable=category_var,
+                                    values=all_categories, width=28)
         category_combo.grid(row=3, column=1, sticky='w', padx=10, pady=5)
-        
+
         # Subcategory
         ttk.Label(dialog, text="Subcategory:").grid(row=4, column=0, sticky='w', padx=10, pady=5)
-        subcategory_var = tk.StringVar(value=row_data['subcategory'])
+        subcategory_var = tk.StringVar(value=row_data['subcategory'] if row_data['subcategory'] != '???' else '')
 
-        if category_var.get() != "":
-            subcategory_options = self.data_manager.get_subcategories(type_var.get(), category_var.get())
+        if category_var.get() != "" and category_var.get() != '???':
+            subcategory_options = get_all_subcategories_for_category(type_var.get(), category_var.get())
         else:
             subcategory_options = []
 
@@ -263,12 +283,16 @@ class ImportTab:
         subcategory_combo.grid(row=4, column=1, sticky='w', padx=10, pady=5)
 
         def updateCategoryOptions(event):
-            category_combo.config(values=self.data_manager.get_categories(type_combo.get()))
+            new_type = type_combo.get()
+            category_combo.config(values=get_all_categories_for_type(new_type))
             category_combo.set('')  # Clear category
-            subcategory_combo.set('')   # Clear subcategory
-            
-        def updateSubCategoryOptions(event): 
-            subcategory_combo.config(values=self.data_manager.get_subcategories(type_combo.get(), category_combo.get()))
+            subcategory_combo.config(values=[])
+            subcategory_combo.set('')  # Clear subcategory
+
+        def updateSubCategoryOptions(event):
+            new_type = type_combo.get()
+            new_category = category_combo.get()
+            subcategory_combo.config(values=get_all_subcategories_for_category(new_type, new_category))
             subcategory_combo.set('')  # Clear subcategory
 
         type_combo.bind("<<ComboboxSelected>>", updateCategoryOptions)

@@ -110,13 +110,28 @@ class FinanceDashboard:
     
     def refresh_all_tabs(self):
         """Refresh all tabs with updated data"""
+        # Refresh each tab individually to prevent one failure from stopping others
         try:
             self.input_tab.update_display()
-           # self.analysis_tab.update_display()
-           # self.visualization_tab.update_all_visualizations()
+        except Exception as e:
+            self.logger.error(f"Error refreshing input_tab: {e}")
+
+        try:
             self.timeline_tab._update_timeline()
+        except Exception as e:
+            self.logger.error(f"Error refreshing timeline_tab: {e}")
+
+        try:
             self.budget_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing budget_tab: {e}")
+
+        try:
             self.home_tab.update_dashboard()
+        except Exception as e:
+            self.logger.error(f"Error refreshing home_tab: {e}")
+
+        try:
             self.asset_tab.update_display()
         except Exception as e:
-            self.logger.error(f"Error refreshing tabs: {e}")
+            self.logger.error(f"Error refreshing asset_tab: {e}")
