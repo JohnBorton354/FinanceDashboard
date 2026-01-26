@@ -65,10 +65,18 @@ class ImportTab:
         """Create the file selection section"""
         file_frame = ttk.LabelFrame(self.frame, text="Select CSV File", padding="10")
         file_frame.pack(fill='x', padx=10, pady=5)
-        
+
         ttk.Entry(file_frame, textvariable=self.csv_file_var, width=60).pack(side='left', padx=(0, 10))
         ttk.Button(file_frame, text="Browse", command=self.browse_csv_file).pack(side='left', padx=5)
         ttk.Button(file_frame, text="Preview", command=self.preview_csv).pack(side='left', padx=5)
+
+        # File type classification dropdown
+        ttk.Label(file_frame, text="  File Type:").pack(side='left', padx=(20, 5))
+        self.file_type_var = tk.StringVar(value="Auto-Detect")
+        file_type_combo = ttk.Combobox(file_frame, textvariable=self.file_type_var,
+                                       values=['Auto-Detect', 'Expense', 'Income', 'Retirement/Savings'],
+                                       state='readonly', width=15)
+        file_type_combo.pack(side='left', padx=5)
     
     def create_preview_section(self):
         """Create the preview section"""
@@ -375,17 +383,27 @@ class ImportTab:
                 self.import_status_var.set("CSV file is empty")
                 return
             
-            # Validate required columns
-            required_columns = {'date', 'type', 'amount', 'description'}
+            # Check if file type override is selected
+            file_type_override = self.file_type_var.get()
+            if file_type_override == "Auto-Detect":
+                file_type_override = None
+
+            # Validate required columns (type is optional if file type is specified)
+            if file_type_override:
+                required_columns = {'date', 'amount', 'description'}
+            else:
+                required_columns = {'date', 'type', 'amount', 'description'}
+
             available_columns = set(rows[0].keys())
             missing_columns = required_columns - available_columns
-            
+
             if missing_columns:
                 messagebox.showerror("Error", f"Missing required columns: {', '.join(missing_columns)}")
                 self.import_status_var.set(f"Error: Missing columns - {', '.join(missing_columns)}")
                 return
-            
-            # Check if category/subcategory columns exist
+
+            # Check if optional columns exist
+            has_type = 'type' in available_columns
             has_category = 'category' in available_columns
             has_subcategory = 'subcategory' in available_columns
             
@@ -404,11 +422,16 @@ class ImportTab:
                     if date_str == '':
                         continue
                     parsed_date = date_parser.parse_date(date_str)
-                    
-                    # Validate type
-                    transaction_type = row['type'].strip()
-                    if transaction_type not in VALID_TRANSACTION_TYPES:
-                        raise ValueError(f"Invalid type: {transaction_type}")
+
+                    # Get transaction type (use override or from file)
+                    if file_type_override:
+                        transaction_type = file_type_override
+                    elif has_type:
+                        transaction_type = row['type'].strip()
+                        if transaction_type not in VALID_TRANSACTION_TYPES:
+                            raise ValueError(f"Invalid type: {transaction_type}")
+                    else:
+                        raise ValueError("No type column and no file type selected")
                     
                     # Validate amount
                     try:
@@ -432,7 +455,7 @@ class ImportTab:
                         prediction = self.data_manager.predict_transaction_type(description, transaction_type)
                         if prediction:
                             category = prediction['category']
-                            subcategory = prediction['subcategory']
+                            subcategory = prediction['subcategory'] or '???'
                             status = 'Auto-Identified'
                             tag = 'identified'
                             identified_count += 1
@@ -441,7 +464,11 @@ class ImportTab:
                             tag = 'unidentified'
                             unidentified_count += 1
                             category = '???'
+                            subcategory = '???'
                     else:
+                        # Category exists but subcategory might be missing
+                        if not subcategory:
+                            subcategory = '???'
                         identified_count += 1
            
                     res = self.validateCategorySubcategory(transaction_type, category, subcategory)
