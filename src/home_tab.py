@@ -9,8 +9,9 @@ import csv
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.ticker import FuncFormatter
 import pandas as pd
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Callable
+from Logger import *
 
 
 class HomeTab:
@@ -18,7 +19,8 @@ class HomeTab:
         self.notebook = notebook
         self.transaction_manager = transaction_manager
         self.refresh_callback = refresh_callback
-
+        self.logger = Logger.get_instance()
+        
         # Main frame
         self.frame = ttk.Frame(self.notebook)
         self.notebook.add(self.frame, text="Home")
@@ -413,7 +415,7 @@ class HomeTab:
             self.ax_networth.grid(True, alpha=0.3, linestyle='--', color='gray')
 
         except Exception as e:
-            print(f"Error updating net worth chart: {e}")
+            self.logger.error(f"Error updating net worth chart: {e}")
             import traceback
             traceback.print_exc()
             self.ax_networth.text(

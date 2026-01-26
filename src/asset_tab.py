@@ -7,13 +7,9 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-from matplotlib.ticker import FuncFormatter
-import pandas as pd
-import numpy as np
 from datetime import datetime, timedelta
-import json
-import os
 from typing import Callable
+from Logger import *
 
 class AssetTab:
     """Asset Management Tab"""
@@ -26,6 +22,7 @@ class AssetTab:
         self.frame = ttk.Frame(self.notebook)
         self.notebook.add(self.frame, text="Manage Assets")
         
+        self.logger = Logger.get_instance()
         # Create interface
         self._create_layout()
         

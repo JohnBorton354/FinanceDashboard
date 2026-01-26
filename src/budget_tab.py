@@ -9,8 +9,8 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import pandas as pd
 import numpy as np
-from datetime import datetime
 from typing import Callable
+from Logger import *
 
 # Categories that only have annual budgets
 ANNUAL_ONLY_CATEGORIES = ["Travel", "Healthcare", "Pet", "Education"]
@@ -30,6 +30,7 @@ class BudgetTab:
         self.period_type_var = tk.StringVar(value="Monthly")
         self.period_var = tk.StringVar()
 
+        self.logger = Logger.get_instance()
         # Create controls
         self._create_controls()
 
@@ -180,7 +181,6 @@ class BudgetTab:
                         years_data[year] = []
                     years_data[year].append((period_str, int(month)))
                 except:
-                    print(period_str)
                     return
             # Sort years in reverse order (most recent first)
             sorted_years = sorted(years_data.keys(), reverse=True)

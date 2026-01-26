@@ -3,14 +3,12 @@ Main Dashboard Controller
 Handles the primary application window and tab management.
 """
 
-import tkinter as tk
 from tkinter import ttk
 import matplotlib.pyplot as plt
 import seaborn as sns
 import sys
 import os
-
-#from tksidebar import Sidebook
+from Logger import *
 
 from data_manager import DataManager
 
@@ -71,6 +69,7 @@ class FinanceDashboard:
         self.root.title("Personal Finance Dashboard")
         self.root.geometry("1280x960")
         
+        self.logger = Logger.get_instance()
         # Set seaborn style
         sns.set_style("darkgrid")
         sns.set_palette("husl")
@@ -120,4 +119,4 @@ class FinanceDashboard:
             self.home_tab.update_dashboard()
             self.asset_tab.update_display()
         except Exception as e:
-            print(f"Error refreshing tabs: {e}")
+            self.logger.error(f"Error refreshing tabs: {e}")

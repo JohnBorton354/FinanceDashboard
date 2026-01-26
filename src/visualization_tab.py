@@ -5,20 +5,22 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.patches import FancyBboxPatch
 from matplotlib.path import Path
 import matplotlib.patches as mpatches
-import seaborn as sns
 import pandas as pd
 import numpy as np
 from matplotlib.backends.backend_pdf import PdfPages
 import tkinter as tk
-from tkcalendar import Calendar, DateEntry
+from tkcalendar import Calendar
 import datetime
 from typing import Callable
+from Logger import *
 class VisualizationTab:
     def __init__(self, notebook, transaction_manager, refresh_callback: Callable):
         self.notebook = notebook
         self.transaction_manager = transaction_manager
         self.selected_category = None
         self.refresh_callback = refresh_callback
+        self.logger = Logger.get_instance()
+
         # Main frame
         self.frame = ttk.Frame(self.notebook)
         self.notebook.add(self.frame, text="Visualization")

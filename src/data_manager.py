@@ -19,6 +19,7 @@ import pandas as pd
 from datetime import datetime, timedelta
 from typing import List, Dict, Optional, Tuple
 from contextlib import contextmanager
+from Logger import *
 
 from constants import *
 
@@ -32,6 +33,7 @@ class DataManager:
     def __init__(self, db_file: str = "finance_data.db"):
         self.db_file = db_file
         self.init_database()
+        self.logger = Logger.get_instance()
     
     @contextmanager
     def get_connection(self):
@@ -173,7 +175,7 @@ class DataManager:
             ''')
 
             # Populate default transaction types
-            self._populate_default_transaction_types(conn)
+            #self._populate_default_transaction_types(conn)
 
             # Add date columns to asset/liability tables if they don't exist
             self._add_date_columns_to_assets(conn)
@@ -190,8 +192,6 @@ class DataManager:
         #     # Already populated, skip
         #     return
 
-       # print("Populating default transaction types...")
-
         # Income combinations
         for category in INCOME_CATEGORIES:
             subcategories = INCOME_SUBCATEGORIES.get(category, [])
@@ -204,7 +204,7 @@ class DataManager:
                             VALUES (?, ?, ?, ?)
                         ''', (description, 'Income', category, subcategory))
                     except Exception as e:
-                        print(f"Error inserting {description}: {e}")
+                        self.logger.error(f"Error inserting {description}: {e}")
             else:
                 # Category with no subcategories
                 description = f"Income - {category}"
@@ -214,7 +214,7 @@ class DataManager:
                         VALUES (?, ?, ?, ?)
                     ''', (description, 'Income', category, None))
                 except Exception as e:
-                    print(f"Error inserting {description}: {e}")
+                    self.logger.error(f"Error inserting {description}: {e}")
 
         # Expense combinations
         for category in EXPENSE_CATEGORIES:
@@ -228,7 +228,7 @@ class DataManager:
                             VALUES (?, ?, ?, ?)
                         ''', (description, 'Expense', category, subcategory))
                     except Exception as e:
-                        print(f"Error inserting {description}: {e}")
+                        self.logger.error(f"Error inserting {description}: {e}")
             else:
                 # Category with no subcategories
                 description = f"Expense - {category}"
@@ -238,7 +238,7 @@ class DataManager:
                         VALUES (?, ?, ?, ?)
                     ''', (description, 'Expense', category, None))
                 except Exception as e:
-                    print(f"Error inserting {description}: {e}")
+                    self.logger.error(f"Error inserting {description}: {e}")
 
         # Retirement/Savings combinations
         for category in SAVINGS_CATEGORIES:
@@ -252,7 +252,7 @@ class DataManager:
                             VALUES (?, ?, ?, ?)
                         ''', (description, 'Retirement/Savings', category, subcategory))
                     except Exception as e:
-                        print(f"Error inserting {description}: {e}")
+                        self.logger.error(f"Error inserting {description}: {e}")
             else:
                 # Category with no subcategories
                 description = f"Retirement/Savings - {category}"
@@ -262,7 +262,7 @@ class DataManager:
                         VALUES (?, ?, ?, ?)
                     ''', (description, 'Retirement/Savings', category, None))
                 except Exception as e:
-                    print(f"Error inserting {description}: {e}")
+                    self.logger.error(f"Error inserting {description}: {e}")
 
         conn.commit()
 
@@ -271,11 +271,6 @@ class DataManager:
         total = cursor.fetchone()[0]
         cursor.execute('SELECT * FROM transaction_types')
         res = cursor.fetchall()
-        # for row in res:
-        #     for col in row:
-        #         print(col, end = " ")
-        #     print()
-        # print(f"Populated {total} default transaction types")
 
     def _add_date_columns_to_assets(self, conn):
         """Add date columns to asset/liability tables if they don't exist"""
@@ -284,7 +279,7 @@ class DataManager:
         # Add acquisition_date to investments
         try:
             cursor.execute('ALTER TABLE investments ADD COLUMN acquisition_date DATE')
-            print("Added acquisition_date column to investments table")
+            self.logger.info("Added acquisition_date column to investments table")
         except sqlite3.OperationalError:
             # Column already exists
             pass
@@ -292,7 +287,7 @@ class DataManager:
         # Add opened_date to savings_accounts
         try:
             cursor.execute('ALTER TABLE savings_accounts ADD COLUMN opened_date DATE')
-            print("Added opened_date column to savings_accounts table")
+            self.logger.info("Added opened_date column to savings_accounts table")
         except sqlite3.OperationalError:
             # Column already exists
             pass
@@ -300,7 +295,7 @@ class DataManager:
         # Add origination_date to loans
         try:
             cursor.execute('ALTER TABLE loans ADD COLUMN origination_date DATE')
-            print("Added origination_date column to loans table")
+            self.logger.info("Added origination_date column to loans table")
         except sqlite3.OperationalError:
             # Column already exists
             pass
@@ -357,18 +352,18 @@ class DataManager:
         try:
             # Validate inputs
             if type not in VALID_TRANSACTION_TYPES:
-                print(f"Invalid transaction type: {type}")
+                self.logger.error(f"Invalid transaction type: {type}")
                 return False
             
             if amount < 0:
-                print("Amount must be non-negative")
+                self.logger.error("Amount must be non-negative")
                 return False
             
             # Parse and validate date
             try:
                 datetime.strptime(date, "%Y-%m-%d")
             except ValueError:
-                print("Invalid date format. Use YYYY-MM-DD")
+                self.logger.error("Invalid date format. Use YYYY-MM-DD")
                 return False
             
             # Get or create transaction type
@@ -387,7 +382,7 @@ class DataManager:
             return True
             
         except Exception as e:
-            print(f"Error adding transaction: {e}")
+            self.logger.error(f"Error adding transaction: {e}")
             return False
     
     def delete_transaction(self, transaction_id: int) -> bool:
@@ -398,7 +393,7 @@ class DataManager:
                 cursor.execute('DELETE FROM transactions WHERE id = ?', (transaction_id,))
                 return cursor.rowcount > 0
         except Exception as e:
-            print(f"Error deleting transaction: {e}")
+            self.logger.error(f"Error deleting transaction: {e}")
             return False
     
     def delete_all_transactions(self) -> bool:
@@ -409,7 +404,7 @@ class DataManager:
                 cursor.execute('DELETE FROM transactions')
             return True
         except Exception as e:
-            print(f"Error deleting all transactions: {e}")
+            self.logger.error(f"Error deleting all transactions: {e}")
             return False
     
     def update_transaction(self, transaction_id: int, date: str = None, 
@@ -432,8 +427,8 @@ class DataManager:
                 
                 current = cursor.fetchone()
                 if not current:
-                    print(f"Transaction {transaction_id} not found")
-                    print("Using query: \n{}".format(query))
+                    self.logger.error(f"Transaction {transaction_id} not found")
+                    self.logger.error("Using query: \n{}".format(query))
                     return False
                 
                 # Use current values if not provided
@@ -447,11 +442,11 @@ class DataManager:
                 
                 # Validate
                 if new_type not in VALID_TRANSACTION_TYPES:
-                    print(f"Invalid transaction type: {new_type}")
+                    self.logger.error(f"Invalid transaction type: {new_type}")
                     return False
                 
                 if new_amount < 0:
-                    print("Amount must be non-negative")
+                    self.logger.error("Amount must be non-negative")
                     return False
                 
                 # Get or create transaction type
@@ -465,12 +460,11 @@ class DataManager:
                     SET date = '{}', amount = '{}', transaction_type_id = '{}' WHERE id = '{}'
                 '''.format(new_date, new_amount, transaction_type_id, transaction_id)
                 cursor.execute(query)
-                print(query)
                 
                 return cursor.rowcount > 0
                 
         except Exception as e:
-            print(f"Error updating transaction: {e}")
+            self.logger.error(f"Error updating transaction: {e}")
             return False
     
     def update_all_similar_transactions(self, description: str, type: str, 
@@ -498,12 +492,11 @@ class DataManager:
                 '''.format(new_type_id, description)
                 cursor.execute(query)
                 updated_count = cursor.rowcount
-                print(query, updated_count)
 
             return updated_count
             
         except Exception as e:
-            print(f"Error updating similar transactions: {e}")
+            self.logger.error(f"Error updating similar transactions: {e}")
             return 0
     
     def filter_by_date_range(self, date_range: str) -> Tuple[Optional[str], Optional[str]]:
@@ -521,7 +514,7 @@ class DataManager:
         valid_ranges = ["All Time", "Last 30 Days", "Last 90 Days", "Last 6 Months", "Last Year"]
         
         if date_range not in valid_ranges:
-            print(f"Invalid date range: {date_range}. Using 'All Time'.")
+            self.logger.error(f"Invalid date range: {date_range}. Using 'All Time'.")
             date_range = "All Time"
         
         if date_range == "All Time":
@@ -566,7 +559,7 @@ class DataManager:
                 return df
                 
         except Exception as e:
-            print(f"Error getting transactions dataframe: {e}")
+            self.logger.error(f"Error getting transactions dataframe: {e}")
             return pd.DataFrame()
 
 
@@ -602,7 +595,7 @@ class DataManager:
                 return df
                 
         except Exception as e:
-            print(f"Error getting transactions dataframe: {e}")
+            self.logger.error(f"Error getting transactions dataframe: {e}")
             return pd.DataFrame()
     
     def get_transaction_types_df(self) -> pd.DataFrame:
@@ -614,7 +607,7 @@ class DataManager:
                 ''', conn)
                 return df
         except Exception as e:
-            print(f"Error getting transaction types: {e}")
+            self.logger.error(f"Error getting transaction types: {e}")
             return pd.DataFrame()
     
     def get_financial_summary(self, date_range: str = "All Time") -> Dict:
@@ -669,7 +662,7 @@ class DataManager:
                               date_range: str = "All Time") -> pd.Series:
         """Get category breakdown for specific transaction type"""
         if transaction_type not in VALID_TRANSACTION_TYPES:
-            print(f"Invalid transaction type: {transaction_type}")
+            self.logger.error(f"Invalid transaction type: {transaction_type}")
             return pd.Series()
         
         df = self.get_transactions_df(date_range)
@@ -725,7 +718,7 @@ class DataManager:
                     failure_count += 1
                     
             except Exception as e:
-                print(f"Error importing transaction: {e}")
+                self.logger.error(f"Error importing transaction: {e}")
                 failure_count += 1
         
         return success_count, failure_count
@@ -789,7 +782,7 @@ class DataManager:
                     }
 
         except Exception as e:
-            print(f"Error predicting transaction type: {e}")
+            self.logger.error(f"Error predicting transaction type: {e}")
 
         return None
 
@@ -846,7 +839,7 @@ class DataManager:
                 return results
 
         except Exception as e:
-            print(f"Error searching transaction types: {e}")
+            self.logger.error(f"Error searching transaction types: {e}")
             return []
 
     def get_categories(self, type: str) -> List[str]:
@@ -863,12 +856,11 @@ class DataManager:
                 
                 return [row[0] for row in cursor.fetchall()]
         except Exception as e:
-            print(f"Error getting categories: {e}")
+            self.logger.error(f"Error getting categories: {e}")
             return []
     
     def get_subcategories(self, type: str, category: str) -> List[str]:
         """Get all unique subcategories for a given type and category from the database"""
-        print("Getting subcategories")
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
@@ -882,7 +874,7 @@ class DataManager:
                 res = [row[0] for row in cursor.fetchall()]
                 return res
         except Exception as e:
-            print(f"Error getting subcategories: {e}")
+            self.logger.error(f"Error getting subcategories: {e}")
             return []
 
     # ============================================================
@@ -903,7 +895,7 @@ class DataManager:
                 ''', (name, category, purchase_date, purchase_price, current_value, notes))
                 return cursor.lastrowid
         except Exception as e:
-            print(f"Error adding possession: {e}")
+            self.logger.error(f"Error adding possession: {e}")
             return None
 
     def update_possession(self, possession_id: int, name: str = None, category: str = None,
@@ -938,7 +930,7 @@ class DataManager:
 
                 return cursor.rowcount > 0
         except Exception as e:
-            print(f"Error updating possession: {e}")
+            self.logger.error(f"Error updating possession: {e}")
             return False
 
     def delete_possession(self, possession_id: int) -> bool:
@@ -949,7 +941,7 @@ class DataManager:
                 cursor.execute('DELETE FROM possessions WHERE id = ?', (possession_id,))
                 return cursor.rowcount > 0
         except Exception as e:
-            print(f"Error deleting possession: {e}")
+            self.logger.error(f"Error deleting possession: {e}")
             return False
 
     def get_possessions_df(self) -> pd.DataFrame:
@@ -959,7 +951,7 @@ class DataManager:
                 df = pd.read_sql_query('SELECT * FROM possessions ORDER BY name', conn)
                 return df
         except Exception as e:
-            print(f"Error getting possessions: {e}")
+            self.logger.error(f"Error getting possessions: {e}")
             return pd.DataFrame()
 
     def get_total_possessions_value(self) -> float:
@@ -971,7 +963,7 @@ class DataManager:
                 result = cursor.fetchone()[0]
                 return result if result else 0.0
         except Exception as e:
-            print(f"Error getting total possessions value: {e}")
+            self.logger.error(f"Error getting total possessions value: {e}")
             return 0.0
 
     # ============================================================
@@ -992,7 +984,7 @@ class DataManager:
                 ''', (name, type, initial_investment, current_value, return_rate, acquisition_date, notes))
                 return cursor.lastrowid
         except Exception as e:
-            print(f"Error adding investment: {e}")
+            self.logger.error(f"Error adding investment: {e}")
             return None
 
     def update_investment(self, investment_id: int, name: str = None, type: str = None,
@@ -1028,7 +1020,7 @@ class DataManager:
 
                 return cursor.rowcount > 0
         except Exception as e:
-            print(f"Error updating investment: {e}")
+            self.logger.error(f"Error updating investment: {e}")
             return False
 
     def delete_investment(self, investment_id: int) -> bool:
@@ -1039,7 +1031,7 @@ class DataManager:
                 cursor.execute('DELETE FROM investments WHERE id = ?', (investment_id,))
                 return cursor.rowcount > 0
         except Exception as e:
-            print(f"Error deleting investment: {e}")
+            self.logger.error(f"Error deleting investment: {e}")
             return False
 
     def get_investments_df(self) -> pd.DataFrame:
@@ -1049,7 +1041,7 @@ class DataManager:
                 df = pd.read_sql_query('SELECT * FROM investments ORDER BY name', conn)
                 return df
         except Exception as e:
-            print(f"Error getting investments: {e}")
+            self.logger.error(f"Error getting investments: {e}")
             return pd.DataFrame()
 
     def get_total_investments_value(self) -> float:
@@ -1061,7 +1053,7 @@ class DataManager:
                 result = cursor.fetchone()[0]
                 return result if result else 0.0
         except Exception as e:
-            print(f"Error getting total investments value: {e}")
+            self.logger.error(f"Error getting total investments value: {e}")
             return 0.0
 
     # ============================================================
@@ -1082,7 +1074,7 @@ class DataManager:
                 ''', (name, bank, balance, interest_rate, account_type, opened_date, notes))
                 return cursor.lastrowid
         except Exception as e:
-            print(f"Error adding savings account: {e}")
+            self.logger.error(f"Error adding savings account: {e}")
             return None
 
     def update_savings_account(self, account_id: int, name: str = None, bank: str = None,
@@ -1118,7 +1110,7 @@ class DataManager:
 
                 return cursor.rowcount > 0
         except Exception as e:
-            print(f"Error updating savings account: {e}")
+            self.logger.error(f"Error updating savings account: {e}")
             return False
 
     def delete_savings_account(self, account_id: int) -> bool:
@@ -1129,7 +1121,7 @@ class DataManager:
                 cursor.execute('DELETE FROM savings_accounts WHERE id = ?', (account_id,))
                 return cursor.rowcount > 0
         except Exception as e:
-            print(f"Error deleting savings account: {e}")
+            self.logger.error(f"Error deleting savings account: {e}")
             return False
 
     def get_savings_accounts_df(self) -> pd.DataFrame:
@@ -1139,7 +1131,7 @@ class DataManager:
                 df = pd.read_sql_query('SELECT * FROM savings_accounts ORDER BY name', conn)
                 return df
         except Exception as e:
-            print(f"Error getting savings accounts: {e}")
+            self.logger.error(f"Error getting savings accounts: {e}")
             return pd.DataFrame()
 
     def get_total_savings_balance(self) -> float:
@@ -1151,7 +1143,7 @@ class DataManager:
                 result = cursor.fetchone()[0]
                 return result if result else 0.0
         except Exception as e:
-            print(f"Error getting total savings balance: {e}")
+            self.logger.error(f"Error getting total savings balance: {e}")
             return 0.0
 
     # ============================================================
@@ -1173,7 +1165,7 @@ class DataManager:
                       interest_rate, monthly_payment, origination_date, notes))
                 return cursor.lastrowid
         except Exception as e:
-            print(f"Error adding loan: {e}")
+            self.logger.error(f"Error adding loan: {e}")
             return None
 
     def update_loan(self, loan_id: int, name: str = None, type: str = None,
@@ -1212,7 +1204,7 @@ class DataManager:
 
                 return cursor.rowcount > 0
         except Exception as e:
-            print(f"Error updating loan: {e}")
+            self.logger.error(f"Error updating loan: {e}")
             return False
 
     def delete_loan(self, loan_id: int) -> bool:
@@ -1223,7 +1215,7 @@ class DataManager:
                 cursor.execute('DELETE FROM loans WHERE id = ?', (loan_id,))
                 return cursor.rowcount > 0
         except Exception as e:
-            print(f"Error deleting loan: {e}")
+            self.logger.error(f"Error deleting loan: {e}")
             return False
 
     def get_loans_df(self) -> pd.DataFrame:
@@ -1233,7 +1225,7 @@ class DataManager:
                 df = pd.read_sql_query('SELECT * FROM loans ORDER BY name', conn)
                 return df
         except Exception as e:
-            print(f"Error getting loans: {e}")
+            self.logger.error(f"Error getting loans: {e}")
             return pd.DataFrame()
 
     def get_total_debt(self) -> float:
@@ -1245,7 +1237,7 @@ class DataManager:
                 result = cursor.fetchone()[0]
                 return result if result else 0.0
         except Exception as e:
-            print(f"Error getting total debt: {e}")
+            self.logger.error(f"Error getting total debt: {e}")
             return 0.0
 
     # ============================================================
@@ -1448,7 +1440,7 @@ class DataManager:
                         'period_type': row['period_type']}
                        for row in results]
         except Exception as e:
-            print(f"Error getting budgets: {e}")
+            self.logger.error(f"Error getting budgets: {e}")
             return []
 
     def set_budget(self, category: str, amount: float, period_type: str = 'monthly') -> bool:
@@ -1471,7 +1463,7 @@ class DataManager:
 
                 return cursor.rowcount > 0
         except Exception as e:
-            print(f"Error setting budget: {e}")
+            self.logger.error(f"Error setting budget: {e}")
             return False
 
     def delete_budget(self, category: str, period_type: str = 'monthly') -> bool:
@@ -1486,5 +1478,5 @@ class DataManager:
 
                 return cursor.rowcount > 0
         except Exception as e:
-            print(f"Error deleting budget: {e}")
+            self.logger.error(f"Error deleting budget: {e}")
             return False

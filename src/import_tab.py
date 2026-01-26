@@ -8,10 +8,9 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import csv
 import os
-from datetime import datetime
-from typing import List, Dict, Callable, Optional
-import json
+from typing import Callable
 from constants import *
+from Logger import *
 
 from utils import DateParser
 
@@ -22,6 +21,7 @@ class ImportTab:
         self.parent_notebook = parent_notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
+        self.logger = Logger.get_instance()
         
         # Create the tab frame
         self.frame = ttk.Frame(parent_notebook)
@@ -199,7 +199,6 @@ class ImportTab:
         
         # Find corresponding data row
         for row in self.csv_preview_data:
-           # print(row)
             if (row['date'] == values[0] and 
                 row['description'] == values[5] and 
                 row['amount'] == values[4]):
@@ -298,7 +297,6 @@ class ImportTab:
             ), tags=(row_data['tag'],))
             
             for row in self.csv_preview_data:
-            # print(row)
                 if (row['description'] == row_data['description']):
                     row['type'] = row_data['type']
                     row['category'] = row_data['category']

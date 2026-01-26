@@ -5,7 +5,6 @@ Entry point for the finance dashboard application.
 """
 import sys
 import os
-from datetime import datetime
 
 # Set up import path for PyInstaller bundled executable
 # This MUST happen before importing local modules like dashboard
@@ -20,40 +19,23 @@ else:
     if script_dir not in sys.path:
         sys.path.insert(0, script_dir)
 
+# Import and initialize logging
+from Logger import Logger, LogLevel
 
-def setup_logging():
-    """Set up logging to file when running as executable."""
-    if getattr(sys, 'frozen', False):
-        # Running as executable - set up log file
-        exe_dir = os.path.dirname(sys.executable)
-        logs_folder = os.path.join(exe_dir, "Logs")
+# Determine log level based on execution context
+# Use DEBUG in development, INFO in production
+if getattr(sys, 'frozen', False):
+    log_level = LogLevel.INFO
+    console_output = False
+else:
+    log_level = LogLevel.DEBUG
+    console_output = True
 
-        # Create Logs folder if it doesn't exist
-        if not os.path.exists(logs_folder):
-            os.makedirs(logs_folder)
+# Initialize the global logger
+logger = Logger.initialize(level=log_level, console_output=console_output)
+logger.info("Finance Dashboard starting...")
 
-        # Create log file with current date
-        log_filename = f"finance_dashboard_{datetime.now().strftime('%Y-%m-%d')}.log"
-        log_path = os.path.join(logs_folder, log_filename)
-
-        # Redirect stdout and stderr to log file
-        log_file = open(log_path, 'a', encoding='utf-8')
-        sys.stdout = log_file
-        sys.stderr = log_file
-
-        # Write startup message
-        print(f"\n{'='*50}")
-        print(f"Finance Dashboard started at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-        print(f"{'='*50}")
-
-        return log_file
-    return None
-
-
-# Set up logging before importing other modules
-log_file = setup_logging()
-
-# Now import other modules after path is set up
+# Now import other modules after path and logging are set up
 import tkinter as tk
 from tkinter import ttk
 import ttkbootstrap as tb
@@ -72,6 +54,8 @@ def get_resource_path(relative_path):
 
 def main():
     """Main function to start the finance dashboard application"""
+    logger.info("Initializing main window...")
+
     root = tb.Window(themename="darkly")
     root.title("Finance Dashboard")
 
@@ -80,28 +64,30 @@ def main():
         icon_path = get_resource_path("dashImage.ico")
         if os.path.exists(icon_path):
             root.iconbitmap(icon_path)
-    except Exception:
-        pass  # Icon not critical, continue without it
+            logger.debug(f"Icon loaded from: {icon_path}")
+    except Exception as e:
+        logger.warning(f"Could not load icon: {e}")
 
     # Set window icon and other properties if needed
     root.resizable(True, True)
+    root.protocol("WM_DELETE_WINDOW", root.quit)
     # Create and run the application
+    logger.info("Creating Finance Dashboard...")
     app = FinanceDashboard(root)
-    
+    logger.info("Finance Dashboard created successfully")
+
     try:
+        logger.info("Starting main event loop...")
         root.mainloop()
     except KeyboardInterrupt:
-        print("\nApplication closed by user")
+        logger.info("Application closed by user (KeyboardInterrupt)")
     except Exception as e:
-        print(f"Application error: {e}")
-        import traceback
-        traceback.print_exc()
+        logger.exception("Application error", e)
     finally:
-        print(f"Application closed at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        logger.info("Application shutting down...")
         root.quit()
-        # Close log file if it was opened
-        if log_file:
-            log_file.close()
+        logger.close()
+
 
 if __name__ == "__main__":
     main()

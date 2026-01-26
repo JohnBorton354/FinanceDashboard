@@ -5,16 +5,15 @@ Now includes column sorting, inline editing, and CSV export of existing transact
 """
 
 import tkinter as tk
-from tkinter import messagebox, filedialog
+from tkinter import messagebox
 import ttkbootstrap as ttk
 from ttkbootstrap.widgets import DateEntry
 from datetime import datetime
 from typing import Callable
-import csv
 import re
 import numpy as np
 import pandas as pd
-import sys
+from Logger import *
 
 from constants import INCOME_CATEGORIES, EXPENSE_CATEGORIES, INCOME_SUBCATEGORIES, EXPENSE_SUBCATEGORIES
 
@@ -26,6 +25,7 @@ class InputTab:
         self.parent_notebook = parent_notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
+        self.logger = Logger.get_instance()
         
         # Create the tab frame
         self.frame = ttk.Frame(parent_notebook)
@@ -309,14 +309,12 @@ class InputTab:
         # Find matching transaction
         transaction = self.data_manager.get_transaction(values[0], values[5],amount_str)
         try:
-
-            # print(values[0], values[5], abs(transaction.loc['amount'] - float(amount_str)))
             if (str(transaction.loc[0,'date'].date()) == str(values[0]) and 
                 transaction.loc[0,'description'] == values[5]):
                 self._show_edit_dialog(item_id, transaction)
             else:
-                print("Failed to match date: ({}) Tree - '{}', DB - '{}' or".format(values[0]==transaction.loc[0,'date'].date(), values[0], transaction.loc[0,'date'].date()))
-                print("Failed to match description ({}): Tree - '{}', DB - '{}'".format(values[5]==transaction.loc[0,'description'], values[5], transaction.loc[0,'description']))
+                self.logger.error("Failed to match date: ({}) Tree - '{}', DB - '{}' or".format(values[0]==transaction.loc[0,'date'].date(), values[0], transaction.loc[0,'date'].date()))
+                self.logger.error("Failed to match description ({}): Tree - '{}', DB - '{}'".format(values[5]==transaction.loc[0,'description'], values[5], transaction.loc[0,'description']))
 
         except Exception as e:
             messagebox.showerror("Error", f"Error accessing transaction: {str(e)}")

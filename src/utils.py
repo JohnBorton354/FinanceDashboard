@@ -6,7 +6,6 @@ Helper functions and classes used throughout the application.
 from datetime import datetime
 from typing import Optional
 
-
 class DateParser:
     """Handles parsing of dates in multiple formats"""
     

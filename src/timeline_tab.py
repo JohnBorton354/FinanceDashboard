@@ -5,14 +5,15 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import pandas as pd
 import numpy as np
 from typing import Callable
-
+from Logger import *
 
 class TimelineTab:
     def __init__(self, notebook, transaction_manager, refresh_callback: Callable):
         self.notebook = notebook
         self.transaction_manager = transaction_manager
         self.refresh_callback = refresh_callback
-
+        self.logger = Logger.get_instance()
+        
         # Main frame
         self.frame = ttk.Frame(self.notebook)
         self.notebook.add(self.frame, text="Timeline")

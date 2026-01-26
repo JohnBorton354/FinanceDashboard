@@ -6,11 +6,11 @@ Provides financial summary and category breakdown analysis.
 import tkinter as tk
 from tkinter import ttk
 import pandas as pd
-from typing import Dict
 
 from constants import DATE_RANGES
 from utils import format_currency
 from typing import Callable
+from Logger import *
 
 class AnalysisTab:
     """Handles financial analysis interface"""
@@ -19,6 +19,7 @@ class AnalysisTab:
         self.parent_notebook = parent_notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
+        self.logger = Logger.get_instance()
         
         # Create the tab frame
         self.frame = ttk.Frame(parent_notebook)
@@ -184,7 +185,7 @@ class AnalysisTab:
             self._update_category_filter()
             
         except Exception as e:
-            print(f"Error initializing filters: {e}")
+            self.logger.error(f"Error initializing filters: {e}")
     
     def _update_category_filter(self):
         """Update category filter based on transaction type"""
@@ -207,7 +208,7 @@ class AnalysisTab:
             self.update_display()
             
         except Exception as e:
-            print(f"Error updating category filter: {e}")
+            self.logger.error(f"Error updating category filter: {e}")
     
     def _update_subcategory_filter(self):
         """Update subcategory filter based on category"""
@@ -236,7 +237,7 @@ class AnalysisTab:
             self.update_display()
             
         except Exception as e:
-            print(f"Error updating subcategory filter: {e}")
+            self.logger.error(f"Error updating subcategory filter: {e}")
     
     def reset_filters(self):
         """Reset all filters to default values"""
@@ -293,7 +294,7 @@ class AnalysisTab:
             self._update_detailed_breakdown(filtered_df, 'Expense', self.expense_tree)
             
         except Exception as e:
-            print(f"Error updating analysis: {e}")
+            self.logger.error(f"Error updating analysis: {e}")
             self._clear_display()
     
     def _clear_display(self):
