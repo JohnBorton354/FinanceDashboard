@@ -3,7 +3,7 @@ Home Tab - Dashboard with charts and KPIs
 """
 
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, filedialog
 import matplotlib.pyplot as plt
 import csv
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
@@ -12,6 +12,7 @@ import pandas as pd
 from datetime import datetime
 from typing import Callable
 from Logger import *
+from utils import show_info, show_error, ask_yes_no
 
 
 class HomeTab:
@@ -53,9 +54,9 @@ class HomeTab:
     def delete_transactions(self):
         self.logger.debug("Entered")
 
-        if not messagebox.askyesno("Confirm Deletion", "This cannot be undone"):
+        if not ask_yes_no(self.frame, "Confirm Deletion", "This cannot be undone"):
             return
-    
+
         self.transaction_manager.delete_all_transactions()
         self.refresh_callback()
 
@@ -65,7 +66,7 @@ class HomeTab:
 
         """Export all transactions to a CSV file"""
         if len(self.transaction_manager.get_transactions_df()) == 0:
-            messagebox.showinfo("No Data", "There are no transactions to export.")
+            show_info(self.frame, "No Data", "There are no transactions to export.")
             return
         
         # Ask user for save location
@@ -100,11 +101,11 @@ class HomeTab:
                         'description': transaction.loc['description']
                     })
             
-            messagebox.showinfo("Export Successful", 
+            show_info(self.frame, "Export Successful",
                 f"Successfully exported {len(self.transaction_manager.get_transactions_df())} transactions to:\n{filename}")
-            
+
         except Exception as e:
-            messagebox.showerror("Export Error", f"Failed to export transactions: {str(e)}")
+            show_error(self.frame, "Export Error", f"Failed to export transactions: {str(e)}")
     # ---------------- LAYOUT ---------------- #
     def _create_layout(self):
         self.logger.debug("Entered")

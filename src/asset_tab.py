@@ -4,13 +4,13 @@ Tracks possessions, investments, savings accounts with interest/amortization cal
 """
 
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from datetime import datetime, timedelta
 from typing import Callable
 from Logger import *
-from utils import center_dialog
+from utils import center_dialog, show_info, show_warning, show_error, ask_yes_no
 
 class AssetTab:
     """Asset Management Tab"""
@@ -322,7 +322,7 @@ class AssetTab:
                 self._calculate_savings_growth(principal, rate, months, monthly_payment)
                 
         except Exception as e:
-            messagebox.showerror("Calculation Error", f"Error in calculation: {str(e)}")
+            show_error(self.frame, "Calculation Error", f"Error in calculation: {str(e)}")
     
     def _calculate_loan_amortization(self, principal, monthly_rate, months, payment):
         self.logger.debug("Entered")
@@ -514,10 +514,10 @@ Return on Investment: {roi:.2f}%"""
                 self.refresh_callback()
                 dialog.destroy()
             else:
-                messagebox.showerror("Error", "Failed to save possession")
-        
+                show_error(dialog, "Error", "Failed to save possession")
+
         ttk.Button(dialog, text="Save", command=save).grid(row=6, column=0, columnspan=2, pady=10)
-    
+
     def _add_investment(self):
         self.logger.debug("Entered")
         """Add new investment dialog"""
@@ -576,10 +576,10 @@ Return on Investment: {roi:.2f}%"""
                 self.refresh_callback()
                 dialog.destroy()
             else:
-                messagebox.showerror("Error", "Failed to save investment")
+                show_error(dialog, "Error", "Failed to save investment")
 
         ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
-    
+
     def _add_savings(self):
         self.logger.debug("Entered")
         """Add new savings account dialog"""
@@ -638,10 +638,10 @@ Return on Investment: {roi:.2f}%"""
                 self.refresh_callback()
                 dialog.destroy()
             else:
-                messagebox.showerror("Error", "Failed to save savings account")
+                show_error(dialog, "Error", "Failed to save savings account")
 
         ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
-    
+
     def _add_loan(self):
         self.logger.debug("Entered")
         """Add new loan dialog"""
@@ -705,10 +705,10 @@ Return on Investment: {roi:.2f}%"""
                 self.refresh_callback()
                 dialog.destroy()
             else:
-                messagebox.showerror("Error", "Failed to save loan")
+                show_error(dialog, "Error", "Failed to save loan")
 
         ttk.Button(dialog, text="Save", command=save).grid(row=8, column=0, columnspan=2, pady=10)
-    
+
     def _edit_asset(self, asset_type):
         self.logger.debug("Entered")
         """Edit selected asset"""
@@ -727,7 +727,7 @@ Return on Investment: {roi:.2f}%"""
 
         selection = tree.selection()
         if not selection:
-            messagebox.showwarning("No Selection", "Please select an item to edit")
+            show_warning(self.frame, "No Selection", "Please select an item to edit")
             return
 
         # Get the item's ID from the tree's tags
@@ -736,7 +736,7 @@ Return on Investment: {roi:.2f}%"""
         if item_id:
             edit_func(int(item_id))
         else:
-            messagebox.showerror("Error", "Could not retrieve item ID")
+            show_error(self.frame, "Error", "Could not retrieve item ID")
     
     def _delete_asset(self, asset_type):
         self.logger.debug("Entered")
@@ -756,10 +756,10 @@ Return on Investment: {roi:.2f}%"""
 
         selection = tree.selection()
         if not selection:
-            messagebox.showwarning("No Selection", "Please select an item to delete")
+            show_warning(self.frame, "No Selection", "Please select an item to delete")
             return
 
-        if not messagebox.askyesno("Confirm Delete", "Are you sure you want to delete this item?"):
+        if not ask_yes_no(self.frame, "Confirm Delete", "Are you sure you want to delete this item?"):
             return
 
         # Get the item's ID from the tree's tags
@@ -768,7 +768,7 @@ Return on Investment: {roi:.2f}%"""
         if item_id and delete_func(int(item_id)):
             self.refresh_callback()
         else:
-            messagebox.showerror("Error", "Failed to delete item")
+            show_error(self.frame, "Error", "Failed to delete item")
 
     def _edit_possession(self, possession_id):
         self.logger.debug("Entered")
@@ -777,7 +777,7 @@ Return on Investment: {roi:.2f}%"""
         df = self.data_manager.get_possessions_df()
         current = df[df['id'] == possession_id]
         if current.empty:
-            messagebox.showerror("Error", "Possession not found")
+            show_error(self.frame, "Error", "Possession not found")
             return
 
         current = current.iloc[0]
@@ -837,7 +837,7 @@ Return on Investment: {roi:.2f}%"""
                 self.refresh_callback()
                 dialog.destroy()
             else:
-                messagebox.showerror("Error", "Failed to update possession")
+                show_error(dialog, "Error", "Failed to update possession")
 
         ttk.Button(dialog, text="Save", command=save).grid(row=6, column=0, columnspan=2, pady=10)
 
@@ -848,7 +848,7 @@ Return on Investment: {roi:.2f}%"""
         df = self.data_manager.get_investments_df()
         current = df[df['id'] == investment_id]
         if current.empty:
-            messagebox.showerror("Error", "Investment not found")
+            show_error(self.frame, "Error", "Investment not found")
             return
 
         current = current.iloc[0]
@@ -914,7 +914,7 @@ Return on Investment: {roi:.2f}%"""
                 self.refresh_callback()
                 dialog.destroy()
             else:
-                messagebox.showerror("Error", "Failed to update investment")
+                show_error(dialog, "Error", "Failed to update investment")
 
         ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
 
@@ -925,7 +925,7 @@ Return on Investment: {roi:.2f}%"""
         df = self.data_manager.get_savings_accounts_df()
         current = df[df['id'] == account_id]
         if current.empty:
-            messagebox.showerror("Error", "Savings account not found")
+            show_error(self.frame, "Error", "Savings account not found")
             return
 
         current = current.iloc[0]
@@ -991,7 +991,7 @@ Return on Investment: {roi:.2f}%"""
                 self.refresh_callback()
                 dialog.destroy()
             else:
-                messagebox.showerror("Error", "Failed to update savings account")
+                show_error(dialog, "Error", "Failed to update savings account")
 
         ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
 
@@ -1002,7 +1002,7 @@ Return on Investment: {roi:.2f}%"""
         df = self.data_manager.get_loans_df()
         current = df[df['id'] == loan_id]
         if current.empty:
-            messagebox.showerror("Error", "Loan not found")
+            show_error(self.frame, "Error", "Loan not found")
             return
 
         current = current.iloc[0]
@@ -1074,7 +1074,7 @@ Return on Investment: {roi:.2f}%"""
                 self.refresh_callback()
                 dialog.destroy()
             else:
-                messagebox.showerror("Error", "Failed to update loan")
+                show_error(dialog, "Error", "Failed to update loan")
 
         ttk.Button(dialog, text="Save", command=save).grid(row=8, column=0, columnspan=2, pady=10)
 

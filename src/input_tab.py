@@ -5,7 +5,6 @@ Now includes column sorting, inline editing, and CSV export of existing transact
 """
 
 import tkinter as tk
-from tkinter import messagebox
 import ttkbootstrap as ttk
 from ttkbootstrap.widgets import DateEntry
 from datetime import datetime
@@ -14,7 +13,7 @@ import re
 import numpy as np
 import pandas as pd
 from Logger import *
-from utils import center_dialog
+from utils import center_dialog, show_info, show_warning, show_error, ask_yes_no
 
 from constants import INCOME_CATEGORIES, EXPENSE_CATEGORIES, INCOME_SUBCATEGORIES, EXPENSE_SUBCATEGORIES
 
@@ -332,7 +331,7 @@ class InputTab:
                 self.logger.error("Failed to match description ({}): Tree - '{}', DB - '{}'".format(values[5]==transaction.loc[0,'description'], values[5], transaction.loc[0,'description']))
 
         except Exception as e:
-            messagebox.showerror("Error", f"Error accessing transaction: {str(e)}")
+            show_error(self.frame, "Error", f"Error accessing transaction: {str(e)}")
             pass
     
     def _show_edit_dialog(self, item_id, transaction):
@@ -426,24 +425,24 @@ class InputTab:
 
             # Validate inputs
             if not all([new_date, new_type, new_category, new_amount_str]):
-                messagebox.showwarning("Missing Fields", "Please fill in all required fields.")
+                show_warning(dialog, "Missing Fields", "Please fill in all required fields.")
                 return
 
             # Validate date format
             try:
                 datetime.strptime(new_date, "%Y-%m-%d")
             except ValueError:
-                messagebox.showwarning("Invalid Date", "Date must be in YYYY-MM-DD format.")
+                show_warning(dialog, "Invalid Date", "Date must be in YYYY-MM-DD format.")
                 return
 
             # Validate amount
             try:
                 new_amount = float(new_amount_str)
                 if new_amount <= 0:
-                    messagebox.showwarning("Invalid Amount", "Amount must be positive.")
+                    show_warning(dialog, "Invalid Amount", "Amount must be positive.")
                     return
             except ValueError:
-                messagebox.showwarning("Invalid Amount", "Please enter a valid number for amount.")
+                show_warning(dialog, "Invalid Amount", "Please enter a valid number for amount.")
                 return
 
             # Use the original transaction ID saved at dialog creation
@@ -451,10 +450,10 @@ class InputTab:
                 # Update all similar transactions with the same original description
                 self.data_manager.update_all_similar_transactions(original_description, new_type, new_category, new_subcategory)
                 self.refresh_callback()
-                messagebox.showinfo("Success", "Transaction updated successfully!")
+                show_info(dialog, "Success", "Transaction updated successfully!")
                 dialog.destroy()
             else:
-                messagebox.showerror("Error", "Failed to save changes.")
+                show_error(dialog, "Error", "Failed to save changes.")
         
         ttk.Button(button_frame, text="Save", command=save_edit).pack(side=tk.LEFT, padx=5)
         ttk.Button(button_frame, text="Cancel", command=dialog.destroy).pack(side=tk.LEFT, padx=5)
@@ -502,18 +501,18 @@ class InputTab:
         try:
             # Validate inputs
             if not all([self.date_var.get(), self.type_var.get(), self.category_var.get(), self.amount_var.get()]):
-                messagebox.showerror("Error", "Please fill in all required fields")
+                show_error(self.frame, "Error", "Please fill in all required fields")
                 return
-            
+
             # Validate date format
             datetime.strptime(self.date_var.get(), "%Y-%m-%d")
-            
+
             # Validate amount
             amount = float(self.amount_var.get())
             if amount <= 0:
-                messagebox.showerror("Error", "Amount must be positive")
+                show_error(self.frame, "Error", "Amount must be positive")
                 return
-            
+
             # Create transaction
             transaction = {
                 "date": self.date_var.get(),
@@ -523,19 +522,19 @@ class InputTab:
                 "amount": amount,
                 "description": self.description_var.get()
             }
-            
+
             # Add to data manager
             if self.data_manager.add_transaction(transaction):
                 self.clear_form()
                 self.refresh_callback()
-                messagebox.showinfo("Success", "Transaction added successfully!")
+                show_info(self.frame, "Success", "Transaction added successfully!")
             else:
-                messagebox.showerror("Error", "Failed to save transaction")
-                
+                show_error(self.frame, "Error", "Failed to save transaction")
+
         except ValueError as e:
-            messagebox.showerror("Error", f"Invalid input: {str(e)}")
+            show_error(self.frame, "Error", f"Invalid input: {str(e)}")
         except Exception as e:
-            messagebox.showerror("Error", f"An error occurred: {str(e)}")
+            show_error(self.frame, "Error", f"An error occurred: {str(e)}")
     
     def clear_form(self):
         self.logger.debug("Entered")
@@ -552,10 +551,10 @@ class InputTab:
         """Delete selected transaction"""
         selected = self.transaction_tree.selection()
         if not selected:
-            messagebox.showwarning("Warning", "Please select a transaction to delete")
+            show_warning(self.frame, "Warning", "Please select a transaction to delete")
             return
-        
-        if messagebox.askyesno("Confirm", "Are you sure you want to delete this transaction?"):
+
+        if ask_yes_no(self.frame, "Confirm", "Are you sure you want to delete this transaction?"):
             try:
                 # Get the first selected item (assuming single selection)
                 item_values = self.transaction_tree.item(selected[0])['values']
@@ -578,13 +577,13 @@ class InputTab:
                         
                         if self.data_manager.delete_transaction(transaction['id']):
                             self.refresh_callback()
-                            messagebox.showinfo("Success", "Transaction deleted successfully!")
+                            show_info(self.frame, "Success", "Transaction deleted successfully!")
                         else:
-                            messagebox.showerror("Error", "Failed to delete transaction")
+                            show_error(self.frame, "Error", "Failed to delete transaction")
                         break
-                        
+
             except Exception as e:
-                messagebox.showerror("Error", f"Error deleting transaction: {str(e)}")
+                show_error(self.frame, "Error", f"Error deleting transaction: {str(e)}")
     
     def update_display(self):
         self.logger.debug("Entered")

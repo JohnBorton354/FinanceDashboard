@@ -82,17 +82,46 @@ class FinanceDashboard:
         
         # Create main notebook for tabs
         self.sidebook = ttk.Notebook(root)
-        self.sidebook.pack(side = 'left',fill='both', expand=True, padx=10, pady=10)
+        self.sidebook.pack(side='left', fill='both', expand=True, padx=10, pady=10)
 
+        # Configure consistent styling
         style = ttk.Style()
-        style.configure("TNotebook.Tab", 
-                background="#426CA3",  # Background color of tabs
-                foreground="#BABCCF",      # Text color of tabs
-                font=("Arial", 12))      # Font for tab text
-        
-        style.map("TNotebook.Tab", 
-          background=[("selected", "#17238F")],  # Background color of the selected tab
-          foreground=[("selected", "#c6c9db")]) # Text color of the selected tab
+
+        # Tab styling - cleaner, more modern look
+        style.configure("TNotebook.Tab",
+                background="#3d5a80",
+                foreground="#e0e1dd",
+                font=("Segoe UI", 11),
+                padding=(12, 8))
+
+        style.map("TNotebook.Tab",
+          background=[("selected", "#1d3557"), ("active", "#457b9d")],
+          foreground=[("selected", "#f1faee"), ("active", "#f1faee")])
+
+        # Treeview styling - better readability
+        style.configure("Treeview",
+                background="#2b3e50",
+                foreground="#e0e1dd",
+                fieldbackground="#2b3e50",
+                rowheight=28,
+                font=("Segoe UI", 10))
+
+        style.configure("Treeview.Heading",
+                background="#1d3557",
+                foreground="#f1faee",
+                font=("Segoe UI", 10, "bold"))
+
+        style.map("Treeview",
+                background=[("selected", "#457b9d")],
+                foreground=[("selected", "#ffffff")])
+
+        # LabelFrame styling
+        style.configure("TLabelframe",
+                background="#2b3e50")
+
+        style.configure("TLabelframe.Label",
+                font=("Segoe UI", 10, "bold"),
+                foreground="#a8dadc")
         
         # Initialize tabs
         self.home_tab = HomeTab(self.sidebook, self.data_manager, self.refresh_all_tabs)

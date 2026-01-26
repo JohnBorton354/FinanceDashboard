@@ -1,5 +1,5 @@
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.patches import FancyBboxPatch
@@ -8,12 +8,11 @@ import matplotlib.patches as mpatches
 import pandas as pd
 import numpy as np
 from matplotlib.backends.backend_pdf import PdfPages
-import tkinter as tk
 from tkcalendar import Calendar
 import datetime
 from typing import Callable
 from Logger import *
-from utils import center_dialog
+from utils import center_dialog, show_info, show_warning, show_error
 class VisualizationTab:
     def __init__(self, notebook, transaction_manager, refresh_callback: Callable):
         self.notebook = notebook
@@ -113,7 +112,7 @@ class VisualizationTab:
                           day=current_day)
             cal.pack(fill="both", expand=True, padx=10, pady=10)
         except Exception as e:
-            messagebox.showerror("Error", f"Failed to create calendar widget: {str(e)}\n\n"
+            show_error(cal_window, "Error", f"Failed to create calendar widget: {str(e)}\n\n"
                                "You can still enter dates manually in YYYY-MM-DD format.")
             cal_window.destroy()
             return
@@ -150,7 +149,7 @@ class VisualizationTab:
                 self.preset_var.set("Custom")
                 cal_window.destroy()
             except Exception as e:
-                messagebox.showerror("Error", f"Error selecting date: {str(e)}")
+                show_error(cal_window, "Error", f"Error selecting date: {str(e)}")
 
         def cancel():
             self.logger.debug("Entered")
@@ -292,7 +291,7 @@ class VisualizationTab:
                 end_date = pd.to_datetime(end_str)
                 df = df[df["date"] <= end_date]
         except Exception as e:
-            messagebox.showwarning("Invalid Date", 
+            show_warning(self.frame, "Invalid Date",
                                   f"Invalid date format. Please use YYYY-MM-DD format.\n{str(e)}")
             return pd.DataFrame()
 
@@ -1029,7 +1028,7 @@ class VisualizationTab:
         self.logger.debug("Entered")
         df = self._get_filtered_data()
         if df.empty:
-            messagebox.showinfo("No Data", "No transactions to export.")
+            show_info(self.frame, "No Data", "No transactions to export.")
             return
 
         file_path = filedialog.asksaveasfilename(defaultextension=".pdf",
@@ -1041,6 +1040,6 @@ class VisualizationTab:
             with PdfPages(file_path) as pdf:
                 self.sankey_fig.savefig(pdf, bbox_inches="tight")
                 self.cat_fig.savefig(pdf, bbox_inches="tight")
-            messagebox.showinfo("Export Successful", f"Charts exported to {file_path}")
+            show_info(self.frame, "Export Successful", f"Charts exported to {file_path}")
         except Exception as e:
-            messagebox.showerror("Export Failed", str(e))
+            show_error(self.frame, "Export Failed", str(e))

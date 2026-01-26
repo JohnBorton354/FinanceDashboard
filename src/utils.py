@@ -4,8 +4,10 @@ Helper functions and classes used throughout the application.
 """
 
 from datetime import datetime
-from typing import Optional
+from typing import Optional, Callable
 import tkinter as tk
+from tkinter import ttk
+import ttkbootstrap as tb
 
 
 def center_dialog(dialog: tk.Toplevel, parent: tk.Widget = None):
@@ -44,6 +46,250 @@ def center_dialog(dialog: tk.Toplevel, parent: tk.Widget = None):
     y = max(0, y)
 
     dialog.geometry(f"+{x}+{y}")
+
+
+class CenteredMessageDialog:
+    """
+    Custom message dialog that centers on its parent window with improved styling.
+    Replaces standard tkinter messageboxes.
+    """
+
+    # Color schemes for different dialog types
+    DIALOG_STYLES = {
+        "info": {
+            "icon": "ℹ",
+            "icon_bg": "#0d6efd",
+            "icon_fg": "white",
+            "bootstyle": "info",
+            "accent": "#0d6efd"
+        },
+        "warning": {
+            "icon": "⚠",
+            "icon_bg": "#ffc107",
+            "icon_fg": "#212529",
+            "bootstyle": "warning",
+            "accent": "#ffc107"
+        },
+        "error": {
+            "icon": "✕",
+            "icon_bg": "#dc3545",
+            "icon_fg": "white",
+            "bootstyle": "danger",
+            "accent": "#dc3545"
+        },
+        "question": {
+            "icon": "?",
+            "icon_bg": "#6f42c1",
+            "icon_fg": "white",
+            "bootstyle": "primary",
+            "accent": "#6f42c1"
+        },
+        "success": {
+            "icon": "✓",
+            "icon_bg": "#198754",
+            "icon_fg": "white",
+            "bootstyle": "success",
+            "accent": "#198754"
+        }
+    }
+
+    def __init__(self, parent: tk.Widget, title: str, message: str,
+                 dialog_type: str = "info", buttons: list = None):
+        """
+        Create a centered message dialog.
+
+        Args:
+            parent: Parent widget to center on
+            title: Dialog title
+            message: Message to display
+            dialog_type: Type of dialog (info, warning, error, question, success)
+            buttons: List of button labels. Default depends on dialog_type.
+        """
+        self.result = None
+        self.parent = parent
+
+        # Get the root window
+        root = parent.winfo_toplevel()
+
+        # Get style configuration
+        style_config = self.DIALOG_STYLES.get(dialog_type, self.DIALOG_STYLES["info"])
+
+        # Create dialog
+        self.dialog = tb.Toplevel(root)
+        self.dialog.title(title)
+        self.dialog.transient(root)
+        self.dialog.resizable(False, False)
+
+        # Main frame with padding
+        main_frame = ttk.Frame(self.dialog, padding=25)
+        main_frame.pack(fill=tk.BOTH, expand=True)
+
+        # Content frame for icon and message
+        content_frame = ttk.Frame(main_frame)
+        content_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 20))
+
+        # Icon with circular background
+        # Note: ttk.Frame doesn't support 'background' option directly, so we use
+        # the theme's background color from style lookup
+        try:
+            style = ttk.Style()
+            bg_color = style.lookup('TFrame', 'background') or '#2b3e50'
+        except Exception:
+            bg_color = '#2b3e50'
+
+        icon_container = tk.Canvas(
+            content_frame,
+            width=50,
+            height=50,
+            highlightthickness=0,
+            bg=bg_color
+        )
+        icon_container.pack(side=tk.LEFT, padx=(0, 18))
+
+        # Draw circular background
+        icon_container.create_oval(2, 2, 48, 48, fill=style_config["icon_bg"], outline="")
+
+        # Draw icon text
+        icon_container.create_text(
+            25, 25,
+            text=style_config["icon"],
+            font=("Segoe UI", 20, "bold"),
+            fill=style_config["icon_fg"]
+        )
+
+        # Message frame for title and text
+        msg_frame = ttk.Frame(content_frame)
+        msg_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        # Title label (bold)
+        title_label = ttk.Label(
+            msg_frame,
+            text=title,
+            font=("Segoe UI", 11, "bold")
+        )
+        title_label.pack(anchor=tk.W)
+
+        # Message label with word wrap
+        msg_label = ttk.Label(
+            msg_frame,
+            text=message,
+            wraplength=320,
+            font=("Segoe UI", 10),
+            justify=tk.LEFT
+        )
+        msg_label.pack(anchor=tk.W, pady=(5, 0))
+
+        # Separator line
+        separator = ttk.Separator(main_frame, orient='horizontal')
+        separator.pack(fill=tk.X, pady=(0, 15))
+
+        # Button frame
+        button_frame = ttk.Frame(main_frame)
+        button_frame.pack(fill=tk.X)
+
+        # Default buttons based on type
+        if buttons is None:
+            if dialog_type == "question":
+                buttons = [("Yes", True), ("No", False)]
+            else:
+                buttons = [("OK", True)]
+
+        # Store first button for focus
+        first_btn = None
+
+        # Create buttons (right-aligned)
+        for i, btn_info in enumerate(reversed(buttons)):
+            if isinstance(btn_info, tuple):
+                text, value = btn_info
+            else:
+                text, value = btn_info, btn_info
+
+            # Primary button gets accent color, others are secondary
+            btn_style = style_config["bootstyle"] if i == len(buttons) - 1 else "secondary-outline"
+            btn = tb.Button(
+                button_frame,
+                text=text,
+                command=lambda v=value: self._on_button(v),
+                bootstyle=btn_style,
+                width=12
+            )
+            btn.pack(side=tk.RIGHT, padx=(8, 0))
+
+            if i == len(buttons) - 1:
+                first_btn = btn
+
+        # Handle window close
+        self.dialog.protocol("WM_DELETE_WINDOW", lambda: self._on_button(None))
+
+        # Set minimum size and update
+        self.dialog.update_idletasks()
+        min_width = max(380, self.dialog.winfo_reqwidth())
+        min_height = self.dialog.winfo_reqheight()
+        self.dialog.minsize(min_width, min_height)
+
+        # Center on parent
+        center_dialog(self.dialog, parent)
+
+        # Make modal
+        self.dialog.grab_set()
+        if first_btn:
+            first_btn.focus_set()
+
+        # Bind Enter key to first button
+        self.dialog.bind('<Return>', lambda e: self._on_button(buttons[0][1] if isinstance(buttons[0], tuple) else buttons[0]))
+        self.dialog.bind('<Escape>', lambda e: self._on_button(None if dialog_type != "question" else False))
+
+    def _on_button(self, value):
+        """Handle button click."""
+        self.result = value
+        self.dialog.destroy()
+
+    def show(self):
+        """Show dialog and wait for response."""
+        self.dialog.wait_window()
+        return self.result
+
+
+def show_info(parent: tk.Widget, title: str, message: str) -> None:
+    """Show an information message dialog centered on parent."""
+    dialog = CenteredMessageDialog(parent, title, message, "info")
+    dialog.show()
+
+
+def show_warning(parent: tk.Widget, title: str, message: str) -> None:
+    """Show a warning message dialog centered on parent."""
+    dialog = CenteredMessageDialog(parent, title, message, "warning")
+    dialog.show()
+
+
+def show_error(parent: tk.Widget, title: str, message: str) -> None:
+    """Show an error message dialog centered on parent."""
+    dialog = CenteredMessageDialog(parent, title, message, "error")
+    dialog.show()
+
+
+def show_success(parent: tk.Widget, title: str, message: str) -> None:
+    """Show a success message dialog centered on parent."""
+    dialog = CenteredMessageDialog(parent, title, message, "success")
+    dialog.show()
+
+
+def ask_yes_no(parent: tk.Widget, title: str, message: str) -> bool:
+    """Show a yes/no question dialog centered on parent. Returns True for Yes, False for No."""
+    dialog = CenteredMessageDialog(parent, title, message, "question")
+    result = dialog.show()
+    return result == True
+
+
+def ask_ok_cancel(parent: tk.Widget, title: str, message: str) -> bool:
+    """Show an OK/Cancel dialog centered on parent. Returns True for OK, False for Cancel."""
+    dialog = CenteredMessageDialog(
+        parent, title, message, "question",
+        buttons=[("OK", True), ("Cancel", False)]
+    )
+    result = dialog.show()
+    return result == True
+
 
 class DateParser:
     """Handles parsing of dates in multiple formats"""

@@ -5,14 +5,14 @@ Now includes inline editing of categories and subcategories, column sorting, and
 """
 
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, filedialog
 import csv
 import os
 from typing import Callable
 from constants import *
 from Logger import *
 
-from utils import DateParser, center_dialog
+from utils import DateParser, center_dialog, show_info, show_warning, show_error, ask_yes_no
 
 class ImportTab:
     """Handles CSV import interface with intelligent category mapping and inline editing"""
@@ -321,7 +321,7 @@ class ImportTab:
             new_subcategory = subcategory_var.get().strip()
             
             if not new_category or not new_subcategory:
-                messagebox.showwarning("Missing Category or Subcategory", "Please enter a category or subcategory.")
+                show_warning(dialog, "Missing Category or Subcategory", "Please enter a category or subcategory.")
                 return
             
             # Update row data
@@ -398,11 +398,11 @@ class ImportTab:
         """Preview the selected CSV file with intelligent category mapping"""
         csv_file = self.csv_file_var.get().strip()
         if not csv_file:
-            messagebox.showwarning("Warning", "Please select a CSV file first")
+            show_warning(self.frame, "Warning", "Please select a CSV file first")
             return
-        
+
         if not os.path.exists(csv_file):
-            messagebox.showerror("Error", "Selected file does not exist")
+            show_error(self.frame, "Error", "Selected file does not exist")
             return
         
         try:
@@ -442,7 +442,7 @@ class ImportTab:
             missing_columns = required_columns - available_columns
 
             if missing_columns:
-                messagebox.showerror("Error", f"Missing required columns: {', '.join(missing_columns)}")
+                show_error(self.frame, "Error", f"Missing required columns: {', '.join(missing_columns)}")
                 self.import_status_var.set(f"Error: Missing columns - {', '.join(missing_columns)}")
                 return
 
@@ -556,16 +556,16 @@ class ImportTab:
                 error_msg = "Errors found:\n" + "\n".join(invalid_rows[:10])
                 if len(invalid_rows) > 10:
                     error_msg += f"\n... and {len(invalid_rows) - 10} more errors"
-                messagebox.showwarning("Data Validation Warnings", error_msg)
-            
+                show_warning(self.frame, "Data Validation Warnings", error_msg)
+
             # Notify about unidentified transactions
             if unidentified_count > 0 and alert:
-                messagebox.showinfo("Review Required", 
+                show_info(self.frame, "Review Required",
                     f"{unidentified_count} transactions need manual category assignment.\n\n"
                     f"Double-click any row to edit, or click 'Export Unidentified' to save for review.")
-        
+
         except Exception as e:
-            messagebox.showerror("Error", f"Failed to read CSV file: {str(e)}")
+            show_error(self.frame, "Error", f"Failed to read CSV file: {str(e)}")
             self.import_status_var.set(f"Error: {str(e)}")
     
     def clear_preview(self, clear_all = True):
@@ -620,18 +620,18 @@ class ImportTab:
         self.logger.debug("Entered")
         """Import the previewed CSV data"""
         if not self.csv_preview_data:
-            messagebox.showwarning("Warning", "No data to import. Please preview a CSV file first.")
+            show_warning(self.frame, "Warning", "No data to import. Please preview a CSV file first.")
             return
-        
+
         # Count transactions needing review
         needs_review = sum(1 for row in self.csv_preview_data if row['needs_review'])
-        
+
         confirm_msg = f"Import {len(self.csv_preview_data)} transactions?"
         if needs_review > 0:
             confirm_msg += f"\n\nNote: {needs_review} transactions have '???' as category and need review."
             confirm_msg += "\n\nUnidentified transactions will not be imported."
-        
-        if not messagebox.askyesno("Confirm Import", confirm_msg):
+
+        if not ask_yes_no(self.frame, "Confirm Import", confirm_msg):
             return
         
         try:
@@ -669,18 +669,18 @@ class ImportTab:
                 success_msg = f"Successfully imported {len(transactions_to_import)} transactions!"
                 if needs_review > 0:
                     success_msg += f"\n\n{needs_review} transactions with '???' category were skipped."
-                messagebox.showinfo("Import Complete", success_msg)
+                show_info(self.frame, "Import Complete", success_msg)
             else:
-                messagebox.showerror("Import Error", "Failed to import data")
-            
+                show_error(self.frame, "Import Error", "Failed to import data")
+
         except Exception as e:
-            messagebox.showerror("Import Error", f"Failed to import data: {str(e)}")
+            show_error(self.frame, "Import Error", f"Failed to import data: {str(e)}")
     
     def export_unidentified(self):
         self.logger.debug("Entered")
         """Export unidentified transactions to a CSV file"""
         if not self.unidentified_rows:
-            messagebox.showinfo("No Unidentified Transactions", 
+            show_info(self.frame, "No Unidentified Transactions",
                 "All transactions have been identified!\nNo export needed.")
             return
         
@@ -715,9 +715,9 @@ class ImportTab:
                         'description': row['description']
                     })
             
-            messagebox.showinfo("Unidentified Exported", 
+            show_info(self.frame, "Unidentified Exported",
                 f"{len(self.unidentified_rows)} unidentified transactions saved to:\n{filename}\n\n"
                 f"Fill in categories and re-import when ready!")
-            
+
         except Exception as e:
-            messagebox.showerror("Export Error", f"Failed to export unidentified: {str(e)}")
+            show_error(self.frame, "Export Error", f"Failed to export unidentified: {str(e)}")

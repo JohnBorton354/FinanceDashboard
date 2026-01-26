@@ -4,14 +4,14 @@ Allows users to set budgets for categories and track spending against them
 """
 
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import pandas as pd
 import numpy as np
 from typing import Callable
 from Logger import *
-from utils import center_dialog
+from utils import center_dialog, show_info, show_error
 
 # Categories that only have annual budgets
 ANNUAL_ONLY_CATEGORIES = ["Travel", "Healthcare", "Pet", "Education"]
@@ -524,11 +524,11 @@ class BudgetTab:
                             # For monthly budgets or annual-only categories, save as-is
                             self.data_manager.set_budget(category, amount, period_type_lower)
                     except ValueError:
-                        messagebox.showerror("Invalid Amount",
+                        show_error(dialog, "Invalid Amount",
                                            f"Invalid amount for {category}: {amount_str}")
                         return
 
-            messagebox.showinfo("Success", "Budgets saved successfully!")
+            show_info(dialog, "Success", "Budgets saved successfully!")
             dialog.destroy()
             self.update_display()
 
