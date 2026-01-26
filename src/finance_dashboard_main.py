@@ -85,7 +85,7 @@ def main():
     screen_width = root.winfo_screenwidth()
     screen_height = root.winfo_screenheight()
     # Use requested dimensions since window is withdrawn
-    window_width = root.winfo_reqwidth() -200
+    window_width = root.winfo_reqwidth()
     window_height = root.winfo_reqheight() - 200
     # Fallback to known size if requested dimensions are too small
     if window_width < 100:

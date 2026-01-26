@@ -411,35 +411,63 @@ class BudgetTab:
     def _open_budget_dialog(self):
         self.logger.debug("Entered")
         """Open dialog to set budgets for categories"""
+        import ttkbootstrap as tb
+
         dialog = tk.Toplevel(self.frame)
         dialog.title("Set Budgets")
-        dialog.geometry("600x700")
+        dialog.geometry("700x750")
         dialog.transient(self.frame)
         dialog.grab_set()
+        dialog.configure(bg='#2b3e50')
         center_dialog(dialog, self.frame)
 
         period_type = self.period_type_var.get()
         period_type_lower = period_type.lower()
 
-        # Instructions
-        ttk.Label(dialog, text="Set budget amounts for each category:",
-                 font=('Arial', 11, 'bold')).pack(pady=10)
+        # Main container with padding
+        main_container = ttk.Frame(dialog, padding=30)
+        main_container.pack(fill='both', expand=True)
 
-        ttk.Label(dialog, text=f"Budget Period: {period_type}",
-                 font=('Arial', 10)).pack(pady=5)
+        # Header section - centered
+        header_frame = ttk.Frame(main_container)
+        header_frame.pack(fill='x', pady=(0, 20))
+
+        # Title with icon
+        title_text = f"📊  Set {period_type} Budgets"
+        title_label = ttk.Label(header_frame, text=title_text,
+                               font=('Segoe UI', 18, 'bold'))
+        title_label.pack(anchor='center')
+
+        # Subtitle
+        subtitle_label = ttk.Label(header_frame,
+                                  text="Configure your spending limits for each category",
+                                  font=('Segoe UI', 11), foreground='#a8dadc')
+        subtitle_label.pack(anchor='center', pady=(8, 0))
+
+        # Info note with styled background
+        note_frame = ttk.Frame(main_container)
+        note_frame.pack(fill='x', pady=(0, 20))
 
         if period_type_lower == 'monthly':
-            ttk.Label(dialog,
-                     text="Note: Travel, Healthcare, Pet, and Education are annual-only budgets",
-                     font=('Arial', 9, 'italic'), foreground='#ffd93d').pack(pady=5)
-        else:  # yearly
-            ttk.Label(dialog,
-                     text="Note: Setting annual budgets will automatically set monthly budgets to 1/12 of the amount",
-                     font=('Arial', 9, 'italic'), foreground='#6bcf7f').pack(pady=5)
+            note_text = "ℹ️  Travel, Healthcare, Pet, and Education use annual-only budgets"
+            note_color = '#ffd93d'
+        else:
+            note_text = "ℹ️  Annual budgets are divided by 12 for monthly tracking"
+            note_color = '#6bcf7f'
+
+        note_label = ttk.Label(note_frame, text=note_text,
+                              font=('Segoe UI', 10), foreground=note_color)
+        note_label.pack(anchor='center')
+
+        # Separator
+        ttk.Separator(main_container, orient='horizontal').pack(fill='x', pady=(0, 15))
 
         # Scrollable frame for budget entries
-        canvas = tk.Canvas(dialog, bg='#1e1e1e')
-        scrollbar = ttk.Scrollbar(dialog, orient="vertical", command=canvas.yview)
+        canvas_frame = ttk.Frame(main_container)
+        canvas_frame.pack(fill='both', expand=True)
+
+        canvas = tk.Canvas(canvas_frame, bg='#2b3e50', highlightthickness=0)
+        scrollbar = ttk.Scrollbar(canvas_frame, orient="vertical", command=canvas.yview)
         scrollable_frame = ttk.Frame(canvas)
 
         scrollable_frame.bind(
@@ -447,8 +475,19 @@ class BudgetTab:
             lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
         )
 
-        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        # Center the scrollable content
+        canvas_window = canvas.create_window((0, 0), window=scrollable_frame, anchor="n")
+
+        def on_canvas_configure(event):
+            canvas.itemconfig(canvas_window, width=event.width)
+        canvas.bind('<Configure>', on_canvas_configure)
+
         canvas.configure(yscrollcommand=scrollbar.set)
+
+        # Enable mousewheel scrolling
+        def on_mousewheel(event):
+            canvas.yview_scroll(int(-1*(event.delta/120)), "units")
+        canvas.bind_all("<MouseWheel>", on_mousewheel)
 
         # Get expense categories
         from constants import EXPENSE_CATEGORIES
@@ -459,80 +498,113 @@ class BudgetTab:
         monthly_budget_dict = {b['category']: b['amount'] for b in monthly_budgets}
         annual_budget_dict = {b['category']: b['amount'] for b in annual_budgets}
 
-        # Create entry fields for each category
+        # Create entry fields for each category - centered layout
         entries = {}
-        row_num = 0
 
         for category in EXPENSE_CATEGORIES:
             is_annual_only = category in ANNUAL_ONLY_CATEGORIES
 
+            # Row frame for each category - centered
+            row_frame = ttk.Frame(scrollable_frame)
+            row_frame.pack(fill='x', pady=8, padx=40)
+
+            # Inner frame for centering content
+            inner_frame = ttk.Frame(row_frame)
+            inner_frame.pack(anchor='center')
+
             if period_type_lower == 'monthly' and is_annual_only:
                 # For annual-only categories in monthly view, show them as disabled/info only
-                ttk.Label(scrollable_frame, text=f"{category}:").grid(
-                    row=row_num, column=0, sticky='e', padx=10, pady=5)
+                cat_label = ttk.Label(inner_frame, text=f"{category}",
+                                     font=('Segoe UI', 12), width=18, anchor='e')
+                cat_label.pack(side='left', padx=(0, 15))
 
-                ttk.Label(scrollable_frame, text="(Annual Only)",
-                         foreground='#ffd93d').grid(
-                    row=row_num, column=1, padx=10, pady=5)
+                status_label = ttk.Label(inner_frame, text="(Annual Only)",
+                                        font=('Segoe UI', 11, 'italic'),
+                                        foreground='#ffd93d', width=20)
+                status_label.pack(side='left')
 
             else:
-                # Regular budget entry
-                ttk.Label(scrollable_frame, text=f"{category}:").grid(
-                    row=row_num, column=0, sticky='e', padx=10, pady=5)
+                # Category label
+                cat_label = ttk.Label(inner_frame, text=f"{category}",
+                                     font=('Segoe UI', 12), width=18, anchor='e')
+                cat_label.pack(side='left', padx=(0, 15))
 
-                entry = ttk.Entry(scrollable_frame, width=20)
-                entry.grid(row=row_num, column=1, padx=10, pady=5)
+                # Dollar sign prefix
+                dollar_label = ttk.Label(inner_frame, text="$",
+                                        font=('Segoe UI', 13, 'bold'),
+                                        foreground='#6bcf7f')
+                dollar_label.pack(side='left', padx=(0, 5))
+
+                # Entry field - larger and more prominent
+                entry = ttk.Entry(inner_frame, width=15, font=('Segoe UI', 12),
+                                 justify='right')
+                entry.pack(side='left')
 
                 # Pre-fill with existing budget if available
                 if period_type_lower == 'monthly':
                     if category in monthly_budget_dict:
-                        entry.insert(0, str(monthly_budget_dict[category]))
+                        entry.insert(0, f"{monthly_budget_dict[category]:,.0f}")
                 else:  # yearly
                     if is_annual_only:
-                        # For annual-only categories, use the yearly budget
                         if category in annual_budget_dict:
-                            entry.insert(0, str(annual_budget_dict[category]))
+                            entry.insert(0, f"{annual_budget_dict[category]:,.0f}")
                     else:
-                        # For non-annual-only categories, show monthly × 12
                         if category in monthly_budget_dict:
                             annual_amount = monthly_budget_dict[category] * 12
-                            entry.insert(0, str(annual_amount))
+                            entry.insert(0, f"{annual_amount:,.0f}")
 
                 entries[category] = entry
 
-            row_num += 1
-
-        canvas.pack(side="left", fill="both", expand=True, padx=10, pady=10)
+        canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
-        # Save button
+        # Bottom separator
+        ttk.Separator(main_container, orient='horizontal').pack(fill='x', pady=(15, 20))
+
+        # Button frame - centered
+        button_frame = ttk.Frame(main_container)
+        button_frame.pack(fill='x')
+
+        # Save button - prominent and centered
         def save_budgets():
             self.logger.debug("Entered")
             for category, entry in entries.items():
-                amount_str = entry.get().strip()
+                amount_str = entry.get().strip().replace(',', '')
                 if amount_str:
                     try:
                         amount = float(amount_str)
                         is_annual_only = category in ANNUAL_ONLY_CATEGORIES
 
                         if period_type_lower == 'yearly' and not is_annual_only:
-                            # For non-annual-only categories in yearly view,
-                            # save to monthly budget as annual/12
                             monthly_amount = amount / 12
                             self.data_manager.set_budget(category, monthly_amount, 'monthly')
                         else:
-                            # For monthly budgets or annual-only categories, save as-is
                             self.data_manager.set_budget(category, amount, period_type_lower)
                     except ValueError:
                         show_error(dialog, "Invalid Amount",
                                            f"Invalid amount for {category}: {amount_str}")
                         return
 
+            # Unbind mousewheel before closing
+            canvas.unbind_all("<MouseWheel>")
             show_info(dialog, "Success", "Budgets saved successfully!")
             dialog.destroy()
             self.update_display()
 
-        ttk.Button(dialog, text="Save All Budgets", command=save_budgets).pack(pady=10)
+        save_btn = tb.Button(button_frame, text="💾 Save Budget",
+                            command=save_budgets, bootstyle="success",
+                            width=25)
+        save_btn.pack(anchor='center', pady=(0, 10))
+
+        # Cancel button - secondary style
+        def cancel_dialog():
+            canvas.unbind_all("<MouseWheel>")
+            dialog.destroy()
+
+        cancel_btn = tb.Button(button_frame, text="Cancel",
+                              command=cancel_dialog, bootstyle="secondary-outline-round",
+                              width=15)
+        cancel_btn.pack(anchor='center')
 
     def update_display(self):
         self.logger.debug("Entered")
