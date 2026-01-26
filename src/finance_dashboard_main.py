@@ -59,6 +59,9 @@ def main():
     root = tb.Window(themename="darkly")
     root.title("Finance Dashboard")
 
+    # Hide window while setting up to prevent flash
+    root.withdraw()
+
     # Set icon using resource path helper
     try:
         icon_path = get_resource_path("dashImage.ico")
@@ -71,10 +74,29 @@ def main():
     # Set window icon and other properties if needed
     root.resizable(True, True)
     root.protocol("WM_DELETE_WINDOW", root.quit)
+
     # Create and run the application
     logger.info("Creating Finance Dashboard...")
     app = FinanceDashboard(root)
     logger.info("Finance Dashboard created successfully")
+
+    # Center window on screen and show it
+    root.update_idletasks()
+    screen_width = root.winfo_screenwidth()
+    screen_height = root.winfo_screenheight()
+    # Use requested dimensions since window is withdrawn
+    window_width = root.winfo_reqwidth() -200
+    window_height = root.winfo_reqheight() - 200
+    # Fallback to known size if requested dimensions are too small
+    if window_width < 100:
+        window_width = 1280
+    if window_height < 100:
+        window_height = 960
+    print(window_width, window_height)
+    x = (screen_width - window_width) // 2
+    y = (screen_height - window_height) // 2
+    root.geometry(f"{window_width}x{window_height}+{x}+{y}")
+    root.deiconify()
 
     try:
         logger.info("Starting main event loop...")

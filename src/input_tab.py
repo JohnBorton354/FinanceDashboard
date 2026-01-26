@@ -14,6 +14,7 @@ import re
 import numpy as np
 import pandas as pd
 from Logger import *
+from utils import center_dialog
 
 from constants import INCOME_CATEGORIES, EXPENSE_CATEGORIES, INCOME_SUBCATEGORIES, EXPENSE_SUBCATEGORIES
 
@@ -327,6 +328,7 @@ class InputTab:
         dialog.geometry("450x350")
         dialog.transient(self.frame)
         dialog.grab_set()
+        center_dialog(dialog, self.frame)
         
         # Date
         ttk.Label(dialog, text="Date:").grid(row=0, column=0, sticky='w', padx=10, pady=5)

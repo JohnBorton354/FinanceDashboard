@@ -13,6 +13,7 @@ from tkcalendar import Calendar
 import datetime
 from typing import Callable
 from Logger import *
+from utils import center_dialog
 class VisualizationTab:
     def __init__(self, notebook, transaction_manager, refresh_callback: Callable):
         self.notebook = notebook
@@ -82,6 +83,9 @@ class VisualizationTab:
         cal_window = tk.Toplevel(self.frame)
         cal_window.title(f"Select {'Start' if date_type == 'start' else 'End'} Date")
         cal_window.geometry("300x320")
+        cal_window.transient(self.frame)
+        cal_window.grab_set()
+        center_dialog(cal_window, self.frame)
 
         # Get current date from entry or use today
         current_year = datetime.date.today().year

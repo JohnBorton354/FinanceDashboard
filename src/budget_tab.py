@@ -11,6 +11,7 @@ import pandas as pd
 import numpy as np
 from typing import Callable
 from Logger import *
+from utils import center_dialog
 
 # Categories that only have annual budgets
 ANNUAL_ONLY_CATEGORIES = ["Travel", "Healthcare", "Pet", "Education"]
@@ -30,6 +31,9 @@ class BudgetTab:
         self.period_type_var = tk.StringVar(value="Monthly")
         self.period_var = tk.StringVar()
 
+        # Track if we've done the initial budget check
+        self._initial_budget_check_done = False
+
         self.logger = Logger.get_instance()
         # Create controls
         self._create_controls()
@@ -40,6 +44,9 @@ class BudgetTab:
         # Initialize
         self._update_period_selector()
         self.update_display()
+
+        # Bind to tab change event to check for initial budget setup
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
 
     def _create_controls(self):
         """Create control buttons and selectors"""
@@ -365,11 +372,40 @@ class BudgetTab:
             else:  # on_track
                 btn.configure(relief='sunken', borderwidth=4, bg='#32A032')
 
+    def _on_tab_changed(self, event):
+        """Handle notebook tab change - check for initial budget setup"""
+        # Check if the budget tab is now selected
+        try:
+            selected_tab = self.notebook.select()
+            tab_name = self.notebook.tab(selected_tab, "text")
+
+            if tab_name == "Budget" and not self._initial_budget_check_done:
+                self._initial_budget_check_done = True
+                self._check_initial_budget_setup()
+        except Exception:
+            pass
+
+    def _check_initial_budget_setup(self):
+        """Check if budgets exist and prompt user to set them if not"""
+        monthly_budgets = self.data_manager.get_budgets('monthly')
+        annual_budgets = self.data_manager.get_budgets('yearly')
+
+        # If no budgets are set, prompt the user with the annual budget dialog
+        if not monthly_budgets and not annual_budgets:
+            # Set to Yearly mode and open the budget dialog
+            self.period_type_var.set("Yearly")
+            self._on_period_type_changed()
+            # Use after() to ensure the tab is fully displayed before showing dialog
+            self.frame.after(100, self._open_budget_dialog)
+
     def _open_budget_dialog(self):
         """Open dialog to set budgets for categories"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Set Budgets")
         dialog.geometry("600x700")
+        dialog.transient(self.frame)
+        dialog.grab_set()
+        center_dialog(dialog, self.frame)
 
         period_type = self.period_type_var.get()
         period_type_lower = period_type.lower()

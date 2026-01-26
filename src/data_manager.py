@@ -32,8 +32,8 @@ class DataManager:
     
     def __init__(self, db_file: str = "finance_data.db"):
         self.db_file = db_file
-        self.init_database()
         self.logger = Logger.get_instance()
+        self.init_database()
     
     @contextmanager
     def get_connection(self):

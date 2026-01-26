@@ -45,11 +45,8 @@ class HomeTab:
         ttk.OptionMenu(ctrl_frame, self.month_filter, options[0], *options, 
                       command=lambda _: self.update_dashboard()).pack(side=tk.LEFT, padx=(0, 15))
 
-
-        ttk.Button(ctrl_frame, text="Refresh", command=self.update_dashboard).pack(side=tk.LEFT, padx=5)
         ttk.Button(ctrl_frame, text="Clear All Data", command = self.delete_transactions).pack(side='left', padx=5)
         ttk.Button(ctrl_frame, text="Export All to CSV", command=self.export_to_csv).pack(side='left', padx=5)
-
 
     def delete_transactions(self):
         if not messagebox.askyesno("Confirm Deletion", "This cannot be undone"):

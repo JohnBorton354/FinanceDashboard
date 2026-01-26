@@ -10,6 +10,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from datetime import datetime, timedelta
 from typing import Callable
 from Logger import *
+from utils import center_dialog
 
 class AssetTab:
     """Asset Management Tab"""
@@ -454,7 +455,10 @@ Return on Investment: {roi:.2f}%"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Add Possession")
         dialog.geometry("400x350")
-        
+        dialog.transient(self.frame)
+        dialog.grab_set()
+        center_dialog(dialog, self.frame)
+
         ttk.Label(dialog, text="Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
         name_entry.grid(row=0, column=1, padx=5, pady=5)
@@ -506,6 +510,9 @@ Return on Investment: {roi:.2f}%"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Add Investment")
         dialog.geometry("400x360")
+        dialog.transient(self.frame)
+        dialog.grab_set()
+        center_dialog(dialog, self.frame)
 
         ttk.Label(dialog, text="Account Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
@@ -563,6 +570,9 @@ Return on Investment: {roi:.2f}%"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Add Savings Account")
         dialog.geometry("400x360")
+        dialog.transient(self.frame)
+        dialog.grab_set()
+        center_dialog(dialog, self.frame)
 
         ttk.Label(dialog, text="Account Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
@@ -620,6 +630,9 @@ Return on Investment: {roi:.2f}%"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Add Loan")
         dialog.geometry("400x390")
+        dialog.transient(self.frame)
+        dialog.grab_set()
+        center_dialog(dialog, self.frame)
 
         ttk.Label(dialog, text="Loan Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
@@ -750,6 +763,9 @@ Return on Investment: {roi:.2f}%"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Edit Possession")
         dialog.geometry("400x350")
+        dialog.transient(self.frame)
+        dialog.grab_set()
+        center_dialog(dialog, self.frame)
 
         ttk.Label(dialog, text="Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
@@ -816,6 +832,9 @@ Return on Investment: {roi:.2f}%"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Edit Investment")
         dialog.geometry("400x360")
+        dialog.transient(self.frame)
+        dialog.grab_set()
+        center_dialog(dialog, self.frame)
 
         ttk.Label(dialog, text="Account Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
@@ -888,6 +907,9 @@ Return on Investment: {roi:.2f}%"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Edit Savings Account")
         dialog.geometry("400x360")
+        dialog.transient(self.frame)
+        dialog.grab_set()
+        center_dialog(dialog, self.frame)
 
         ttk.Label(dialog, text="Account Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
@@ -960,6 +982,9 @@ Return on Investment: {roi:.2f}%"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Edit Loan")
         dialog.geometry("400x390")
+        dialog.transient(self.frame)
+        dialog.grab_set()
+        center_dialog(dialog, self.frame)
 
         ttk.Label(dialog, text="Loan Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)

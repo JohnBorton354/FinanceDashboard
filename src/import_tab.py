@@ -12,7 +12,7 @@ from typing import Callable
 from constants import *
 from Logger import *
 
-from utils import DateParser
+from utils import DateParser, center_dialog
 
 class ImportTab:
     """Handles CSV import interface with intelligent category mapping and inline editing"""
@@ -212,6 +212,7 @@ class ImportTab:
         dialog.geometry("450x300")
         dialog.transient(self.frame)
         dialog.grab_set()
+        center_dialog(dialog, self.frame)
 
         # Description (read-only)
         ttk.Label(dialog, text="Description:").grid(row=0, column=0, sticky='w', padx=10, pady=5)

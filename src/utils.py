@@ -5,6 +5,45 @@ Helper functions and classes used throughout the application.
 
 from datetime import datetime
 from typing import Optional
+import tkinter as tk
+
+
+def center_dialog(dialog: tk.Toplevel, parent: tk.Widget = None):
+    """
+    Center a dialog window on its parent window or screen.
+
+    Args:
+        dialog: The Toplevel dialog to center.
+        parent: The parent widget to center on. If None, centers on screen.
+    """
+    dialog.update_idletasks()
+
+    dialog_width = dialog.winfo_width()
+    dialog_height = dialog.winfo_height()
+
+    if parent:
+        # Get the root window from the parent widget
+        root = parent.winfo_toplevel()
+        parent_x = root.winfo_x()
+        parent_y = root.winfo_y()
+        parent_width = root.winfo_width()
+        parent_height = root.winfo_height()
+
+        # Calculate position to center on parent
+        x = parent_x + (parent_width - dialog_width) // 2
+        y = parent_y + (parent_height - dialog_height) // 2
+    else:
+        # Center on screen
+        screen_width = dialog.winfo_screenwidth()
+        screen_height = dialog.winfo_screenheight()
+        x = (screen_width - dialog_width) // 2
+        y = (screen_height - dialog_height) // 2
+
+    # Ensure dialog is not off-screen
+    x = max(0, x)
+    y = max(0, y)
+
+    dialog.geometry(f"+{x}+{y}")
 
 class DateParser:
     """Handles parsing of dates in multiple formats"""
