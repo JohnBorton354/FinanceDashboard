@@ -20,6 +20,7 @@ class HomeTab:
         self.transaction_manager = transaction_manager
         self.refresh_callback = refresh_callback
         self.logger = Logger.get_instance()
+        self.logger.debug("Entered")
         
         # Main frame
         self.frame = ttk.Frame(self.notebook)
@@ -37,6 +38,7 @@ class HomeTab:
 
     # ---------------- CONTROLS ---------------- #
     def _create_controls(self):
+        self.logger.debug("Entered")
         ctrl_frame = ttk.Frame(self.frame)
         ctrl_frame.pack(fill="x", padx=10, pady=5)
 
@@ -49,6 +51,8 @@ class HomeTab:
         ttk.Button(ctrl_frame, text="Export All to CSV", command=self.export_to_csv).pack(side='left', padx=5)
 
     def delete_transactions(self):
+        self.logger.debug("Entered")
+
         if not messagebox.askyesno("Confirm Deletion", "This cannot be undone"):
             return
     
@@ -57,6 +61,8 @@ class HomeTab:
 
 
     def export_to_csv(self):
+        self.logger.debug("Entered")
+
         """Export all transactions to a CSV file"""
         if len(self.transaction_manager.get_transactions_df()) == 0:
             messagebox.showinfo("No Data", "There are no transactions to export.")
@@ -101,6 +107,8 @@ class HomeTab:
             messagebox.showerror("Export Error", f"Failed to export transactions: {str(e)}")
     # ---------------- LAYOUT ---------------- #
     def _create_layout(self):
+        self.logger.debug("Entered")
+
         # Charts + KPIs frame
         main_frame = ttk.Frame(self.frame)
         main_frame.pack(fill="both", expand=True, padx=10, pady=5)
@@ -225,6 +233,8 @@ class HomeTab:
 
     # ---------------- DASHBOARD UPDATE ---------------- #
     def update_dashboard(self):
+        self.logger.debug("Entered")
+
         """Update dashboard with improved error handling and performance"""
         df = self.transaction_manager.get_transactions_df()
         if df.empty:
@@ -431,6 +441,8 @@ class HomeTab:
         self._update_recent_transactions(df)
 
     def _update_recent_transactions(self, df):
+        self.logger.debug("Entered")
+
         """Update the recent transactions table"""
         # Clear existing rows
         for row in self.tx_table.get_children():
@@ -463,6 +475,7 @@ class HomeTab:
             self._tx_table_configured = True
 
     def _apply_filter(self, df):
+        self.logger.debug("Entered")
         """Apply time-based filter to dataframe"""
         filter_value = self.month_filter.get()
         
@@ -484,6 +497,7 @@ class HomeTab:
         return df[df["date"] >= cutoff]
 
     def _show_empty_state(self, message="No transactions to display"):
+        self.logger.debug("Entered")
         """Show empty state message when no data available"""
         # Get asset and liability data even when no transactions
         net_worth_data = self.transaction_manager.get_net_worth()
@@ -532,6 +546,7 @@ class HomeTab:
             self.tx_table.delete(row)
 
     def _clear_charts(self):
+        self.logger.debug("Entered")
         """Clear all chart data"""
         self.ax_networth.clear()
         self.ax_networth.set_facecolor("#1e1e1e")

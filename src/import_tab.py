@@ -22,6 +22,7 @@ class ImportTab:
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
         self.logger = Logger.get_instance()
+        self.logger.debug("Entered")
         
         # Create the tab frame
         self.frame = ttk.Frame(parent_notebook)
@@ -44,6 +45,7 @@ class ImportTab:
         self.data_manager.learn_from_existing_data()
     
     def create_instructions(self):
+        self.logger.debug("Entered")
         """Create the instructions section"""
         instructions_frame = ttk.LabelFrame(self.frame, text="CSV Import Instructions", padding="10")
         instructions_frame.pack(fill='x', padx=10, pady=5)
@@ -62,6 +64,7 @@ class ImportTab:
         ttk.Label(instructions_frame, text=instructions, justify='left', font=('Courier', 9)).pack(anchor='center')
     
     def create_file_selection(self):
+        self.logger.debug("Entered")
         """Create the file selection section"""
         file_frame = ttk.LabelFrame(self.frame, text="Select CSV File", padding="10")
         file_frame.pack(fill='x', padx=10, pady=5)
@@ -79,6 +82,7 @@ class ImportTab:
         file_type_combo.pack(side='left', padx=5)
     
     def create_preview_section(self):
+        self.logger.debug("Entered")
         """Create the preview section"""
         preview_frame = ttk.LabelFrame(self.frame, text="CSV Preview (Double-click to edit, Click headers to sort)", padding="10")
         preview_frame.pack(fill='both', expand=True, padx=5, pady=2)
@@ -124,6 +128,7 @@ class ImportTab:
         self.preview_tree.bind('<Double-1>', self._on_double_click)
     
     def _sort_column(self, col):
+        self.logger.debug("Entered")
         """Sort treeview by column"""
         # Get all items as list of (values, item_id)
         items = [(self.preview_tree.set(item, col), item) for item in self.preview_tree.get_children('')]
@@ -156,6 +161,7 @@ class ImportTab:
                 self.preview_tree.heading(other_col, text=other_col.title())
     
     def _refresh_preview_display(self):
+        self.logger.debug("Entered")
         """Refresh the preview tree display based on current filter"""
         # Clear tree
         for item in self.preview_tree.get_children():
@@ -183,6 +189,7 @@ class ImportTab:
             )
     
     def create_control_buttons(self):
+        self.logger.debug("Entered")
         """Create the control buttons"""
         control_frame = ttk.Frame(self.frame)
         control_frame.pack(fill='x', pady=10)
@@ -197,6 +204,7 @@ class ImportTab:
         ttk.Button(button_frame, text="Clear Preview", command=self.clear_preview).pack(side='left', padx=5)
 
     def _on_double_click(self, event):
+        self.logger.debug("Entered")
         """Handle double-click to edit category/subcategory"""
         item = self.preview_tree.selection()
         if not item:
@@ -214,6 +222,7 @@ class ImportTab:
                 break
     
     def _show_edit_dialog(self, item_id, row_data):
+        self.logger.debug("Entered")
         """Updated dialog with Retirement/Savings type support"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Edit Transaction Category")
@@ -241,6 +250,7 @@ class ImportTab:
         
         # Helper to get all categories for a type from constants
         def get_all_categories_for_type(trans_type):
+            self.logger.debug("Entered")
             if trans_type == 'Income':
                 return INCOME_CATEGORIES
             elif trans_type == 'Expense':
@@ -251,6 +261,7 @@ class ImportTab:
 
         # Helper to get all subcategories for a type and category from constants
         def get_all_subcategories_for_category(trans_type, category):
+            self.logger.debug("Entered")
             if trans_type == 'Income':
                 return INCOME_SUBCATEGORIES.get(category, [])
             elif trans_type == 'Expense':
@@ -283,6 +294,7 @@ class ImportTab:
         subcategory_combo.grid(row=4, column=1, sticky='w', padx=10, pady=5)
 
         def updateCategoryOptions(event):
+            self.logger.debug("Entered")
             new_type = type_combo.get()
             category_combo.config(values=get_all_categories_for_type(new_type))
             category_combo.set('')  # Clear category
@@ -290,6 +302,7 @@ class ImportTab:
             subcategory_combo.set('')  # Clear subcategory
 
         def updateSubCategoryOptions(event):
+            self.logger.debug("Entered")
             new_type = type_combo.get()
             new_category = category_combo.get()
             subcategory_combo.config(values=get_all_subcategories_for_category(new_type, new_category))
@@ -302,6 +315,7 @@ class ImportTab:
         button_frame = ttk.Frame(dialog)
         button_frame.grid(row=6, column=0, columnspan=2, pady=10)
         def save_edit():
+            self.logger.debug("Entered")
             new_type = type_var.get()
             new_category = category_var.get().strip()
             new_subcategory = subcategory_var.get().strip()
@@ -352,6 +366,8 @@ class ImportTab:
         dialog.geometry(f"+{x}+{y}")
 
     def _update_status_counts(self):
+        self.logger.debug("Entered")
+
         """Update status bar with current counts"""
         total = len(self.csv_preview_data)
         needs_review = sum(1 for row in self.csv_preview_data if row['needs_review'])
@@ -365,6 +381,8 @@ class ImportTab:
         self.unidentified_rows = [row for row in self.csv_preview_data if row['needs_review']]
     
     def browse_csv_file(self):
+        self.logger.debug("Entered")
+
         """Browse for CSV file"""
         filename = filedialog.askopenfilename(
             title="Select CSV File",
@@ -375,6 +393,8 @@ class ImportTab:
             self.preview_csv()
     
     def preview_csv(self, alert = True):
+        self.logger.debug("Entered")
+
         """Preview the selected CSV file with intelligent category mapping"""
         csv_file = self.csv_file_var.get().strip()
         if not csv_file:
@@ -549,6 +569,8 @@ class ImportTab:
             self.import_status_var.set(f"Error: {str(e)}")
     
     def clear_preview(self, clear_all = True):
+        self.logger.debug("Entered")
+
         """Clear the CSV preview"""
 
         if clear_all:
@@ -566,6 +588,7 @@ class ImportTab:
             self._update_status_counts()
     
     def validateCategorySubcategory(self, transaction_type, category, subcategory):
+        self.logger.debug("Entered")
         reason = None
         if transaction_type == "Income":
             if category not in INCOME_CATEGORIES:
@@ -594,6 +617,7 @@ class ImportTab:
         return reason
 
     def import_csv_data(self):
+        self.logger.debug("Entered")
         """Import the previewed CSV data"""
         if not self.csv_preview_data:
             messagebox.showwarning("Warning", "No data to import. Please preview a CSV file first.")
@@ -653,6 +677,7 @@ class ImportTab:
             messagebox.showerror("Import Error", f"Failed to import data: {str(e)}")
     
     def export_unidentified(self):
+        self.logger.debug("Entered")
         """Export unidentified transactions to a CSV file"""
         if not self.unidentified_rows:
             messagebox.showinfo("No Unidentified Transactions", 

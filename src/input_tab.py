@@ -23,10 +23,13 @@ class InputTab:
     """Handles transaction input interface"""
     
     def __init__(self, parent_notebook, data_manager, refresh_callback: Callable):
+        self.logger = Logger.get_instance()
+        self.logger.debug("Entered")
+
         self.parent_notebook = parent_notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
-        self.logger = Logger.get_instance()
+
         
         # Create the tab frame
         self.frame = ttk.Frame(parent_notebook)
@@ -52,6 +55,7 @@ class InputTab:
         self.update_display()
     
     def init_variables(self):
+        self.logger.debug("Entered")
         """Initialize tkinter variables"""
         self.date_var = tk.StringVar(value=datetime.now().strftime("%Y-%m-%d"))
         self.type_var = tk.StringVar()
@@ -73,6 +77,8 @@ class InputTab:
         self.filtered_count_var = tk.StringVar(value="Showing: 0")
     
     def create_input_form(self):
+        self.logger.debug("Entered")
+
         """Create the transaction input form and filter section"""
         # Top container frame to hold both input form and filters side by side
         top_container = ttk.Frame(self.frame)
@@ -188,6 +194,8 @@ class InputTab:
         ttk.Label(filter_button_frame, textvariable=self.filtered_count_var).pack(side='left', padx=5)
 
     def clear_filters(self):
+        self.logger.debug("Entered")
+
         """Clear all filter fields and reset to min/max from data"""
         self._set_filter_defaults()
         self.filter_type_var.set("")
@@ -197,6 +205,8 @@ class InputTab:
         self.apply_filters()
 
     def _set_filter_defaults(self):
+        self.logger.debug("Entered")
+
         """Set date and amount filters to min/max values from transaction data"""
         all_transactions = self.data_manager.get_transactions_df()
         if len(all_transactions) > 0:
@@ -218,10 +228,12 @@ class InputTab:
                 self.filter_amount_max_var.set(f"{max_amount:.2f}")
 
     def apply_filters(self):
+        self.logger.debug("Entered")
         """Apply filters and update the display"""
         self.update_display()
     
     def create_transaction_list(self):
+        self.logger.debug("Entered")
         """Create the transaction list display"""
         list_frame = ttk.LabelFrame(self.frame, text="Recent Transactions (Double-click to edit, Click headers to sort)")
         list_frame.pack(fill='both', expand=True, padx=10, pady=5)
@@ -261,6 +273,7 @@ class InputTab:
         ttk.Button(action_button_frame, text="Delete Selected", command=self.delete_transaction).pack(side='left', padx=5)
 
     def _sort_column(self, col):
+        self.logger.debug("Entered")
         """Sort treeview by column"""
         # Get all items as list of (values, item_id)
         items = [(self.transaction_tree.set(item, col), item) for item in self.transaction_tree.get_children('')]
@@ -299,6 +312,7 @@ class InputTab:
                 self.transaction_tree.heading(other_col, text=other_col)
     
     def _on_double_click(self, event):
+        self.logger.debug("Entered")
         """Handle double-click to edit category/subcategory"""
         item = self.transaction_tree.selection()
         if not item:
@@ -322,6 +336,7 @@ class InputTab:
             pass
     
     def _show_edit_dialog(self, item_id, transaction):
+        self.logger.debug("Entered")
         """Show dialog to edit transaction"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Edit Transaction")
@@ -379,11 +394,13 @@ class InputTab:
         
         # Update category/subcategory options when type changes
         def update_category_options(event):
+            self.logger.debug("Entered")
             category_combo.config(values=self.data_manager.get_categories(type_combo.get()))
             category_combo.set('')
             subcategory_combo.set('')
         
         def update_subcategory_options(event):
+            self.logger.debug("Entered")
             subcategory_combo.config(values=self.data_manager.get_subcategories(type_combo.get(), category_combo.get()))
             subcategory_combo.set('')
         
@@ -399,6 +416,7 @@ class InputTab:
         original_description = transaction.loc[0, 'description']
 
         def save_edit():
+            self.logger.debug("Entered")
             new_date = date_var.get().strip()
             new_type = type_var.get()
             new_category = category_var.get().strip()
@@ -448,6 +466,7 @@ class InputTab:
         dialog.geometry(f"+{x}+{y}")
     
     def update_categories(self, event=None):
+        self.logger.debug("Entered")
         """Update category dropdown based on transaction type"""
         transaction_type = self.type_var.get()
         
@@ -464,6 +483,7 @@ class InputTab:
         self.subcategory_combo['values'] = []
     
     def update_subcategories(self, event=None):
+        self.logger.debug("Entered")
         """Update subcategory dropdown based on category"""
         category = self.category_var.get()
         transaction_type = self.type_var.get()
@@ -477,6 +497,7 @@ class InputTab:
         self.subcategory_var.set("")
     
     def add_transaction(self):
+        self.logger.debug("Entered")
         """Add a new transaction"""
         try:
             # Validate inputs
@@ -517,6 +538,7 @@ class InputTab:
             messagebox.showerror("Error", f"An error occurred: {str(e)}")
     
     def clear_form(self):
+        self.logger.debug("Entered")
         """Clear the input form"""
         self.date_var.set(datetime.now().strftime("%Y-%m-%d"))
         self.type_var.set("")
@@ -526,6 +548,7 @@ class InputTab:
         self.description_var.set("")
     
     def delete_transaction(self):
+        self.logger.debug("Entered")
         """Delete selected transaction"""
         selected = self.transaction_tree.selection()
         if not selected:
@@ -564,6 +587,7 @@ class InputTab:
                 messagebox.showerror("Error", f"Error deleting transaction: {str(e)}")
     
     def update_display(self):
+        self.logger.debug("Entered")
         """Update the transaction list display with filters applied"""
         # Clear existing items
         for item in self.transaction_tree.get_children():

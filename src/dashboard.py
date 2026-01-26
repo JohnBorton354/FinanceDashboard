@@ -70,6 +70,7 @@ class FinanceDashboard:
         self.root.geometry("1280x960")
         
         self.logger = Logger.get_instance()
+        self.logger.debug("Entered")
         # Set seaborn style
         sns.set_style("darkgrid")
         sns.set_palette("husl")
@@ -109,6 +110,7 @@ class FinanceDashboard:
         self.sidebook.select(0)
     
     def refresh_all_tabs(self):
+        self.logger.debug("Entered")
         """Refresh all tabs with updated data"""
         # Refresh each tab individually to prevent one failure from stopping others
         try:

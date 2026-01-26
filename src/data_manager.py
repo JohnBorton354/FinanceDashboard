@@ -33,6 +33,7 @@ class DataManager:
     def __init__(self, db_file: str = "finance_data.db"):
         self.db_file = db_file
         self.logger = Logger.get_instance()
+        self.logger.debug("Entered")
         self.init_database()
     
     @contextmanager
@@ -50,6 +51,7 @@ class DataManager:
             conn.close()
     
     def init_database(self):
+        self.logger.debug("Entered")
         """Initialize database schema with all tables"""
         with self.get_connection() as conn:
             cursor = conn.cursor()
@@ -181,6 +183,7 @@ class DataManager:
             self._add_date_columns_to_assets(conn)
 
     def _populate_default_transaction_types(self, conn):
+        self.logger.debug("Entered")
         """Populate transaction_types table with all possible combinations"""
         cursor = conn.cursor()
 
@@ -273,6 +276,7 @@ class DataManager:
         res = cursor.fetchall()
 
     def _add_date_columns_to_assets(self, conn):
+        self.logger.debug("Entered")
         """Add date columns to asset/liability tables if they don't exist"""
         cursor = conn.cursor()
 
@@ -304,6 +308,7 @@ class DataManager:
 
     def get_or_create_transaction_type(self, description: str, type: str, 
                                        category: str, subcategory: str = None) -> int:
+        self.logger.debug("Entered")
         """
         Get existing transaction type ID or create new one.
         Returns the transaction_type_id.
@@ -348,6 +353,7 @@ class DataManager:
     def add_transaction(self, date: str, amount: float, description: str, 
                        type: str, category: str, subcategory: str = None, 
                        notes: str = None) -> bool:
+        self.logger.debug("Entered")
         """Add a new transaction"""
         try:
             # Validate inputs
@@ -386,6 +392,7 @@ class DataManager:
             return False
     
     def delete_transaction(self, transaction_id: int) -> bool:
+        self.logger.debug("Entered")
         """Delete a transaction by ID"""
         try:
             with self.get_connection() as conn:
@@ -397,6 +404,7 @@ class DataManager:
             return False
     
     def delete_all_transactions(self) -> bool:
+        self.logger.debug("Entered")
         """Delete all transactions (but keep transaction types)"""
         try:
             with self.get_connection() as conn:
@@ -411,6 +419,7 @@ class DataManager:
                           amount: float = None, description: str = None,
                           type: str = None, category: str = None, 
                           subcategory: str = None, notes: str = None) -> bool:
+        self.logger.debug("Entered")
         """Update an existing transaction"""
         try:
             with self.get_connection() as conn:
@@ -473,6 +482,7 @@ class DataManager:
         Update all transactions with matching description to have new type/category/subcategory.
         Returns the number of transactions updated.
         """
+        self.logger.debug("Entered")
         try:
             # Get or create the new transaction type
             new_type_id = self.get_or_create_transaction_type(
@@ -500,6 +510,7 @@ class DataManager:
             return 0
     
     def filter_by_date_range(self, date_range: str) -> Tuple[Optional[str], Optional[str]]:
+        self.logger.debug("Entered")
         """
         Calculate start and end dates based on date range string.
         
@@ -537,6 +548,7 @@ class DataManager:
     
 
     def get_transaction(self, date, details, amount):
+        self.logger.debug("Entered")
         """Get transactions as pandas DataFrame with date filtering"""
         try:
             with self.get_connection() as conn:
@@ -565,6 +577,7 @@ class DataManager:
 
 
     def get_transactions_df(self, date_range: str = "All Time") -> pd.DataFrame:
+        self.logger.debug("Entered")
         """Get transactions as pandas DataFrame with date filtering"""
         try:
             with self.get_connection() as conn:
@@ -599,6 +612,7 @@ class DataManager:
             return pd.DataFrame()
     
     def get_transaction_types_df(self) -> pd.DataFrame:
+        self.logger.debug("Entered")
         """Get all transaction types as DataFrame"""
         try:
             with self.get_connection() as conn:
@@ -611,6 +625,7 @@ class DataManager:
             return pd.DataFrame()
     
     def get_financial_summary(self, date_range: str = "All Time") -> Dict:
+        self.logger.debug("Entered")
         """Calculate financial summary statistics"""
         df = self.get_transactions_df(date_range)
         
@@ -660,6 +675,7 @@ class DataManager:
     
     def get_category_breakdown(self, transaction_type: str, 
                               date_range: str = "All Time") -> pd.Series:
+        self.logger.debug("Entered")
         """Get category breakdown for specific transaction type"""
         if transaction_type not in VALID_TRANSACTION_TYPES:
             self.logger.error(f"Invalid transaction type: {transaction_type}")
@@ -677,6 +693,7 @@ class DataManager:
         return filtered_df.groupby('category')['amount'].sum().sort_values(ascending=False)
     
     def get_savings_breakdown(self, date_range: str = "All Time") -> Dict:
+        self.logger.debug("Entered")
         """Get detailed breakdown of retirement/savings by category"""
         df = self.get_transactions_df(date_range)
         
@@ -693,6 +710,7 @@ class DataManager:
         return breakdown
     
     def import_transactions(self, transactions: List[Dict]) -> Tuple[int, int]:
+        self.logger.debug("Entered")
         """
         Import multiple transactions.
         Returns (success_count, failure_count)
@@ -724,6 +742,7 @@ class DataManager:
         return success_count, failure_count
     
     def learn_from_existing_data(self):
+        self.logger.debug("Entered")
         """
         Deprecated: This method is no longer needed as we use transaction_types table.
         Kept for backward compatibility but does nothing.
@@ -731,6 +750,7 @@ class DataManager:
         pass
 
     def predict_transaction_type(self, description: str, transaction_type: str = None) -> Optional[Dict]:
+        self.logger.debug("Entered")
         """
         Predict transaction type details based on description matching.
 
@@ -787,6 +807,7 @@ class DataManager:
         return None
 
     def search_transaction_types(self, search_term: str, transaction_type: str = None, limit: int = 10) -> List[Dict]:
+        self.logger.debug("Entered")
         """
         Search for transaction types by description.
 
@@ -843,6 +864,7 @@ class DataManager:
             return []
 
     def get_categories(self, type: str) -> List[str]:
+        self.logger.debug("Entered")
         """Get all unique categories for a given transaction type from the database"""
         try:
             with self.get_connection() as conn:
@@ -860,6 +882,7 @@ class DataManager:
             return []
     
     def get_subcategories(self, type: str, category: str) -> List[str]:
+        self.logger.debug("Entered")
         """Get all unique subcategories for a given type and category from the database"""
         try:
             with self.get_connection() as conn:
@@ -884,6 +907,8 @@ class DataManager:
     def add_possession(self, name: str, category: str, purchase_date: str = None,
                       purchase_price: float = 0, current_value: float = 0,
                       notes: str = None) -> Optional[int]:
+        
+        self.logger.debug("Entered")
         """Add a new possession"""
         try:
             with self.get_connection() as conn:
@@ -901,6 +926,7 @@ class DataManager:
     def update_possession(self, possession_id: int, name: str = None, category: str = None,
                          purchase_date: str = None, purchase_price: float = None,
                          current_value: float = None, notes: str = None) -> bool:
+        self.logger.debug("Entered")
         """Update an existing possession"""
         try:
             with self.get_connection() as conn:
@@ -934,6 +960,7 @@ class DataManager:
             return False
 
     def delete_possession(self, possession_id: int) -> bool:
+        self.logger.debug("Entered")
         """Delete a possession"""
         try:
             with self.get_connection() as conn:
@@ -945,6 +972,7 @@ class DataManager:
             return False
 
     def get_possessions_df(self) -> pd.DataFrame:
+        self.logger.debug("Entered")
         """Get all possessions as DataFrame"""
         try:
             with self.get_connection() as conn:
@@ -955,6 +983,7 @@ class DataManager:
             return pd.DataFrame()
 
     def get_total_possessions_value(self) -> float:
+        self.logger.debug("Entered")
         """Get total current value of all possessions"""
         try:
             with self.get_connection() as conn:
@@ -973,6 +1002,7 @@ class DataManager:
     def add_investment(self, name: str, type: str, initial_investment: float = 0,
                       current_value: float = 0, return_rate: float = 0,
                       acquisition_date: str = None, notes: str = None) -> Optional[int]:
+        self.logger.debug("Entered")
         """Add a new investment"""
         try:
             with self.get_connection() as conn:
@@ -990,6 +1020,7 @@ class DataManager:
     def update_investment(self, investment_id: int, name: str = None, type: str = None,
                          initial_investment: float = None, current_value: float = None,
                          return_rate: float = None, acquisition_date: str = None, notes: str = None) -> bool:
+        self.logger.debug("Entered")
         """Update an existing investment"""
         try:
             with self.get_connection() as conn:
@@ -1024,6 +1055,7 @@ class DataManager:
             return False
 
     def delete_investment(self, investment_id: int) -> bool:
+        self.logger.debug("Entered")
         """Delete an investment"""
         try:
             with self.get_connection() as conn:
@@ -1035,6 +1067,7 @@ class DataManager:
             return False
 
     def get_investments_df(self) -> pd.DataFrame:
+        self.logger.debug("Entered")
         """Get all investments as DataFrame"""
         try:
             with self.get_connection() as conn:
@@ -1045,6 +1078,7 @@ class DataManager:
             return pd.DataFrame()
 
     def get_total_investments_value(self) -> float:
+        self.logger.debug("Entered")
         """Get total current value of all investments"""
         try:
             with self.get_connection() as conn:
@@ -1063,6 +1097,7 @@ class DataManager:
     def add_savings_account(self, name: str, bank: str = None, balance: float = 0,
                            interest_rate: float = 0, account_type: str = None,
                            opened_date: str = None, notes: str = None) -> Optional[int]:
+        self.logger.debug("Entered")
         """Add a new savings account"""
         try:
             with self.get_connection() as conn:
@@ -1080,6 +1115,8 @@ class DataManager:
     def update_savings_account(self, account_id: int, name: str = None, bank: str = None,
                               balance: float = None, interest_rate: float = None,
                               account_type: str = None, opened_date: str = None, notes: str = None) -> bool:
+        
+        self.logger.debug("Entered")
         """Update an existing savings account"""
         try:
             with self.get_connection() as conn:
@@ -1114,6 +1151,7 @@ class DataManager:
             return False
 
     def delete_savings_account(self, account_id: int) -> bool:
+        self.logger.debug("Entered")
         """Delete a savings account"""
         try:
             with self.get_connection() as conn:
@@ -1125,6 +1163,7 @@ class DataManager:
             return False
 
     def get_savings_accounts_df(self) -> pd.DataFrame:
+        self.logger.debug("Entered")
         """Get all savings accounts as DataFrame"""
         try:
             with self.get_connection() as conn:
@@ -1135,6 +1174,7 @@ class DataManager:
             return pd.DataFrame()
 
     def get_total_savings_balance(self) -> float:
+        self.logger.debug("Entered")
         """Get total balance of all savings accounts"""
         try:
             with self.get_connection() as conn:
@@ -1153,6 +1193,7 @@ class DataManager:
     def add_loan(self, name: str, type: str, original_amount: float = 0,
                 remaining_balance: float = 0, interest_rate: float = 0,
                 monthly_payment: float = 0, origination_date: str = None, notes: str = None) -> Optional[int]:
+        self.logger.debug("Entered")
         """Add a new loan"""
         try:
             with self.get_connection() as conn:
@@ -1172,6 +1213,7 @@ class DataManager:
                    original_amount: float = None, remaining_balance: float = None,
                    interest_rate: float = None, monthly_payment: float = None,
                    origination_date: str = None, notes: str = None) -> bool:
+        self.logger.debug("Entered")
         """Update an existing loan"""
         try:
             with self.get_connection() as conn:
@@ -1208,6 +1250,7 @@ class DataManager:
             return False
 
     def delete_loan(self, loan_id: int) -> bool:
+        self.logger.debug("Entered")
         """Delete a loan"""
         try:
             with self.get_connection() as conn:
@@ -1219,6 +1262,7 @@ class DataManager:
             return False
 
     def get_loans_df(self) -> pd.DataFrame:
+        self.logger.debug("Entered")
         """Get all loans as DataFrame"""
         try:
             with self.get_connection() as conn:
@@ -1229,6 +1273,7 @@ class DataManager:
             return pd.DataFrame()
 
     def get_total_debt(self) -> float:
+        self.logger.debug("Entered")
         """Get total remaining balance of all loans"""
         try:
             with self.get_connection() as conn:
@@ -1245,6 +1290,7 @@ class DataManager:
     # ============================================================
 
     def get_net_worth(self) -> Dict:
+        self.logger.debug("Entered")
         """Calculate comprehensive net worth"""
         assets = {
             'possessions': self.get_total_possessions_value(),
@@ -1269,6 +1315,7 @@ class DataManager:
         }
 
     def get_assets_liabilities_timeline(self) -> pd.DataFrame:
+        self.logger.debug("Entered")
         """
         Get all assets and liabilities with their dates for timeline visualization.
         Returns a DataFrame with columns: date, type, amount
@@ -1325,84 +1372,11 @@ class DataManager:
             return pd.DataFrame(columns=['date', 'type', 'category', 'amount'])
 
     # ============================================================
-    # DATA MIGRATION UTILITIES
-    # ============================================================
-
-    def migrate_assets_from_json(self, filepath: str = 'assets.json') -> Dict:
-        """Migrate assets from JSON file to SQLite database"""
-        if not os.path.exists(filepath):
-            return {'success': False, 'message': 'File not found'}
-
-        try:
-            import json
-            with open(filepath, 'r') as f:
-                data = json.load(f)
-
-            counts = {'possessions': 0, 'investments': 0, 'savings': 0, 'loans': 0}
-
-            # Migrate possessions
-            for item in data.get('possessions', []):
-                if self.add_possession(
-                    name=item['name'],
-                    category=item['category'],
-                    purchase_date=item.get('purchase_date'),
-                    purchase_price=item.get('purchase_price', 0),
-                    current_value=item.get('current_value', 0),
-                    notes=item.get('notes')
-                ):
-                    counts['possessions'] += 1
-
-            # Migrate investments
-            for item in data.get('investments', []):
-                if self.add_investment(
-                    name=item['name'],
-                    type=item['type'],
-                    initial_investment=item.get('initial_investment', 0),
-                    current_value=item.get('current_value', 0),
-                    return_rate=item.get('return_rate', 0),
-                    notes=item.get('notes')
-                ):
-                    counts['investments'] += 1
-
-            # Migrate savings
-            for item in data.get('savings', []):
-                if self.add_savings_account(
-                    name=item['name'],
-                    bank=item.get('bank'),
-                    balance=item.get('balance', 0),
-                    interest_rate=item.get('interest_rate', 0),
-                    account_type=item.get('type'),
-                    notes=item.get('notes')
-                ):
-                    counts['savings'] += 1
-
-            # Migrate loans
-            for item in data.get('loans', []):
-                if self.add_loan(
-                    name=item['name'],
-                    type=item['type'],
-                    original_amount=item.get('original_amount', 0),
-                    remaining_balance=item.get('remaining_balance', 0),
-                    interest_rate=item.get('interest_rate', 0),
-                    monthly_payment=item.get('monthly_payment', 0),
-                    notes=item.get('notes')
-                ):
-                    counts['loans'] += 1
-
-            return {
-                'success': True,
-                'counts': counts,
-                'message': f"Migrated {sum(counts.values())} total items"
-            }
-
-        except Exception as e:
-            return {'success': False, 'message': f"Migration error: {str(e)}"}
-
-    # ============================================================
     # BUDGETS MANAGEMENT
     # ============================================================
 
     def _create_budgets_table(self, conn):
+        self.logger.debug("Entered")
         """Create budgets table if it doesn't exist"""
         cursor = conn.cursor()
         cursor.execute('''
@@ -1419,6 +1393,7 @@ class DataManager:
         conn.commit()
 
     def get_budgets(self, period_type: str = 'monthly') -> List[Dict]:
+        self.logger.debug("Entered")
         """Get all budgets for a specific period type"""
         if period_type not in ['monthly', 'yearly']:
             raise ValueError("period_type must be 'monthly' or 'yearly'")
@@ -1444,6 +1419,7 @@ class DataManager:
             return []
 
     def set_budget(self, category: str, amount: float, period_type: str = 'monthly') -> bool:
+        self.logger.debug("Entered")
         """Set or update a budget for a category"""
         if period_type not in ['monthly', 'yearly']:
             raise ValueError("period_type must be 'monthly' or 'yearly'")
@@ -1467,6 +1443,7 @@ class DataManager:
             return False
 
     def delete_budget(self, category: str, period_type: str = 'monthly') -> bool:
+        self.logger.debug("Entered")
         """Delete a budget for a category"""
         try:
             with self.get_connection() as conn:

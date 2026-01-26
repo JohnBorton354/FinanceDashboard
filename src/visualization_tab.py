@@ -21,7 +21,7 @@ class VisualizationTab:
         self.selected_category = None
         self.refresh_callback = refresh_callback
         self.logger = Logger.get_instance()
-
+        self.logger.debug("Entered")
         # Main frame
         self.frame = ttk.Frame(self.notebook)
         self.notebook.add(self.frame, text="Visualization")
@@ -37,6 +37,7 @@ class VisualizationTab:
 
     # ---------------- UI CONTROLS ---------------- #
     def _create_controls(self):
+        self.logger.debug("Entered")
         ctrl_frame = ttk.Frame(self.frame)
         ctrl_frame.pack(fill='x', padx=10, pady=5)
 
@@ -77,6 +78,7 @@ class VisualizationTab:
                    command=self.export_pdf).pack(side=tk.LEFT, padx=5)
     
     def _open_calendar(self, date_type):
+        self.logger.debug("Entered")
         """Open a calendar dialog for date selection"""
 
         # Create calendar window
@@ -117,6 +119,7 @@ class VisualizationTab:
             return
 
         def select_date():
+            self.logger.debug("Entered")
             try:
                 # Get date and format it properly
                 selected_date = cal.get_date()
@@ -150,6 +153,7 @@ class VisualizationTab:
                 messagebox.showerror("Error", f"Error selecting date: {str(e)}")
 
         def cancel():
+            self.logger.debug("Entered")
             cal_window.destroy()
 
         # Add buttons
@@ -175,10 +179,12 @@ class VisualizationTab:
             pass
 
     def _refresh_category_menus(self, df):
+        self.logger.debug("Entered")
         """No longer needed - removed category/subcategory filters"""
         pass
     
     def _apply_date_preset(self, selection):
+        self.logger.debug("Entered")
         """Apply quick date range presets"""
         today = pd.Timestamp.today()
         
@@ -218,6 +224,7 @@ class VisualizationTab:
 
     # ---------------- VISUALIZATION TABS ---------------- #
     def _create_visualization_tabs(self):
+        self.logger.debug("Entered")
         self.viz_notebook = ttk.Notebook(self.frame)
         self.viz_notebook.pack(fill='both', expand=True, padx=10, pady=5)
         style = ttk.Style()
@@ -250,6 +257,7 @@ class VisualizationTab:
 
     # ---------------- UPDATE ---------------- #
     def update_all_visualizations(self):
+        self.logger.debug("Entered")
         df = self._get_filtered_data()
         if df.empty:
             self._clear_charts()
@@ -266,6 +274,7 @@ class VisualizationTab:
         self.sankey_canvas.draw()
 
     def _get_filtered_data(self):
+        self.logger.debug("Entered")
         df = self.transaction_manager.get_transactions_df()
         if df.empty:
             return df
@@ -291,6 +300,7 @@ class VisualizationTab:
 
     # ---------------- CATEGORIES (INTERACTIVE) ---------------- #
     def _update_categories(self, df):
+        self.logger.debug("Entered")
         self.ax_donut.clear()
         self.ax_subcategory.clear()
         self.ax_subcategory_trend.clear()
@@ -467,6 +477,8 @@ class VisualizationTab:
                           bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
 
     def _update_subcategory_trend(self, category_expenses):
+        self.logger.debug("Entered")
+
         """Create a rolling average trend chart for subcategories of the selected category"""
         self.ax_subcategory_trend.clear()
         self.ax_subcategory_trend.set_facecolor("#1e1e1e")
@@ -577,6 +589,7 @@ class VisualizationTab:
 # ============================================================
 
     def _update_sankey(self, df):
+        self.logger.debug("Entered")
         """Updated Sankey: Sum of savings in layer 2, breakdown in layer 3"""
         self.ax_sankey.clear()
 
@@ -599,6 +612,7 @@ class VisualizationTab:
         net_savings = total_income - total_expense - total_savings
 
         def aggregate_small_categories(data, total, threshold=0.05):
+            self.logger.debug("Entered")
             """Combine categories less than threshold into 'Other'"""
             if total == 0 or data.empty:
                 return data
@@ -639,6 +653,7 @@ class VisualizationTab:
         allocation_layer = allocation_layer[allocation_layer >= 0].sort_values(ascending=True)
 
         def get_font_size(height):
+            self.logger.debug("Entered")
             """Dynamic font sizing based on box height"""
             
             if height < 0.1:
@@ -651,6 +666,7 @@ class VisualizationTab:
                 return 14
 
         def create_node_positions(data, total, evener=0.06, buffer=0.025):
+            self.logger.debug("Entered")
             """Calculate normalized heights and positions for nodes"""
             heights = (data / total + evener)
             heights = heights / heights.sum() * (0.85 - (buffer * (len(heights)-1)))
@@ -666,6 +682,7 @@ class VisualizationTab:
             return heights, positions
 
         def draw_flow(x_start, y_start, h_start, x_end, y_end, h_end, color, alpha=0.2):
+            self.logger.debug("Entered")
             """Draw a curved flow between two nodes"""
             y_start_top = y_start + h_start * 0.4
             y_start_bot = y_start - h_start * 0.4
@@ -999,6 +1016,7 @@ class VisualizationTab:
 
     # ---------------- UTILITIES ---------------- #
     def _clear_charts(self):
+        self.logger.debug("Entered")
         for ax in [self.ax_donut, self.ax_subcategory, self.ax_subcategory_trend, self.ax_sankey]:
             ax.clear()
             ax.set_facecolor("#1e1e1e")
@@ -1008,6 +1026,7 @@ class VisualizationTab:
         self.sankey_canvas.draw()
 
     def export_pdf(self):
+        self.logger.debug("Entered")
         df = self._get_filtered_data()
         if df.empty:
             messagebox.showinfo("No Data", "No transactions to export.")

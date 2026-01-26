@@ -20,7 +20,8 @@ class AnalysisTab:
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
         self.logger = Logger.get_instance()
-        
+        self.logger.debug("Entered")
+
         # Create the tab frame
         self.frame = ttk.Frame(parent_notebook)
         parent_notebook.add(self.frame, text="Analysis")
@@ -44,6 +45,7 @@ class AnalysisTab:
         self.update_display()
     
     def create_controls(self):
+        self.logger.debug("Entered")
         """Create analysis controls"""
         control_frame = ttk.LabelFrame(self.frame, text="Analysis Filters", padding="10")
         control_frame.pack(fill='x', padx=10, pady=5)
@@ -96,6 +98,7 @@ class AnalysisTab:
                   command=self.update_display).pack(side='top', pady=2)
     
     def create_summary_section(self):
+        self.logger.debug("Entered")
         """Create financial summary section"""
         summary_frame = ttk.LabelFrame(self.frame, text="Financial Summary", padding="10")
         summary_frame.pack(fill='x', padx=10, pady=5)
@@ -121,6 +124,7 @@ class AnalysisTab:
             self.summary_labels[key].grid(row=row, column=col+1, sticky='w', padx=(10, 30))
     
     def create_breakdown_section(self):
+        self.logger.debug("Entered")
         """Create category breakdown section"""
         breakdown_frame = ttk.LabelFrame(self.frame, text="Category Breakdown", padding="10")
         breakdown_frame.pack(fill='both', expand=True, padx=10, pady=5)
@@ -175,6 +179,7 @@ class AnalysisTab:
         expense_scrollbar.pack(side='right', fill='y')
     
     def _initialize_filters(self):
+        self.logger.debug("Entered")
         """Initialize filter dropdowns with available options"""
         try:
             df = self.data_manager.get_transactions_df()
@@ -188,6 +193,7 @@ class AnalysisTab:
             self.logger.error(f"Error initializing filters: {e}")
     
     def _update_category_filter(self):
+        self.logger.debug("Entered")
         """Update category filter based on transaction type"""
         try:
             df = self.data_manager.get_transactions_df()
@@ -211,6 +217,7 @@ class AnalysisTab:
             self.logger.error(f"Error updating category filter: {e}")
     
     def _update_subcategory_filter(self):
+        self.logger.debug("Entered")
         """Update subcategory filter based on category"""
         try:
             df = self.data_manager.get_transactions_df()
@@ -240,6 +247,7 @@ class AnalysisTab:
             self.logger.error(f"Error updating subcategory filter: {e}")
     
     def reset_filters(self):
+        self.logger.debug("Entered")
         """Reset all filters to default values"""
         self.date_range_var.set("All Time")
         self.type_filter_var.set("All")
@@ -248,6 +256,7 @@ class AnalysisTab:
         self._update_category_filter()
     
     def _apply_filters(self, df):
+        self.logger.debug("Entered")
         """Apply all current filters to the dataframe"""
         if df.empty:
             return df
@@ -272,6 +281,7 @@ class AnalysisTab:
         return filtered_df
     
     def update_display(self):
+        self.logger.debug("Entered")
         """Update the analysis display"""
         try:
             # Get and filter data
@@ -298,6 +308,7 @@ class AnalysisTab:
             self._clear_display()
     
     def _clear_display(self):
+        self.logger.debug("Entered")
         """Clear all displays when no data"""
         # Clear summary
         for key in self.summary_labels:
@@ -312,6 +323,7 @@ class AnalysisTab:
                 tree.delete(item)
     
     def _update_summary(self, df: pd.DataFrame):
+        self.logger.debug("Entered")
         """Update financial summary"""
         summary = self.data_manager.get_financial_summary(df)
         
@@ -342,6 +354,7 @@ class AnalysisTab:
             text=f"{savings_rate:.1f}%", foreground=rate_color)
     
     def _update_detailed_breakdown(self, df: pd.DataFrame, transaction_type: str, tree: ttk.Treeview):
+        self.logger.debug("Entered")
         """Update detailed breakdown showing categories with expandable subcategories"""
         # Clear existing items
         for item in tree.get_children():

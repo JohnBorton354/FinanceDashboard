@@ -13,6 +13,7 @@ class TimelineTab:
         self.transaction_manager = transaction_manager
         self.refresh_callback = refresh_callback
         self.logger = Logger.get_instance()
+        self.logger.debug("Entered")
         
         # Main frame
         self.frame = ttk.Frame(self.notebook)
@@ -28,6 +29,7 @@ class TimelineTab:
         self._update_timeline_period_selector()
 
     def _create_controls(self):
+        self.logger.debug("Entered")
         """Create control panel for timeline view"""
         timeline_ctrl_frame = ttk.Frame(self.frame)
         timeline_ctrl_frame.pack(fill='x', padx=10, pady=5)
@@ -47,6 +49,7 @@ class TimelineTab:
         self.timeline_period_menu.pack(side=tk.LEFT, padx=5)
 
     def _create_timeline_content(self):
+        self.logger.debug("Entered")
         """Create the timeline content area with table and chart"""
         # Create paned window for table and chart
         timeline_paned = ttk.PanedWindow(self.frame, orient=tk.VERTICAL)
@@ -83,6 +86,7 @@ class TimelineTab:
         self.timeline_fig.canvas.mpl_connect('motion_notify_event', self._on_hover)
 
     def _update_timeline_period_selector(self):
+        self.logger.debug("Entered")
         """Update the period selector options based on view mode"""
         df = self.transaction_manager.get_transactions_df()
 
@@ -125,11 +129,13 @@ class TimelineTab:
             self.timeline_period_var.set("No data")
 
     def _on_period_selected(self, value):
+        self.logger.debug("Entered")
         """Handle period selection change"""
         self.timeline_period_var.set(value)
         self._update_timeline()
 
     def _update_timeline(self):
+        self.logger.debug("Entered")
         """Update the timeline breakdown table and chart"""
         df = self.transaction_manager.get_transactions_df()
 
@@ -175,6 +181,7 @@ class TimelineTab:
             self._update_timeline_yearly(df_filtered)
 
     def _update_timeline_monthly(self, df):
+        self.logger.debug("Entered")
         """Update timeline for monthly view (week-by-week breakdown)"""
         # Clear existing data
         self.timeline_tree.delete(*self.timeline_tree.get_children())
@@ -260,6 +267,7 @@ class TimelineTab:
         self._create_stacked_bar_chart(week_labels, chart_data, "Weekly Breakdown", subcategory_data)
 
     def _update_timeline_yearly(self, df):
+        self.logger.debug("Entered")
         """Update timeline for yearly view (month-by-month breakdown)"""
         # Clear existing data
         self.timeline_tree.delete(*self.timeline_tree.get_children())
@@ -333,6 +341,7 @@ class TimelineTab:
         self._create_stacked_bar_chart(month_labels, chart_data, "Monthly Breakdown", subcategory_data)
 
     def _create_stacked_bar_chart(self, labels, data, title, subcategory_data=None):
+        self.logger.debug("Entered")
         """Create a stacked bar chart from the provided data"""
         self.ax_timeline.clear()
 
@@ -413,6 +422,7 @@ class TimelineTab:
         self.timeline_canvas.draw()
 
     def _clear_timeline(self):
+        self.logger.debug("Entered")
         """Clear timeline tab when no data is available"""
         self.timeline_tree.delete(*self.timeline_tree.get_children())
         self.ax_timeline.clear()
@@ -422,6 +432,7 @@ class TimelineTab:
         self.timeline_canvas.draw()
 
     def _on_hover(self, event):
+        self.logger.debug("Entered")
         """Handle hover event to display tooltips on bar segments"""
         if event.inaxes != self.ax_timeline:
             if self.annotation:
@@ -472,5 +483,6 @@ class TimelineTab:
             self.timeline_canvas.draw_idle()
 
     def update_timeline(self):
+        self.logger.debug("Entered")
         """Public method to refresh timeline data"""
         self._update_timeline_period_selector()

@@ -24,6 +24,7 @@ class AssetTab:
         self.notebook.add(self.frame, text="Manage Assets")
         
         self.logger = Logger.get_instance()
+        self.logger.debug("Entered")
         # Create interface
         self._create_layout()
         
@@ -31,6 +32,7 @@ class AssetTab:
         self.update_display()
     
     def _create_layout(self):
+        self.logger.debug("Entered")
         """Create the main layout"""
         # Top summary frame
         summary_frame = ttk.LabelFrame(self.frame, text="Asset Summary", padding=10)
@@ -63,6 +65,7 @@ class AssetTab:
         self._create_calculator_tab()
     
     def _create_possessions_tab(self):
+        self.logger.debug("Entered")
         """Create possessions management tab"""
         frame = ttk.Frame(self.asset_notebook)
         self.asset_notebook.add(frame, text="Possessions")
@@ -103,6 +106,7 @@ class AssetTab:
         scrollbar.pack(side='right', fill='y', padx=(0, 10), pady=5)
     
     def _create_investments_tab(self):
+        self.logger.debug("Entered")
         """Create investments management tab"""
         frame = ttk.Frame(self.asset_notebook)
         self.asset_notebook.add(frame, text="Investments")
@@ -145,6 +149,7 @@ class AssetTab:
         scrollbar.pack(side='right', fill='y', padx=(0, 10), pady=5)
     
     def _create_savings_tab(self):
+        self.logger.debug("Entered")
         """Create savings accounts management tab"""
         frame = ttk.Frame(self.asset_notebook)
         self.asset_notebook.add(frame, text="Savings")
@@ -187,6 +192,7 @@ class AssetTab:
         scrollbar.pack(side='right', fill='y', padx=(0, 10), pady=5)
     
     def _create_loans_tab(self):
+        self.logger.debug("Entered")
         """Create loans/debt management tab"""
         frame = ttk.Frame(self.asset_notebook)
         self.asset_notebook.add(frame, text="Loans/Debt")
@@ -232,6 +238,7 @@ class AssetTab:
         scrollbar.pack(side='right', fill='y', padx=(0, 10), pady=5)
     
     def _create_calculator_tab(self):
+        self.logger.debug("Entered")
         """Create interest/amortization calculator tab"""
         frame = ttk.Frame(self.asset_notebook)
         self.asset_notebook.add(frame, text="Calculator")
@@ -296,6 +303,7 @@ class AssetTab:
         self.calc_canvas.get_tk_widget().pack(fill='both', expand=True)
     
     def _calculate(self):
+        self.logger.debug("Entered")
         """Perform financial calculations"""
         try:
             principal = float(self.calc_principal.get())
@@ -317,6 +325,7 @@ class AssetTab:
             messagebox.showerror("Calculation Error", f"Error in calculation: {str(e)}")
     
     def _calculate_loan_amortization(self, principal, monthly_rate, months, payment):
+        self.logger.debug("Entered")
         """Calculate loan amortization schedule"""
         self.calc_ax.clear()
         self.calc_ax.set_facecolor("#1e1e1e")
@@ -385,6 +394,7 @@ Payoff Time: {len(principal_paid)-1} months ({(len(principal_paid)-1)/12:.1f} ye
         self.calc_results_text.insert(1.0, results)
     
     def _calculate_investment_growth(self, principal, monthly_rate, months, monthly_contribution):
+        self.logger.debug("Entered")
         """Calculate investment growth with compound interest"""
         self.calc_ax.clear()
         self.calc_ax.set_facecolor("#1e1e1e")
@@ -443,6 +453,7 @@ Return on Investment: {roi:.2f}%"""
         self.calc_results_text.insert(1.0, results)
     
     def _calculate_savings_growth(self, principal, monthly_rate, months, monthly_deposit):
+        self.logger.debug("Entered")
         """Calculate savings growth (similar to investment but typically lower rates)"""
         self._calculate_investment_growth(principal, monthly_rate, months, monthly_deposit)
         
@@ -451,6 +462,7 @@ Return on Investment: {roi:.2f}%"""
         self.calc_canvas.draw()
     
     def _add_possession(self):
+        self.logger.debug("Entered")
         """Add new possession dialog"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Add Possession")
@@ -488,6 +500,7 @@ Return on Investment: {roi:.2f}%"""
         notes_text.grid(row=5, column=1, padx=5, pady=5)
         
         def save():
+            self.logger.debug("Entered")
             result = self.data_manager.add_possession(
                 name=name_entry.get(),
                 category=category_var.get(),
@@ -506,6 +519,7 @@ Return on Investment: {roi:.2f}%"""
         ttk.Button(dialog, text="Save", command=save).grid(row=6, column=0, columnspan=2, pady=10)
     
     def _add_investment(self):
+        self.logger.debug("Entered")
         """Add new investment dialog"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Add Investment")
@@ -547,6 +561,7 @@ Return on Investment: {roi:.2f}%"""
         notes_text.grid(row=6, column=1, padx=5, pady=5)
 
         def save():
+            self.logger.debug("Entered")
             result = self.data_manager.add_investment(
                 name=name_entry.get(),
                 type=type_var.get(),
@@ -566,6 +581,7 @@ Return on Investment: {roi:.2f}%"""
         ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
     
     def _add_savings(self):
+        self.logger.debug("Entered")
         """Add new savings account dialog"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Add Savings Account")
@@ -607,6 +623,7 @@ Return on Investment: {roi:.2f}%"""
         notes_text.grid(row=6, column=1, padx=5, pady=5)
 
         def save():
+            self.logger.debug("Entered")
             result = self.data_manager.add_savings_account(
                 name=name_entry.get(),
                 bank=bank_entry.get(),
@@ -626,6 +643,7 @@ Return on Investment: {roi:.2f}%"""
         ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
     
     def _add_loan(self):
+        self.logger.debug("Entered")
         """Add new loan dialog"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Add Loan")
@@ -671,6 +689,7 @@ Return on Investment: {roi:.2f}%"""
         notes_text.grid(row=7, column=1, padx=5, pady=5)
 
         def save():
+            self.logger.debug("Entered")
             result = self.data_manager.add_loan(
                 name=name_entry.get(),
                 type=type_var.get(),
@@ -691,6 +710,7 @@ Return on Investment: {roi:.2f}%"""
         ttk.Button(dialog, text="Save", command=save).grid(row=8, column=0, columnspan=2, pady=10)
     
     def _edit_asset(self, asset_type):
+        self.logger.debug("Entered")
         """Edit selected asset"""
         tree_map = {
             'possessions': (self.possessions_tree, self._edit_possession),
@@ -719,6 +739,7 @@ Return on Investment: {roi:.2f}%"""
             messagebox.showerror("Error", "Could not retrieve item ID")
     
     def _delete_asset(self, asset_type):
+        self.logger.debug("Entered")
         """Delete selected asset"""
         tree_map = {
             'possessions': (self.possessions_tree, self.data_manager.delete_possession),
@@ -750,6 +771,7 @@ Return on Investment: {roi:.2f}%"""
             messagebox.showerror("Error", "Failed to delete item")
 
     def _edit_possession(self, possession_id):
+        self.logger.debug("Entered")
         """Edit possession dialog"""
         # Get current data
         df = self.data_manager.get_possessions_df()
@@ -800,6 +822,7 @@ Return on Investment: {roi:.2f}%"""
         notes_text.insert(1.0, current['notes'] or '')
 
         def save():
+            self.logger.debug("Entered")
             result = self.data_manager.update_possession(
                 possession_id=possession_id,
                 name=name_entry.get(),
@@ -819,6 +842,7 @@ Return on Investment: {roi:.2f}%"""
         ttk.Button(dialog, text="Save", command=save).grid(row=6, column=0, columnspan=2, pady=10)
 
     def _edit_investment(self, investment_id):
+        self.logger.debug("Entered")
         """Edit investment dialog"""
         # Get current data
         df = self.data_manager.get_investments_df()
@@ -874,6 +898,7 @@ Return on Investment: {roi:.2f}%"""
         notes_text.insert(1.0, current['notes'] or '')
 
         def save():
+            self.logger.debug("Entered")
             result = self.data_manager.update_investment(
                 investment_id=investment_id,
                 name=name_entry.get(),
@@ -894,6 +919,7 @@ Return on Investment: {roi:.2f}%"""
         ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
 
     def _edit_savings(self, account_id):
+        self.logger.debug("Entered")
         """Edit savings account dialog"""
         # Get current data
         df = self.data_manager.get_savings_accounts_df()
@@ -949,6 +975,7 @@ Return on Investment: {roi:.2f}%"""
         notes_text.insert(1.0, current['notes'] or '')
 
         def save():
+            self.logger.debug("Entered")
             result = self.data_manager.update_savings_account(
                 account_id=account_id,
                 name=name_entry.get(),
@@ -969,6 +996,7 @@ Return on Investment: {roi:.2f}%"""
         ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
 
     def _edit_loan(self, loan_id):
+        self.logger.debug("Entered")
         """Edit loan dialog"""
         # Get current data
         df = self.data_manager.get_loans_df()
@@ -1029,6 +1057,7 @@ Return on Investment: {roi:.2f}%"""
         notes_text.insert(1.0, current['notes'] or '')
 
         def save():
+            self.logger.debug("Entered")
             result = self.data_manager.update_loan(
                 loan_id=loan_id,
                 name=name_entry.get(),
@@ -1050,6 +1079,7 @@ Return on Investment: {roi:.2f}%"""
         ttk.Button(dialog, text="Save", command=save).grid(row=8, column=0, columnspan=2, pady=10)
 
     def update_display(self):
+        self.logger.debug("Entered")
         """Update all displays"""
         # Update summary using net worth calculation
         net_worth_data = self.data_manager.get_net_worth()

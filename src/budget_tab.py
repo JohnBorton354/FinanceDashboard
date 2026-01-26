@@ -22,7 +22,8 @@ class BudgetTab:
         self.notebook = notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
-
+        self.logger = Logger.get_instance()
+        self.logger.debug("Entered")
         # Main frame
         self.frame = ttk.Frame(self.notebook)
         self.notebook.add(self.frame, text="Budget")
@@ -34,7 +35,7 @@ class BudgetTab:
         # Track if we've done the initial budget check
         self._initial_budget_check_done = False
 
-        self.logger = Logger.get_instance()
+
         # Create controls
         self._create_controls()
 
@@ -49,6 +50,7 @@ class BudgetTab:
         self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
 
     def _create_controls(self):
+        self.logger.debug("Entered")
         """Create control buttons and selectors"""
         # Top control frame for period type and action buttons
         top_control_frame = ttk.Frame(self.frame)
@@ -73,6 +75,7 @@ class BudgetTab:
         self.period_button_frame.pack(fill='x', padx=10, pady=5)
 
     def _create_content(self):
+        self.logger.debug("Entered")
         """Create main content area"""
         # Create paned window for table and chart
         paned = ttk.PanedWindow(self.frame, orient='vertical')
@@ -125,6 +128,7 @@ class BudgetTab:
         self.canvas.get_tk_widget().pack(fill='both', expand=True)
 
     def _on_period_type_changed(self):
+        self.logger.debug("Entered")
         """Handle period type change"""
         # Update the button text based on selected period type
         period_type = self.period_type_var.get()
@@ -137,6 +141,7 @@ class BudgetTab:
         self.update_display()
 
     def _update_period_selector(self):
+        self.logger.debug("Entered")
         """Update period selector buttons based on period type"""
         # Clear existing buttons
         for widget in self.period_button_frame.winfo_children():
@@ -270,6 +275,7 @@ class BudgetTab:
             self._highlight_selected_button()
 
     def _calculate_period_budget_status(self, period, period_type, monthly_budget_dict, annual_budget_dict, df):
+        self.logger.debug("Entered")
         """Calculate overall budget status for a period"""
         # Build effective budgets based on period type
         effective_budgets = []
@@ -336,12 +342,14 @@ class BudgetTab:
         return worst_status
 
     def _select_period(self, period):
+        self.logger.debug("Entered")
         """Handle period button click"""
         self.period_var.set(period)
         self._highlight_selected_button()
         self.update_display()
 
     def _highlight_selected_button(self):
+        self.logger.debug("Entered")
         """Highlight the currently selected period button"""
         if not hasattr(self, 'period_buttons'):
             return
@@ -373,6 +381,7 @@ class BudgetTab:
                 btn.configure(relief='sunken', borderwidth=4, bg='#32A032')
 
     def _on_tab_changed(self, event):
+        self.logger.debug("Entered")
         """Handle notebook tab change - check for initial budget setup"""
         # Check if the budget tab is now selected
         try:
@@ -386,6 +395,7 @@ class BudgetTab:
             pass
 
     def _check_initial_budget_setup(self):
+        self.logger.debug("Entered")
         """Check if budgets exist and prompt user to set them if not"""
         monthly_budgets = self.data_manager.get_budgets('monthly')
         annual_budgets = self.data_manager.get_budgets('yearly')
@@ -399,6 +409,7 @@ class BudgetTab:
             self.frame.after(100, self._open_budget_dialog)
 
     def _open_budget_dialog(self):
+        self.logger.debug("Entered")
         """Open dialog to set budgets for categories"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Set Budgets")
@@ -496,6 +507,7 @@ class BudgetTab:
 
         # Save button
         def save_budgets():
+            self.logger.debug("Entered")
             for category, entry in entries.items():
                 amount_str = entry.get().strip()
                 if amount_str:
@@ -523,6 +535,7 @@ class BudgetTab:
         ttk.Button(dialog, text="Save All Budgets", command=save_budgets).pack(pady=10)
 
     def update_display(self):
+        self.logger.debug("Entered")
         """Update the budget display"""
         # Refresh period selector buttons to update colors based on new data/budgets
         self._update_period_selector()
@@ -658,6 +671,7 @@ class BudgetTab:
         self._update_chart(categories, budget_amounts, spent_amounts, percentages)
 
     def _update_chart(self, categories, budgets, spent, percentages):
+        self.logger.debug("Entered")
         """Update the budget visualization chart"""
         self.ax.clear()
         self.ax.set_facecolor("#1e1e1e")
@@ -709,6 +723,7 @@ class BudgetTab:
         self.canvas.draw()
 
     def _show_empty_state(self, message="No data available"):
+        self.logger.debug("Entered")
         """Show empty state message"""
         self.ax.clear()
         self.ax.set_facecolor("#1e1e1e")

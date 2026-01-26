@@ -92,7 +92,6 @@ def main():
         window_width = 1280
     if window_height < 100:
         window_height = 960
-    print(window_width, window_height)
     x = (screen_width - window_width) // 2
     y = (screen_height - window_height) // 2
     root.geometry(f"{window_width}x{window_height}+{x}+{y}")
