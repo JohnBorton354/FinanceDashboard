@@ -2,7 +2,7 @@
 Constants
 Contains all constant values used throughout the application.
 """
-VALID_TRANSACTION_TYPES = ['Income', 'Expense', 'Retirement/Savings']
+VALID_TRANSACTION_TYPES = ['Income', 'Expense', 'Contributions']
 
 # Transaction categories
 INCOME_CATEGORIES = [
@@ -14,7 +14,7 @@ EXPENSE_CATEGORIES = [
     "Bills & Utilities", "Healthcare", "Education", "Travel", "Pet", "Other Expenses"
 ]
 
-SAVINGS_CATEGORIES = [
+CONTRIBUTIONS_CATEGORIES = [
     "401k", "IRA", "Roth IRA", "Emergency Fund", "General Savings", "Other Savings"
 ]
 
@@ -41,13 +41,14 @@ EXPENSE_SUBCATEGORIES = {
     "Other": ["Gifts", "Donations", "Fees", "Miscellaneous"]
 }
 
-SAVINGS_SUBCATEGORIES = {
+CONTRIBUTIONS_SUBCATEGORIES = {
     "401k": ["Employee Contribution", "Employer Match", "Rollover"],
     "IRA": ["Traditional Contribution", "Rollover", "Conversion"],
     "Roth IRA": ["Contribution", "Conversion", "Rollover"],
     "Emergency Fund": ["Automatic Transfer", "Manual Deposit", "Other"],
     "General Savings": ["Regular Deposit", "Windfall", "Other"],
-    "Other Savings": ["HSA", "529 Plan", "Brokerage", "Other"]
+    "Other Savings": ["HSA", "529 Plan", "Brokerage", "Other"],
+    "Loan":["Mortgage","Auto Loan","Student Loan", "Personal Loan", "Credit Card", "Other Loan"]
 }
 
 # Date range options

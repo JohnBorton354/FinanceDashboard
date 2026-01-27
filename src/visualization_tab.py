@@ -601,8 +601,8 @@ class VisualizationTab:
         # Layer 4: Expense categories ONLY
         expense_raw = df[df["type"] == "Expense"].groupby("category")["amount"].sum().sort_values(ascending=True)
         
-        # Retirement/Savings for layers 2 & 3
-        savings_raw = df[df["type"] == "Retirement/Savings"].groupby("category")["amount"].sum().sort_values(ascending=True)
+        # Contributions for layers 2 & 3
+        savings_raw = df[df["type"] == "Contributions"].groupby("category")["amount"].sum().sort_values(ascending=True)
 
         # Calculate totals
         total_income = income_raw.sum()
@@ -631,10 +631,10 @@ class VisualizationTab:
             self.ax_sankey.text(0.5, 0.5, "Need income data", ha="center", va="center", color='wheat')
             return
 
-        # Layer 2: Combined income + Total Retirement/Savings
+        # Layer 2: Combined income + Total Contributions
         combined_layer = pd.Series({
             'Total Income': total_income,
-            'Retirement/Savings': total_savings
+            'Contributions': total_savings
         })
         combined_layer = combined_layer[combined_layer > 0].sort_values(ascending=True)
         
@@ -723,7 +723,7 @@ class VisualizationTab:
         # Calculate positions for all layers
         income_heights, income_positions = create_node_positions(income, total_income)
         
-        # Layer 2: Income + Retirement/Savings nodes
+        # Layer 2: Income + Contributions nodes
         total_layer2 = total_income + total_savings
         combined_heights, combined_positions = create_node_positions(combined_layer, total_layer2)
         
@@ -742,7 +742,7 @@ class VisualizationTab:
         # Layer 2 colors
         combined_colors_map = {
             'Total Income': '#2E7D32',
-            'Retirement/Savings': '#2196F3'
+            'Contributions': '#2196F3'
         }
         
         # Allocation layer colors
@@ -788,7 +788,7 @@ class VisualizationTab:
                 zorder=11
             )
 
-        # === LAYER 2: Total Income + Total Retirement/Savings ===
+        # === LAYER 2: Total Income + Total Contributions ===
         x_layer2 = x_layer1 + layer_diff
         combined_data = list(combined_layer.items())
         
@@ -819,7 +819,7 @@ class VisualizationTab:
                 zorder=11
             )
 
-        # === LAYER 3: Allocation Split (includes Retirement/Savings breakdown) ===
+        # === LAYER 3: Allocation Split (includes Contributions breakdown) ===
         x_layer3 = x_layer2 + layer_diff
         allocation_data = list(allocation_layer.items())
         
@@ -911,8 +911,8 @@ class VisualizationTab:
                         alpha=0.18
                     )
         
-        # Retirement/Savings flows to individual savings categories
-        savings_idx = [i for i, (label, _) in enumerate(combined_data) if label == 'Retirement/Savings']
+        # Contributions flows to individual savings categories
+        savings_idx = [i for i, (label, _) in enumerate(combined_data) if label == 'Contributions']
         if savings_idx and not savings_raw.empty:
             savings_idx = savings_idx[0]
             for j, (label, amount) in enumerate(allocation_data):

@@ -107,24 +107,35 @@ class AssetTab:
     
     def _create_investments_tab(self):
         self.logger.debug("Entered")
-        """Create investments management tab"""
+        """Create investments management tab with value history chart"""
         frame = ttk.Frame(self.asset_notebook)
         self.asset_notebook.add(frame, text="Investments")
-        
+
+        # Create paned window for table and chart
+        paned = ttk.PanedWindow(frame, orient='vertical')
+        paned.pack(fill='both', expand=True, padx=5, pady=5)
+
+        # Top pane: Table section
+        table_frame = ttk.Frame(paned)
+        paned.add(table_frame, weight=1)
+
         # Control buttons
-        btn_frame = ttk.Frame(frame)
-        btn_frame.pack(fill='x', padx=10, pady=5)
-        
-        ttk.Button(btn_frame, text="Add Investment", 
+        btn_frame = ttk.Frame(table_frame)
+        btn_frame.pack(fill='x', padx=5, pady=5)
+
+        ttk.Button(btn_frame, text="Add Investment",
                   command=self._add_investment).pack(side='left', padx=5)
-        ttk.Button(btn_frame, text="Edit Selected", 
+        ttk.Button(btn_frame, text="Edit Selected",
                   command=lambda: self._edit_asset('investments')).pack(side='left', padx=5)
-        ttk.Button(btn_frame, text="Delete Selected", 
+        ttk.Button(btn_frame, text="Delete Selected",
                   command=lambda: self._delete_asset('investments')).pack(side='left', padx=5)
-        
+
         # Investments table
+        tree_frame = ttk.Frame(table_frame)
+        tree_frame.pack(fill='both', expand=True, padx=5, pady=5)
+
         columns = ('name', 'type', 'acquisition_date', 'initial_investment', 'current_value', 'return_rate', 'notes')
-        self.investments_tree = ttk.Treeview(frame, columns=columns, show='headings', height=10)
+        self.investments_tree = ttk.Treeview(tree_frame, columns=columns, show='headings', height=8)
 
         self.investments_tree.heading('name', text='Account Name')
         self.investments_tree.heading('type', text='Type')
@@ -141,33 +152,66 @@ class AssetTab:
         self.investments_tree.column('current_value', width=120, anchor='e')
         self.investments_tree.column('return_rate', width=100, anchor='e')
         self.investments_tree.column('notes', width=200)
-        
-        scrollbar = ttk.Scrollbar(frame, orient='vertical', command=self.investments_tree.yview)
+
+        scrollbar = ttk.Scrollbar(tree_frame, orient='vertical', command=self.investments_tree.yview)
         self.investments_tree.configure(yscrollcommand=scrollbar.set)
-        
-        self.investments_tree.pack(side='left', fill='both', expand=True, padx=(10, 0), pady=5)
-        scrollbar.pack(side='right', fill='y', padx=(0, 10), pady=5)
+
+        self.investments_tree.pack(side='left', fill='both', expand=True)
+        scrollbar.pack(side='right', fill='y')
+
+        # Bottom pane: Chart section
+        chart_frame = ttk.LabelFrame(paned, text="Value History", padding=5)
+        paned.add(chart_frame, weight=1)
+
+        # Chart controls
+        chart_ctrl = ttk.Frame(chart_frame)
+        chart_ctrl.pack(fill='x', pady=(0, 5))
+
+        ttk.Label(chart_ctrl, text="View:").pack(side='left', padx=(0, 5))
+        self.investment_history_var = tk.StringVar(value="All Investments")
+        self.investment_history_combo = ttk.Combobox(chart_ctrl, textvariable=self.investment_history_var,
+                                                      state='readonly', width=25)
+        self.investment_history_combo.pack(side='left', padx=5)
+        self.investment_history_combo.bind('<<ComboboxSelected>>', lambda _: self._update_investment_chart())
+
+        # Matplotlib chart
+        self.investment_fig, self.investment_ax = plt.subplots(figsize=(10, 3))
+        self.investment_fig.patch.set_facecolor("#1e1e1e")
+        self.investment_ax.set_facecolor("#1e1e1e")
+        self.investment_canvas = FigureCanvasTkAgg(self.investment_fig, chart_frame)
+        self.investment_canvas.get_tk_widget().pack(fill='both', expand=True)
     
     def _create_savings_tab(self):
         self.logger.debug("Entered")
-        """Create savings accounts management tab"""
+        """Create savings accounts management tab with balance history chart"""
         frame = ttk.Frame(self.asset_notebook)
         self.asset_notebook.add(frame, text="Savings")
-        
+
+        # Create paned window for table and chart
+        paned = ttk.PanedWindow(frame, orient='vertical')
+        paned.pack(fill='both', expand=True, padx=5, pady=5)
+
+        # Top pane: Table section
+        table_frame = ttk.Frame(paned)
+        paned.add(table_frame, weight=1)
+
         # Control buttons
-        btn_frame = ttk.Frame(frame)
-        btn_frame.pack(fill='x', padx=10, pady=5)
-        
-        ttk.Button(btn_frame, text="Add Savings Account", 
+        btn_frame = ttk.Frame(table_frame)
+        btn_frame.pack(fill='x', padx=5, pady=5)
+
+        ttk.Button(btn_frame, text="Add Savings Account",
                   command=self._add_savings).pack(side='left', padx=5)
-        ttk.Button(btn_frame, text="Edit Selected", 
+        ttk.Button(btn_frame, text="Edit Selected",
                   command=lambda: self._edit_asset('savings')).pack(side='left', padx=5)
-        ttk.Button(btn_frame, text="Delete Selected", 
+        ttk.Button(btn_frame, text="Delete Selected",
                   command=lambda: self._delete_asset('savings')).pack(side='left', padx=5)
-        
+
         # Savings table
+        tree_frame = ttk.Frame(table_frame)
+        tree_frame.pack(fill='both', expand=True, padx=5, pady=5)
+
         columns = ('name', 'bank', 'opened_date', 'balance', 'interest_rate', 'type', 'notes')
-        self.savings_tree = ttk.Treeview(frame, columns=columns, show='headings', height=10)
+        self.savings_tree = ttk.Treeview(tree_frame, columns=columns, show='headings', height=8)
 
         self.savings_tree.heading('name', text='Account Name')
         self.savings_tree.heading('bank', text='Bank')
@@ -184,34 +228,67 @@ class AssetTab:
         self.savings_tree.column('interest_rate', width=100, anchor='e')
         self.savings_tree.column('type', width=120)
         self.savings_tree.column('notes', width=200)
-        
-        scrollbar = ttk.Scrollbar(frame, orient='vertical', command=self.savings_tree.yview)
+
+        scrollbar = ttk.Scrollbar(tree_frame, orient='vertical', command=self.savings_tree.yview)
         self.savings_tree.configure(yscrollcommand=scrollbar.set)
-        
-        self.savings_tree.pack(side='left', fill='both', expand=True, padx=(10, 0), pady=5)
-        scrollbar.pack(side='right', fill='y', padx=(0, 10), pady=5)
+
+        self.savings_tree.pack(side='left', fill='both', expand=True)
+        scrollbar.pack(side='right', fill='y')
+
+        # Bottom pane: Chart section
+        chart_frame = ttk.LabelFrame(paned, text="Balance History", padding=5)
+        paned.add(chart_frame, weight=1)
+
+        # Chart controls
+        chart_ctrl = ttk.Frame(chart_frame)
+        chart_ctrl.pack(fill='x', pady=(0, 5))
+
+        ttk.Label(chart_ctrl, text="View:").pack(side='left', padx=(0, 5))
+        self.savings_history_var = tk.StringVar(value="All Savings")
+        self.savings_history_combo = ttk.Combobox(chart_ctrl, textvariable=self.savings_history_var,
+                                                   state='readonly', width=25)
+        self.savings_history_combo.pack(side='left', padx=5)
+        self.savings_history_combo.bind('<<ComboboxSelected>>', lambda _: self._update_savings_chart())
+
+        # Matplotlib chart
+        self.savings_fig, self.savings_ax = plt.subplots(figsize=(10, 3))
+        self.savings_fig.patch.set_facecolor("#1e1e1e")
+        self.savings_ax.set_facecolor("#1e1e1e")
+        self.savings_canvas = FigureCanvasTkAgg(self.savings_fig, chart_frame)
+        self.savings_canvas.get_tk_widget().pack(fill='both', expand=True)
     
     def _create_loans_tab(self):
         self.logger.debug("Entered")
-        """Create loans/debt management tab"""
+        """Create loans/debt management tab with payoff progress chart"""
         frame = ttk.Frame(self.asset_notebook)
         self.asset_notebook.add(frame, text="Loans/Debt")
-        
+
+        # Create paned window for table and chart
+        paned = ttk.PanedWindow(frame, orient='vertical')
+        paned.pack(fill='both', expand=True, padx=5, pady=5)
+
+        # Top pane: Table section
+        table_frame = ttk.Frame(paned)
+        paned.add(table_frame, weight=1)
+
         # Control buttons
-        btn_frame = ttk.Frame(frame)
-        btn_frame.pack(fill='x', padx=10, pady=5)
-        
-        ttk.Button(btn_frame, text="Add Loan", 
+        btn_frame = ttk.Frame(table_frame)
+        btn_frame.pack(fill='x', padx=5, pady=5)
+
+        ttk.Button(btn_frame, text="Add Loan",
                   command=self._add_loan).pack(side='left', padx=5)
-        ttk.Button(btn_frame, text="Edit Selected", 
+        ttk.Button(btn_frame, text="Edit Selected",
                   command=lambda: self._edit_asset('loans')).pack(side='left', padx=5)
-        ttk.Button(btn_frame, text="Delete Selected", 
+        ttk.Button(btn_frame, text="Delete Selected",
                   command=lambda: self._delete_asset('loans')).pack(side='left', padx=5)
-        
+
         # Loans table
+        tree_frame = ttk.Frame(table_frame)
+        tree_frame.pack(fill='both', expand=True, padx=5, pady=5)
+
         columns = ('name', 'type', 'origination_date', 'original_amount', 'remaining_balance', 'interest_rate',
                   'monthly_payment', 'notes')
-        self.loans_tree = ttk.Treeview(frame, columns=columns, show='headings', height=10)
+        self.loans_tree = ttk.Treeview(tree_frame, columns=columns, show='headings', height=8)
 
         self.loans_tree.heading('name', text='Loan Name')
         self.loans_tree.heading('type', text='Type')
@@ -230,12 +307,34 @@ class AssetTab:
         self.loans_tree.column('interest_rate', width=100, anchor='e')
         self.loans_tree.column('monthly_payment', width=120, anchor='e')
         self.loans_tree.column('notes', width=150)
-        
-        scrollbar = ttk.Scrollbar(frame, orient='vertical', command=self.loans_tree.yview)
+
+        scrollbar = ttk.Scrollbar(tree_frame, orient='vertical', command=self.loans_tree.yview)
         self.loans_tree.configure(yscrollcommand=scrollbar.set)
-        
-        self.loans_tree.pack(side='left', fill='both', expand=True, padx=(10, 0), pady=5)
-        scrollbar.pack(side='right', fill='y', padx=(0, 10), pady=5)
+
+        self.loans_tree.pack(side='left', fill='both', expand=True)
+        scrollbar.pack(side='right', fill='y')
+
+        # Bottom pane: Chart section
+        chart_frame = ttk.LabelFrame(paned, text="Payoff Progress", padding=5)
+        paned.add(chart_frame, weight=1)
+
+        # Chart controls
+        chart_ctrl = ttk.Frame(chart_frame)
+        chart_ctrl.pack(fill='x', pady=(0, 5))
+
+        ttk.Label(chart_ctrl, text="View:").pack(side='left', padx=(0, 5))
+        self.loan_history_var = tk.StringVar(value="All Loans")
+        self.loan_history_combo = ttk.Combobox(chart_ctrl, textvariable=self.loan_history_var,
+                                                state='readonly', width=25)
+        self.loan_history_combo.pack(side='left', padx=5)
+        self.loan_history_combo.bind('<<ComboboxSelected>>', lambda _: self._update_loan_chart())
+
+        # Matplotlib chart
+        self.loan_fig, self.loan_ax = plt.subplots(figsize=(10, 3))
+        self.loan_fig.patch.set_facecolor("#1e1e1e")
+        self.loan_ax.set_facecolor("#1e1e1e")
+        self.loan_canvas = FigureCanvasTkAgg(self.loan_fig, chart_frame)
+        self.loan_canvas.get_tk_widget().pack(fill='both', expand=True)
     
     def _create_calculator_tab(self):
         self.logger.debug("Entered")
@@ -1156,3 +1255,187 @@ Return on Investment: {roi:.2f}%"""
                 f"${row['monthly_payment']:,.2f}",
                 row['notes']
             ))
+
+        # Update chart dropdowns and charts
+        self._populate_investment_selector()
+        self._populate_savings_selector()
+        self._populate_loan_selector()
+        self._update_investment_chart()
+        self._update_savings_chart()
+        self._update_loan_chart()
+
+    def _populate_investment_selector(self):
+        """Populate investment history dropdown"""
+        assets = self.data_manager.get_asset_names_for_type('investment')
+        options = ['All Investments'] + [a['name'] for a in assets]
+        self.investment_history_combo['values'] = options
+        if self.investment_history_var.get() not in options:
+            self.investment_history_var.set('All Investments')
+
+    def _populate_savings_selector(self):
+        """Populate savings history dropdown"""
+        assets = self.data_manager.get_asset_names_for_type('savings')
+        options = ['All Savings'] + [a['name'] for a in assets]
+        self.savings_history_combo['values'] = options
+        if self.savings_history_var.get() not in options:
+            self.savings_history_var.set('All Savings')
+
+    def _populate_loan_selector(self):
+        """Populate loan history dropdown"""
+        assets = self.data_manager.get_asset_names_for_type('loan')
+        options = ['All Loans'] + [a['name'] for a in assets]
+        self.loan_history_combo['values'] = options
+        if self.loan_history_var.get() not in options:
+            self.loan_history_var.set('All Loans')
+
+    def _update_investment_chart(self):
+        """Update investment growth chart based on selection"""
+        self.investment_ax.clear()
+        self.investment_ax.set_facecolor("#1e1e1e")
+
+        selected = self.investment_history_var.get()
+
+        if selected == 'All Investments':
+            df = self.data_manager.get_all_assets_history('investment')
+            title = "All Investments - Value Over Time"
+            value_col = 'total_value'
+        else:
+            # Find asset ID by name
+            assets = self.data_manager.get_asset_names_for_type('investment')
+            asset_id = next((a['id'] for a in assets if a['name'] == selected), None)
+            if asset_id is None:
+                self._show_no_data_message(self.investment_ax, self.investment_canvas)
+                return
+            df = self.data_manager.get_asset_history('investment', asset_id)
+            title = f"{selected} - Value Over Time"
+            value_col = 'value'
+
+        if df.empty:
+            self._show_no_data_message(self.investment_ax, self.investment_canvas)
+            return
+
+        # Plot
+        dates = df['record_date']
+        values = df[value_col]
+
+        self.investment_ax.plot(dates, values, 'lime', linewidth=2, marker='o', markersize=4)
+        self.investment_ax.fill_between(dates, values, alpha=0.3, color='lime')
+
+        # Styling
+        self.investment_ax.set_title(title, fontsize=11, fontweight='bold', color='wheat')
+        self.investment_ax.set_xlabel("Date", color='wheat', fontsize=9)
+        self.investment_ax.set_ylabel("Value ($)", color='wheat', fontsize=9)
+        self.investment_ax.tick_params(colors='wheat', labelsize=8)
+        self.investment_ax.grid(True, alpha=0.3, color='gray')
+        for spine in self.investment_ax.spines.values():
+            spine.set_color('wheat')
+
+        self.investment_fig.tight_layout()
+        self.investment_canvas.draw()
+
+    def _update_savings_chart(self):
+        """Update savings balance chart based on selection"""
+        self.savings_ax.clear()
+        self.savings_ax.set_facecolor("#1e1e1e")
+
+        selected = self.savings_history_var.get()
+
+        if selected == 'All Savings':
+            df = self.data_manager.get_all_assets_history('savings')
+            title = "All Savings - Balance Over Time"
+            value_col = 'total_value'
+        else:
+            assets = self.data_manager.get_asset_names_for_type('savings')
+            asset_id = next((a['id'] for a in assets if a['name'] == selected), None)
+            if asset_id is None:
+                self._show_no_data_message(self.savings_ax, self.savings_canvas)
+                return
+            df = self.data_manager.get_asset_history('savings', asset_id)
+            title = f"{selected} - Balance Over Time"
+            value_col = 'value'
+
+        if df.empty:
+            self._show_no_data_message(self.savings_ax, self.savings_canvas)
+            return
+
+        dates = df['record_date']
+        values = df[value_col]
+
+        self.savings_ax.plot(dates, values, '#00F5D4', linewidth=2, marker='o', markersize=4)
+        self.savings_ax.fill_between(dates, values, alpha=0.3, color='#00F5D4')
+
+        self.savings_ax.set_title(title, fontsize=11, fontweight='bold', color='wheat')
+        self.savings_ax.set_xlabel("Date", color='wheat', fontsize=9)
+        self.savings_ax.set_ylabel("Balance ($)", color='wheat', fontsize=9)
+        self.savings_ax.tick_params(colors='wheat', labelsize=8)
+        self.savings_ax.grid(True, alpha=0.3, color='gray')
+        for spine in self.savings_ax.spines.values():
+            spine.set_color('wheat')
+
+        self.savings_fig.tight_layout()
+        self.savings_canvas.draw()
+
+    def _update_loan_chart(self):
+        """Update loan payoff progress chart based on selection"""
+        self.loan_ax.clear()
+        self.loan_ax.set_facecolor("#1e1e1e")
+
+        selected = self.loan_history_var.get()
+
+        if selected == 'All Loans':
+            df = self.data_manager.get_all_assets_history('loan')
+            title = "All Loans - Remaining Balance Over Time"
+            value_col = 'total_value'
+            original_amount = None
+        else:
+            assets = self.data_manager.get_asset_names_for_type('loan')
+            asset_id = next((a['id'] for a in assets if a['name'] == selected), None)
+            if asset_id is None:
+                self._show_no_data_message(self.loan_ax, self.loan_canvas)
+                return
+            df = self.data_manager.get_asset_history('loan', asset_id)
+            title = f"{selected} - Payoff Progress"
+            value_col = 'value'
+            # Get original amount for reference line
+            loans_df = self.data_manager.get_loans_df()
+            loan_row = loans_df[loans_df['id'] == asset_id]
+            original_amount = loan_row['original_amount'].iloc[0] if not loan_row.empty else None
+
+        if df.empty:
+            self._show_no_data_message(self.loan_ax, self.loan_canvas)
+            return
+
+        dates = df['record_date']
+        values = df[value_col]
+
+        # Plot remaining balance
+        self.loan_ax.plot(dates, values, 'cyan', linewidth=2, marker='o', markersize=4, label='Remaining Balance')
+        self.loan_ax.fill_between(dates, values, alpha=0.3, color='cyan')
+
+        # Add original amount reference line if available
+        if original_amount is not None:
+            self.loan_ax.axhline(y=original_amount, color='red', linestyle='--', linewidth=1.5,
+                                 label=f'Original: ${original_amount:,.0f}', alpha=0.7)
+            self.loan_ax.legend(facecolor='#2e2e2e', edgecolor='wheat', labelcolor='wheat', fontsize=8)
+
+        self.loan_ax.set_title(title, fontsize=11, fontweight='bold', color='wheat')
+        self.loan_ax.set_xlabel("Date", color='wheat', fontsize=9)
+        self.loan_ax.set_ylabel("Balance ($)", color='wheat', fontsize=9)
+        self.loan_ax.tick_params(colors='wheat', labelsize=8)
+        self.loan_ax.grid(True, alpha=0.3, color='gray')
+        for spine in self.loan_ax.spines.values():
+            spine.set_color('wheat')
+
+        self.loan_fig.tight_layout()
+        self.loan_canvas.draw()
+
+    def _show_no_data_message(self, ax, canvas):
+        """Show 'no data' message on chart"""
+        ax.text(0.5, 0.5, "No history data available",
+                ha='center', va='center', fontsize=12, color='wheat',
+                transform=ax.transAxes)
+        ax.set_xticks([])
+        ax.set_yticks([])
+        for spine in ax.spines.values():
+            spine.set_color('wheat')
+        canvas.draw()

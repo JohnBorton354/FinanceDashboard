@@ -77,7 +77,7 @@ class ImportTab:
         ttk.Label(file_frame, text="  File Type:").pack(side='left', padx=(20, 5))
         self.file_type_var = tk.StringVar(value="Auto-Detect")
         file_type_combo = ttk.Combobox(file_frame, textvariable=self.file_type_var,
-                                       values=['Auto-Detect', 'Expense', 'Income', 'Retirement/Savings'],
+                                       values=['Auto-Detect', 'Expense', 'Income', 'Contributions'],
                                        state='readonly', width=15)
         file_type_combo.pack(side='left', padx=5)
     
@@ -223,7 +223,7 @@ class ImportTab:
     
     def _show_edit_dialog(self, item_id, row_data):
         self.logger.debug("Entered")
-        """Updated dialog with Retirement/Savings type support"""
+        """Updated dialog with Contributions type support"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Edit Transaction Category")
         dialog.geometry("450x300")
@@ -244,7 +244,7 @@ class ImportTab:
         ttk.Label(dialog, text="Type:").grid(row=2, column=0, sticky='w', padx=10, pady=5)
         type_var = tk.StringVar(value=row_data['type'])
         type_combo = ttk.Combobox(dialog, textvariable=type_var, 
-                                values=['Income', 'Expense', 'Retirement/Savings'], 
+                                values=['Income', 'Expense', 'Contributions'], 
                                 state='readonly', width=28)
         type_combo.grid(row=2, column=1, sticky='w', padx=10, pady=5)
         
@@ -255,8 +255,8 @@ class ImportTab:
                 return INCOME_CATEGORIES
             elif trans_type == 'Expense':
                 return EXPENSE_CATEGORIES
-            elif trans_type == 'Retirement/Savings':
-                return SAVINGS_CATEGORIES
+            elif trans_type == 'Contributions':
+                return CONTRIBUTIONS_CATEGORIES
             return []
 
         # Helper to get all subcategories for a type and category from constants
@@ -266,8 +266,8 @@ class ImportTab:
                 return INCOME_SUBCATEGORIES.get(category, [])
             elif trans_type == 'Expense':
                 return EXPENSE_SUBCATEGORIES.get(category, [])
-            elif trans_type == 'Retirement/Savings':
-                return SAVINGS_SUBCATEGORIES.get(category, [])
+            elif trans_type == 'Contributions':
+                return CONTRIBUTIONS_SUBCATEGORIES.get(category, [])
             return []
 
         # Category
@@ -518,8 +518,9 @@ class ImportTab:
                     res = self.validateCategorySubcategory(transaction_type, category, subcategory)
                     if res != None:
                         status = 'NEEDS REVIEW'
+                        if tag != 'unidentified':
+                            unidentified_count += 1
                         tag = 'unidentified'
-                        unidentified_count += 1
                         if res == "Category":
                             category = '???'
                         elif res == "Subcategory":
@@ -606,12 +607,12 @@ class ImportTab:
                     if subcategory not in EXPENSE_SUBCATEGORIES[cat]:
                         reason = "Subcategory"
                         break
-        elif transaction_type == "Retirement/Savings":
-            if category not in SAVINGS_CATEGORIES:
+        elif transaction_type == "Contributions":
+            if category not in CONTRIBUTIONS_CATEGORIES:
                 reason = "Category"
-            for cat in SAVINGS_CATEGORIES:
+            for cat in CONTRIBUTIONS_CATEGORIES:
                 if category == cat:
-                    if subcategory not in SAVINGS_SUBCATEGORIES[cat]:
+                    if subcategory not in CONTRIBUTIONS_SUBCATEGORIES[cat]:
                         reason = "Subcategory"
                         break
         return reason
@@ -637,8 +638,9 @@ class ImportTab:
         try:
             # Convert preview data to transaction format
             transactions_to_import = []
+            skipped_contributions = 0
             for row in self.csv_preview_data:
-                if row['category'] == "???": 
+                if row['category'] == "???":
                     continue
                 if self.validateCategorySubcategory(row['type'], row['category'], row['subcategory']) != None:
                     continue
@@ -646,6 +648,13 @@ class ImportTab:
                     row['amount'] = float(row['amount'])
                 except:
                     continue
+
+                # Skip Contributions transactions that don't match an asset
+                if row['type'] == 'Contributions':
+                    matched_asset = self.data_manager.find_matching_asset(row['description'])
+                    if not matched_asset:
+                        skipped_contributions += 1
+                        continue
 
                 transaction = {
                     "date": row['date'],
@@ -669,6 +678,8 @@ class ImportTab:
                 success_msg = f"Successfully imported {len(transactions_to_import)} transactions!"
                 if needs_review > 0:
                     success_msg += f"\n\n{needs_review} transactions with '???' category were skipped."
+                if skipped_contributions > 0:
+                    success_msg += f"\n\n{skipped_contributions} Contributions skipped (no matching asset)."
                 show_info(self.frame, "Import Complete", success_msg)
             else:
                 show_error(self.frame, "Import Error", "Failed to import data")

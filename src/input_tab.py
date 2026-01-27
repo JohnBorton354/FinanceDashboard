@@ -15,7 +15,7 @@ import pandas as pd
 from Logger import *
 from utils import center_dialog, show_info, show_warning, show_error, ask_yes_no
 
-from constants import INCOME_CATEGORIES, EXPENSE_CATEGORIES, INCOME_SUBCATEGORIES, EXPENSE_SUBCATEGORIES
+from constants import *
 
 
 class InputTab:
@@ -97,7 +97,7 @@ class InputTab:
 
         # Type
         ttk.Label(form_frame, text="Type:").grid(row=0, column=2, sticky='w', pady=2, padx=(20,0))
-        type_combo = ttk.Combobox(form_frame, textvariable=self.type_var, values=["Income", "Expense"], width=12)
+        type_combo = ttk.Combobox(form_frame, textvariable=self.type_var, values=VALID_TRANSACTION_TYPES, width=12)
         type_combo.grid(row=0, column=3, sticky='w', padx=5)
         type_combo.bind('<<ComboboxSelected>>', self.update_categories)
 
@@ -149,7 +149,7 @@ class InputTab:
         # Type filter
         ttk.Label(filter_frame, text="Type:").grid(row=1, column=0, sticky='w', pady=2)
         type_filter_combo = ttk.Combobox(filter_frame, textvariable=self.filter_type_var,
-                                         values=["", "Income", "Expense", "Retirement/Savings"], width=12)
+                                         values=["", "Income", "Expense", "Contributions"], width=12)
         type_filter_combo.grid(row=1, column=1, sticky='w', padx=5)
         type_filter_combo.bind('<<ComboboxSelected>>', lambda e: self.apply_filters())
 
@@ -355,7 +355,7 @@ class InputTab:
         ttk.Label(dialog, text="Type:").grid(row=1, column=0, sticky='w', padx=10, pady=5)
         type_var = tk.StringVar(value=transaction.loc[0,'type'])
         type_combo = ttk.Combobox(dialog, textvariable=type_var, 
-                                values=['Income', 'Expense', 'Retirement/Savings'], 
+                                values=['Income', 'Expense', 'Contributions'], 
                                 state='readonly', width=28)
         type_combo.grid(row=1, column=1, sticky='w', padx=10, pady=5)
         
@@ -525,8 +525,24 @@ class InputTab:
                 "description": self.description_var.get()
             }
 
+            # Check for asset matching if Contributions transaction
+            asset_update_info = None
+            if self.type_var.get() == "Contributions" and self.description_var.get():
+                matched_asset = self.data_manager.find_matching_asset(self.description_var.get())
+                if matched_asset:
+                    asset_update_info = self._show_asset_match_dialog(matched_asset, amount)
+
             # Add to data manager
             if self.data_manager.add_transaction(transaction):
+                # Update the matched asset if user chose to link
+                if asset_update_info and asset_update_info.get('link'):
+                    self.data_manager.update_asset_from_transaction(
+                        asset_type=asset_update_info['asset_type'],
+                        asset_id=asset_update_info['asset_id'],
+                        amount=amount,
+                        is_new_value=asset_update_info['is_new_value'],
+                        record_date=self.date_var.get()
+                    )
                 self.clear_form()
                 self.refresh_callback()
                 show_info(self.frame, "Success", "Transaction added successfully!")
@@ -537,7 +553,69 @@ class InputTab:
             show_error(self.frame, "Error", f"Invalid input: {str(e)}")
         except Exception as e:
             show_error(self.frame, "Error", f"An error occurred: {str(e)}")
-    
+
+    def _show_asset_match_dialog(self, matched_asset: dict, amount: float) -> dict:
+        """Show dialog when transaction matches an asset, asking how to apply the amount."""
+        self.logger.debug(f"Showing asset match dialog for {matched_asset['name']}")
+
+        result = {'link': False, 'is_new_value': False, 'asset_type': matched_asset['asset_type'],
+                  'asset_id': matched_asset['asset_id']}
+
+        dialog = tk.Toplevel(self.frame)
+        dialog.withdraw()
+        dialog.title("Asset Match Found")
+        dialog.transient(self.frame)
+        dialog.resizable(False, False)
+
+        # Main frame
+        main_frame = ttk.Frame(dialog, padding=20)
+        main_frame.pack(fill=tk.BOTH, expand=True)
+
+        # Message
+        asset_type_display = matched_asset['asset_type'].replace('_', ' ').title()
+        msg = f"This transaction matches the {asset_type_display}:\n\"{matched_asset['name']}\"\n\nHow should ${amount:,.2f} be applied?"
+        ttk.Label(main_frame, text=msg, wraplength=350, justify=tk.CENTER).pack(pady=(0, 15))
+
+        # Radio buttons for choice
+        choice_var = tk.StringVar(value="contribution")
+
+        if matched_asset['asset_type'] == 'loan':
+            ttk.Radiobutton(main_frame, text="Payment (subtract from balance)",
+                           variable=choice_var, value="contribution").pack(anchor=tk.W, pady=2)
+            ttk.Radiobutton(main_frame, text="New remaining balance",
+                           variable=choice_var, value="new_value").pack(anchor=tk.W, pady=2)
+        else:
+            ttk.Radiobutton(main_frame, text="Contribution (add to current value)",
+                           variable=choice_var, value="contribution").pack(anchor=tk.W, pady=2)
+            ttk.Radiobutton(main_frame, text="New total value",
+                           variable=choice_var, value="new_value").pack(anchor=tk.W, pady=2)
+
+        ttk.Radiobutton(main_frame, text="Don't link to asset",
+                       variable=choice_var, value="no_link").pack(anchor=tk.W, pady=2)
+
+        # Buttons
+        btn_frame = ttk.Frame(main_frame)
+        btn_frame.pack(pady=(15, 0))
+
+        def on_ok():
+            choice = choice_var.get()
+            if choice != "no_link":
+                result['link'] = True
+                result['is_new_value'] = (choice == "new_value")
+            dialog.destroy()
+
+        ttk.Button(btn_frame, text="OK", command=on_ok, width=10).pack(side=tk.LEFT, padx=5)
+        ttk.Button(btn_frame, text="Cancel", command=dialog.destroy, width=10).pack(side=tk.LEFT, padx=5)
+
+        # Center and show
+        dialog.update_idletasks()
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
+        dialog.wait_window()
+
+        return result
+
     def clear_form(self):
         self.logger.debug("Entered")
         """Clear the input form"""
@@ -702,7 +780,7 @@ class InputTab:
             if type_str == 'Expense':
                 amount_str = f"-{amount_str}"
                 tag = "Expense"
-            elif type_str == 'Retirement/Savings':
+            elif type_str == 'Contributions':
                 tag = "Retirement"
 
             self.transaction_tree.insert('', 'end', iid=transaction.loc['id'], values=(
