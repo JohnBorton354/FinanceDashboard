@@ -114,8 +114,9 @@ class CenteredMessageDialog:
         # Get style configuration
         style_config = self.DIALOG_STYLES.get(dialog_type, self.DIALOG_STYLES["info"])
 
-        # Create dialog
+        # Create dialog (hidden initially to prevent flicker)
         self.dialog = tb.Toplevel(root)
+        self.dialog.withdraw()
         self.dialog.title(title)
         self.dialog.transient(root)
         self.dialog.resizable(False, False)
@@ -227,8 +228,9 @@ class CenteredMessageDialog:
         min_height = self.dialog.winfo_reqheight()
         self.dialog.minsize(min_width, min_height)
 
-        # Center on parent
+        # Center on parent and show
         center_dialog(self.dialog, parent)
+        self.dialog.deiconify()
 
         # Make modal
         self.dialog.grab_set()

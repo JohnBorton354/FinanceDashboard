@@ -338,11 +338,13 @@ class InputTab:
         self.logger.debug("Entered")
         """Show dialog to edit transaction"""
         dialog = tk.Toplevel(self.frame)
+        dialog.withdraw()
         dialog.title("Edit Transaction")
         dialog.geometry("450x350")
         dialog.transient(self.frame)
-        dialog.grab_set()
         center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
         
         # Date
         ttk.Label(dialog, text="Date:").grid(row=0, column=0, sticky='w', padx=10, pady=5)

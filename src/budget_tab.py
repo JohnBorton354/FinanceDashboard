@@ -12,11 +12,9 @@ import numpy as np
 from typing import Callable
 from Logger import *
 from utils import center_dialog, show_info, show_error
+from constants import *
 
 # Categories that only have annual budgets
-ANNUAL_ONLY_CATEGORIES = ["Travel", "Healthcare", "Pet", "Education"]
-
-
 class BudgetTab:
     def __init__(self, notebook, data_manager, refresh_callback: Callable):
         self.notebook = notebook
@@ -172,11 +170,7 @@ class BudgetTab:
             periods = sorted([str(m) for m in months], reverse=True)
 
             # Month name mapping
-            month_names = {
-                1: 'January', 2: 'February', 3: 'March', 4: 'April',
-                5: 'May', 6: 'June', 7: 'July', 8: 'August',
-                9: 'September', 10: 'October', 11: 'November', 12: 'December'
-            }
+            month_names = MONTH_NAMES
 
             # Calculate budget status for each period
             for period_str in periods:
@@ -414,12 +408,14 @@ class BudgetTab:
         import ttkbootstrap as tb
 
         dialog = tk.Toplevel(self.frame)
+        dialog.withdraw()
         dialog.title("Set Budgets")
         dialog.geometry("700x750")
         dialog.transient(self.frame)
-        dialog.grab_set()
         dialog.configure(bg='#2b3e50')
         center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
 
         period_type = self.period_type_var.get()
         period_type_lower = period_type.lower()
@@ -460,7 +456,7 @@ class BudgetTab:
         note_label.pack(anchor='center')
 
         # Separator
-        ttk.Separator(main_container, orient='horizontal').pack(fill='x', pady=(0, 15))
+        ttk.Separator(main_container, orient='horizontal').pack(fill='x', pady=(0, 10))
 
         # Scrollable frame for budget entries
         canvas_frame = ttk.Frame(main_container)
@@ -484,10 +480,21 @@ class BudgetTab:
 
         canvas.configure(yscrollcommand=scrollbar.set)
 
-        # Enable mousewheel scrolling
+        # Enable mousewheel scrolling (targeted binding, not bind_all)
         def on_mousewheel(event):
             canvas.yview_scroll(int(-1*(event.delta/120)), "units")
-        canvas.bind_all("<MouseWheel>", on_mousewheel)
+
+        def bind_mousewheel(event):
+            canvas.bind("<MouseWheel>", on_mousewheel)
+
+        def unbind_mousewheel(event):
+            canvas.unbind("<MouseWheel>")
+
+        # Bind mousewheel only when mouse enters canvas area
+        canvas.bind("<Enter>", bind_mousewheel)
+        canvas.bind("<Leave>", unbind_mousewheel)
+        scrollable_frame.bind("<Enter>", bind_mousewheel)
+        scrollable_frame.bind("<Leave>", unbind_mousewheel)
 
         # Get expense categories
         from constants import EXPENSE_CATEGORIES
@@ -506,7 +513,7 @@ class BudgetTab:
 
             # Row frame for each category - centered
             row_frame = ttk.Frame(scrollable_frame)
-            row_frame.pack(fill='x', pady=8, padx=40)
+            row_frame.pack(fill='x', pady=5, padx=40)
 
             # Inner frame for centering content
             inner_frame = ttk.Frame(row_frame)
@@ -515,28 +522,28 @@ class BudgetTab:
             if period_type_lower == 'monthly' and is_annual_only:
                 # For annual-only categories in monthly view, show them as disabled/info only
                 cat_label = ttk.Label(inner_frame, text=f"{category}",
-                                     font=('Segoe UI', 12), width=18, anchor='e')
+                                     font=('Segoe UI', 11), width=18, anchor='e')
                 cat_label.pack(side='left', padx=(0, 15))
 
                 status_label = ttk.Label(inner_frame, text="(Annual Only)",
-                                        font=('Segoe UI', 11, 'italic'),
+                                        font=('Segoe UI', 10, 'italic'),
                                         foreground='#ffd93d', width=20)
                 status_label.pack(side='left')
 
             else:
                 # Category label
                 cat_label = ttk.Label(inner_frame, text=f"{category}",
-                                     font=('Segoe UI', 12), width=18, anchor='e')
+                                     font=('Segoe UI', 11), width=18, anchor='e')
                 cat_label.pack(side='left', padx=(0, 15))
 
                 # Dollar sign prefix
                 dollar_label = ttk.Label(inner_frame, text="$",
-                                        font=('Segoe UI', 13, 'bold'),
+                                        font=('Segoe UI', 11, 'bold'),
                                         foreground='#6bcf7f')
                 dollar_label.pack(side='left', padx=(0, 5))
 
                 # Entry field - larger and more prominent
-                entry = ttk.Entry(inner_frame, width=15, font=('Segoe UI', 12),
+                entry = ttk.Entry(inner_frame, width=15, font=('Segoe UI', 11),
                                  justify='right')
                 entry.pack(side='left')
 

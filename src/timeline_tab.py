@@ -6,6 +6,7 @@ import pandas as pd
 import numpy as np
 from typing import Callable
 from Logger import *
+from constants import *
 
 class TimelineTab:
     def __init__(self, notebook, transaction_manager, refresh_callback: Callable):
@@ -41,6 +42,18 @@ class TimelineTab:
                        value="Monthly", command=self._update_timeline_period_selector).pack(side=tk.LEFT, padx=5)
         ttk.Radiobutton(timeline_ctrl_frame, text="Yearly", variable=self.timeline_mode_var,
                        value="Yearly", command=self._update_timeline_period_selector).pack(side=tk.LEFT, padx=5)
+
+        # Type filter (right side)
+        self.timeline_type_var = tk.StringVar(value="All")
+        type_combo = ttk.Combobox(timeline_ctrl_frame, textvariable=self.timeline_type_var,
+                                  values=['All', 'Expense', 'Income', 'Retirement/Savings'],
+                                  state='readonly', width=15)
+        type_combo.pack(side=tk.RIGHT, padx=(5, 0))
+        type_combo.bind('<<ComboboxSelected>>', lambda _: self._update_timeline_period_selector())
+        ttk.Label(timeline_ctrl_frame, text="Type:").pack(side=tk.RIGHT, padx=(10, 5))
+
+        # Mapping for period display names to values
+        self.period_display_to_value = {}
 
         # Period selector
         ttk.Label(timeline_ctrl_frame, text="Period:").pack(side=tk.LEFT, padx=(20, 5))
@@ -87,26 +100,46 @@ class TimelineTab:
 
     def _update_timeline_period_selector(self):
         self.logger.debug("Entered")
-        """Update the period selector options based on view mode"""
+        """Update the period selector options based on view mode and type filter"""
         df = self.transaction_manager.get_transactions_df()
 
         if df.empty:
+            self.timeline_period_var.set("No data")
             return
 
+        # Apply type filter to determine available periods
+        type_filter = self.timeline_type_var.get()
+        if type_filter != "All":
+            df = df[df['type'] == type_filter].copy()
+            if df.empty:
+                menu = self.timeline_period_menu["menu"]
+                menu.delete(0, "end")
+                self.timeline_period_var.set("No data")
+                self._clear_timeline()
+                return
+
         mode = self.timeline_mode_var.get()
+        self.period_display_to_value = {}
 
         # Get available periods from data
         if mode == "Monthly":
-            # Generate list of available months
+            # Generate list of available months with display names
             df['year_month'] = df['date'].dt.to_period('M')
             periods = df['year_month'].unique()
             periods = sorted(periods, reverse=True)
-            period_options = [str(p) for p in periods]
+            period_options = []
+            for p in periods:
+                display_name = p.strftime('%B %Y')  # "January 2024"
+                value = str(p)  # "2024-01"
+                self.period_display_to_value[display_name] = value
+                period_options.append(display_name)
         else:  # Yearly
             # Generate list of available years
             years = df['date'].dt.year.unique()
             years = sorted(years, reverse=True)
             period_options = [str(y) for y in years]
+            for y in period_options:
+                self.period_display_to_value[y] = y
 
         # Update the OptionMenu
         menu = self.timeline_period_menu["menu"]
@@ -118,10 +151,7 @@ class TimelineTab:
                                command=lambda value=option: self._on_period_selected(value))
 
             # Set default to most recent period
-            if mode == "Yearly" and len(period_options) > 0:
-                self.timeline_period_var.set(period_options[0])
-            else:
-                self.timeline_period_var.set(period_options[0])
+            self.timeline_period_var.set(period_options[0])
 
             # Auto-update the timeline view
             self._update_timeline()
@@ -143,12 +173,23 @@ class TimelineTab:
             self._clear_timeline()
             return
 
-        mode = self.timeline_mode_var.get()
-        period = self.timeline_period_var.get()
+        # Apply type filter
+        type_filter = self.timeline_type_var.get()
+        if type_filter != "All":
+            df = df[df['type'] == type_filter].copy()
+            if df.empty:
+                self._clear_timeline()
+                return
 
-        if not period or period == "No data":
+        mode = self.timeline_mode_var.get()
+        period_display = self.timeline_period_var.get()
+
+        if not period_display or period_display == "No data":
             self._clear_timeline()
             return
+
+        # Convert display name to internal value
+        period = self.period_display_to_value.get(period_display, period_display)
 
         # Filter data based on selected period
         if mode == "Monthly":
@@ -188,7 +229,18 @@ class TimelineTab:
 
         # Get the selected month/year from the period
         period = self.timeline_period_var.get()
-        year, month = period.split('-')
+        try:
+            month, year = period.split(' ')
+        except:
+            self.logger.error("Failed to split period: {}".format(period))
+            return
+
+        for key in MONTH_NAMES:
+            if month == MONTH_NAMES[key]:
+                month = key
+                break
+
+
         year, month = int(year), int(month)
 
         # Generate all weeks in the selected month
