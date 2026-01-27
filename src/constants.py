@@ -69,6 +69,36 @@ INCOME_COLOR = '#2E8B57'  # Sea Green
 EXPENSE_COLOR = '#CD5C5C'  # Indian Red
 BALANCE_COLOR = '#4472C4'  # Blue
 
+# Category colors for consistent chart coloring
+CATEGORY_COLORS = {
+    # Income categories (greens/teals)
+    "Salary": '#2E8B57',
+    "Freelance": '#3CB371',
+    "Investment": '#20B2AA',
+    "Business": '#48D1CC',
+    "Other Income": '#66CDAA',
+
+    # Expense categories (varied palette)
+    "Food & Dining": '#FF6B6B',
+    "Transportation": '#4ECDC4',
+    "Shopping": '#FFE66D',
+    "Entertainment": '#C44DFF',
+    "Bills & Utilities": '#FF8C42',
+    "Healthcare": '#95E1D3',
+    "Education": '#6BCB77',
+    "Travel": '#4D96FF',
+    "Pet": "#7A7A6C",
+    "Other Expenses": '#B8B8B8',
+
+    # Savings categories (blues/purples)
+    "401k": '#5B5EA6',
+    "IRA": '#9B5DE5',
+    "Roth IRA": '#7B68EE',
+    "Emergency Fund": '#00BBF9',
+    "General Savings": '#00F5D4',
+    "Other Savings": '#A8DADC',
+}
+
 # File formats for export
 EXPORT_FORMATS = [
     ("PNG files", "*.png"),

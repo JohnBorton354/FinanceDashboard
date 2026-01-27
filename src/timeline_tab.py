@@ -421,16 +421,18 @@ class TimelineTab:
         x = np.arange(len(labels))
         width = 0.6
 
-        # Color palette
-        colors = plt.cm.Set3(np.linspace(0, 1, len(categories)))
+        # Fallback colors for unknown categories
+        fallback_colors = plt.cm.Set3(np.linspace(0, 1, 12))
 
         # Create stacked bars
         bottom = np.zeros(len(labels))
 
         for i, cat in enumerate(categories):
             values = data[cat]
+            # Use predefined color or fallback
+            color = CATEGORY_COLORS.get(cat, fallback_colors[i % len(fallback_colors)])
             bars = self.ax_timeline.bar(x, values, width, label=cat, bottom=bottom,
-                               color=colors[i], edgecolor='white', linewidth=0.5)
+                               color=color, edgecolor='white', linewidth=0.5)
 
             # Store bar patches and associated data for tooltips
             for j, (bar, value) in enumerate(zip(bars, values)):
