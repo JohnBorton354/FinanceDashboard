@@ -151,21 +151,6 @@ class DataManager:
                 )
             ''')
 
-            # Asset value history table for tracking changes over time
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS asset_value_history (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    asset_type TEXT NOT NULL CHECK(asset_type IN ('investment', 'savings', 'loan')),
-                    asset_id INTEGER NOT NULL,
-                    record_date DATE NOT NULL,
-                    value REAL NOT NULL,
-                    transaction_id INTEGER,
-                    notes TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    UNIQUE(asset_type, asset_id, record_date)
-                )
-            ''')
-
             # ============================================================
             # INDEXES FOR PERFORMANCE
             # ============================================================
@@ -189,17 +174,6 @@ class DataManager:
             cursor.execute('''
                 CREATE INDEX IF NOT EXISTS idx_transaction_types_type_category
                 ON transaction_types(type, category)
-            ''')
-
-            # Asset history indexes
-            cursor.execute('''
-                CREATE INDEX IF NOT EXISTS idx_asset_history_type_id
-                ON asset_value_history(asset_type, asset_id)
-            ''')
-
-            cursor.execute('''
-                CREATE INDEX IF NOT EXISTS idx_asset_history_date
-                ON asset_value_history(record_date)
             ''')
 
             # Populate default transaction types
@@ -1311,48 +1285,64 @@ class DataManager:
             self.logger.error(f"Error getting total debt: {e}")
             return 0.0
 
+    def get_loan_remaining_balance(self, loan_id: int) -> Optional[float]:
+        """Get remaining balance for a specific loan"""
+        self.logger.debug(f"Getting remaining balance for loan id={loan_id}")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT remaining_balance FROM loans WHERE id = ?', (loan_id,))
+                result = cursor.fetchone()
+                return result[0] if result else None
+        except Exception as e:
+            self.logger.error(f"Error getting loan remaining balance: {e}")
+            return None
+
     # ============================================================
     # ASSET VALUE HISTORY MANAGEMENT
     # ============================================================
 
-    def record_asset_value(self, asset_type: str, asset_id: int, record_date: str,
-                           value: float, transaction_id: int = None, notes: str = None) -> bool:
-        """Record a value snapshot for an asset. Updates if entry exists for same date."""
-        self.logger.debug(f"Recording {asset_type} id={asset_id} value={value} on {record_date}")
-        try:
-            with self.get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute('''
-                    INSERT OR REPLACE INTO asset_value_history
-                    (asset_type, asset_id, record_date, value, transaction_id, notes)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                ''', (asset_type, asset_id, record_date, value, transaction_id, notes))
-                return True
-        except Exception as e:
-            self.logger.error(f"Error recording asset value: {e}")
-            return False
-
     def get_asset_history(self, asset_type: str, asset_id: int,
                           start_date: str = None, end_date: str = None) -> pd.DataFrame:
-        """Get value history for a specific asset."""
+        """Get contribution history for a specific asset by matching transaction descriptions."""
         self.logger.debug(f"Getting history for {asset_type} id={asset_id}")
         try:
             with self.get_connection() as conn:
+                cursor = conn.cursor()
+
+                # Get the asset name based on type
+                if asset_type == 'investment':
+                    cursor.execute('SELECT name FROM investments WHERE id = ?', (asset_id,))
+                elif asset_type == 'savings':
+                    cursor.execute('SELECT name FROM savings_accounts WHERE id = ?', (asset_id,))
+                elif asset_type == 'loan':
+                    cursor.execute('SELECT name FROM loans WHERE id = ?', (asset_id,))
+                else:
+                    return pd.DataFrame()
+
+                result = cursor.fetchone()
+                if not result:
+                    return pd.DataFrame()
+
+                asset_name = result[0]
+
+                # Query transactions where description matches asset name
                 query = '''
-                    SELECT record_date, value, notes
-                    FROM asset_value_history
-                    WHERE asset_type = ? AND asset_id = ?
+                    SELECT t.date as record_date, t.amount as value, t.notes
+                    FROM transactions t
+                    JOIN transaction_types tt ON t.transaction_type_id = tt.id
+                    WHERE tt.description = ? AND tt.type = 'Contribution'
                 '''
-                params = [asset_type, asset_id]
+                params = [asset_name]
 
                 if start_date:
-                    query += ' AND record_date >= ?'
+                    query += ' AND t.date >= ?'
                     params.append(start_date)
                 if end_date:
-                    query += ' AND record_date <= ?'
+                    query += ' AND t.date <= ?'
                     params.append(end_date)
 
-                query += ' ORDER BY record_date'
+                query += ' ORDER BY t.date'
                 return pd.read_sql_query(query, conn, params=params)
         except Exception as e:
             self.logger.error(f"Error getting asset history: {e}")
@@ -1360,25 +1350,44 @@ class DataManager:
 
     def get_all_assets_history(self, asset_type: str,
                                start_date: str = None, end_date: str = None) -> pd.DataFrame:
-        """Get aggregated value history for all assets of a type."""
+        """Get aggregated contribution history for all assets of a type."""
         self.logger.debug(f"Getting all {asset_type} history")
         try:
             with self.get_connection() as conn:
-                query = '''
-                    SELECT record_date, SUM(value) as total_value
-                    FROM asset_value_history
-                    WHERE asset_type = ?
+                cursor = conn.cursor()
+
+                # Get all asset names for this type
+                if asset_type == 'investment':
+                    cursor.execute('SELECT name FROM investments')
+                elif asset_type == 'savings':
+                    cursor.execute('SELECT name FROM savings_accounts')
+                elif asset_type == 'loan':
+                    cursor.execute('SELECT name FROM loans')
+                else:
+                    return pd.DataFrame()
+
+                asset_names = [row[0] for row in cursor.fetchall()]
+                if not asset_names:
+                    return pd.DataFrame()
+
+                # Build query with placeholders for asset names
+                placeholders = ','.join(['?' for _ in asset_names])
+                query = f'''
+                    SELECT t.date as record_date, SUM(t.amount) as total_value
+                    FROM transactions t
+                    JOIN transaction_types tt ON t.transaction_type_id = tt.id
+                    WHERE tt.description IN ({placeholders}) AND tt.type = 'Contribution'
                 '''
-                params = [asset_type]
+                params = asset_names.copy()
 
                 if start_date:
-                    query += ' AND record_date >= ?'
+                    query += ' AND t.date >= ?'
                     params.append(start_date)
                 if end_date:
-                    query += ' AND record_date <= ?'
+                    query += ' AND t.date <= ?'
                     params.append(end_date)
 
-                query += ' GROUP BY record_date ORDER BY record_date'
+                query += ' GROUP BY t.date ORDER BY t.date'
                 return pd.read_sql_query(query, conn, params=params)
         except Exception as e:
             self.logger.error(f"Error getting all assets history: {e}")
@@ -1401,6 +1410,51 @@ class DataManager:
                 return [{'id': row[0], 'name': row[1]} for row in cursor.fetchall()]
         except Exception as e:
             self.logger.error(f"Error getting asset names: {e}")
+            return []
+
+    def get_assets_for_contribution(self, category: str, subcategory: str = None) -> List[Dict]:
+        """
+        Get assets that match a contribution category and subcategory.
+        Returns list of dicts with 'name', 'id', and 'asset_type' keys.
+        """
+        self.logger.debug(f"Getting assets for category={category}, subcategory={subcategory}")
+        results = []
+
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+
+                # Investment types (401k, IRA, Roth IRA)
+                if category in ['401k', 'IRA', 'Roth IRA']:
+                    cursor.execute(
+                        'SELECT id, name FROM investments WHERE type = ? ORDER BY name',
+                        (category,)
+                    )
+                    for row in cursor.fetchall():
+                        results.append({'id': row[0], 'name': row[1], 'asset_type': 'investment'})
+
+                # Savings account types (Emergency Fund, General Savings, Other Savings)
+                elif category in ['Emergency Fund', 'General Savings', 'Other Savings']:
+                    cursor.execute(
+                        'SELECT id, name FROM savings_accounts WHERE account_type = ? ORDER BY name',
+                        (category,)
+                    )
+                    for row in cursor.fetchall():
+                        results.append({'id': row[0], 'name': row[1], 'asset_type': 'savings'})
+
+                # Loan types (matched by subcategory)
+                elif category == 'Loan' and subcategory:
+                    cursor.execute(
+                        'SELECT id, name FROM loans WHERE type = ? ORDER BY name',
+                        (subcategory,)
+                    )
+                    for row in cursor.fetchall():
+                        results.append({'id': row[0], 'name': row[1], 'asset_type': 'loan'})
+
+                return results
+
+        except Exception as e:
+            self.logger.error(f"Error getting assets for contribution: {e}")
             return []
 
     def find_matching_asset(self, description: str) -> dict:
@@ -1439,9 +1493,8 @@ class DataManager:
             return None
 
     def update_asset_from_transaction(self, asset_type: str, asset_id: int,
-                                       amount: float, is_new_value: bool,
-                                       record_date: str, transaction_id: int = None) -> bool:
-        """Update asset current value and record history from a transaction."""
+                                       amount: float, is_new_value: bool) -> bool:
+        """Update asset current value from a transaction."""
         self.logger.debug(f"Updating {asset_type} id={asset_id} with amount={amount}, is_new_value={is_new_value}")
         try:
             with self.get_connection() as conn:
@@ -1479,13 +1532,77 @@ class DataManager:
                 else:
                     return False
 
-                # Record the history
-                self.record_asset_value(asset_type, asset_id, record_date, new_value, transaction_id)
                 return True
 
         except Exception as e:
             self.logger.error(f"Error updating asset from transaction: {e}")
             return False
+
+    def reverse_asset_from_transaction(self, asset_type: str, asset_id: int, amount: float) -> bool:
+        """Reverse asset update when a contribution transaction is deleted."""
+        self.logger.debug(f"Reversing {asset_type} id={asset_id} by amount={amount}")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+
+                if asset_type == 'investment':
+                    cursor.execute('SELECT current_value FROM investments WHERE id = ?', (asset_id,))
+                    current = cursor.fetchone()[0] or 0
+                    new_value = max(0, current - amount)  # Subtract contribution
+                    cursor.execute('UPDATE investments SET current_value = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                                   (new_value, asset_id))
+
+                elif asset_type == 'savings':
+                    cursor.execute('SELECT balance FROM savings_accounts WHERE id = ?', (asset_id,))
+                    current = cursor.fetchone()[0] or 0
+                    new_value = max(0, current - amount)  # Subtract contribution
+                    cursor.execute('UPDATE savings_accounts SET balance = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                                   (new_value, asset_id))
+
+                elif asset_type == 'loan':
+                    cursor.execute('SELECT remaining_balance, original_amount FROM loans WHERE id = ?', (asset_id,))
+                    row = cursor.fetchone()
+                    current = row[0] or 0
+                    original = row[1] or 0
+                    new_value = min(original, current + amount)  # Add payment back, don't exceed original
+                    cursor.execute('UPDATE loans SET remaining_balance = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                                   (new_value, asset_id))
+                else:
+                    return False
+
+                return True
+
+        except Exception as e:
+            self.logger.error(f"Error reversing asset from transaction: {e}")
+            return False
+
+    def get_transaction_by_id(self, transaction_id: int) -> Optional[Dict]:
+        """Get a single transaction by ID"""
+        self.logger.debug(f"Getting transaction id={transaction_id}")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT t.id, t.date, t.amount, tt.description, tt.type, tt.category, tt.subcategory
+                    FROM transactions t
+                    JOIN transaction_types tt ON t.transaction_type_id = tt.id
+                    WHERE t.id = ?
+                ''', (transaction_id,))
+                row = cursor.fetchone()
+                if row:
+                    return {
+                        'id': row[0],
+                        'date': row[1],
+                        'amount': row[2],
+                        'description': row[3],
+                        'type': row[4],
+                        'category': row[5],
+                        'subcategory': row[6]
+                    }
+                return None
+        except Exception as e:
+            self.logger.error(f"Error getting transaction by id: {e}")
+            return None
 
     # ============================================================
     # COMPREHENSIVE FINANCIAL SUMMARY

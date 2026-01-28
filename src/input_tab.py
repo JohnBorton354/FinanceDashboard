@@ -74,6 +74,10 @@ class InputTab:
         # Transaction count variables
         self.total_count_var = tk.StringVar(value="Total: 0")
         self.filtered_count_var = tk.StringVar(value="Showing: 0")
+
+        # Asset selection for Contribution transactions
+        self.asset_list = []
+        self.selected_asset = None
     
     def create_input_form(self):
         self.logger.debug("Entered")
@@ -111,14 +115,23 @@ class InputTab:
         ttk.Label(form_frame, text="Subcategory:").grid(row=1, column=2, sticky='w', pady=2, padx=(20,0))
         self.subcategory_combo = ttk.Combobox(form_frame, textvariable=self.subcategory_var, width=12)
         self.subcategory_combo.grid(row=1, column=3, sticky='w', padx=5)
+        self.subcategory_combo.bind('<<ComboboxSelected>>', self._on_subcategory_selected)
 
         # Amount
         ttk.Label(form_frame, text="Amount:").grid(row=2, column=0, sticky='w', pady=2)
         ttk.Entry(form_frame, textvariable=self.amount_var, width=12).grid(row=2, column=1, sticky='w', padx=5)
 
-        # Description
-        ttk.Label(form_frame, text="Description:").grid(row=2, column=2, sticky='w', pady=2, padx=(20,0))
-        ttk.Entry(form_frame, textvariable=self.description_var, width=30).grid(row=2, column=3, sticky='w', padx=5)
+        # Description / Name (switches based on transaction type)
+        self.description_label = ttk.Label(form_frame, text="Description:")
+        self.description_label.grid(row=2, column=2, sticky='w', pady=2, padx=(20,0))
+
+        # Entry for regular transactions (Income/Expense)
+        self.description_entry = ttk.Entry(form_frame, textvariable=self.description_var, width=30)
+        self.description_entry.grid(row=2, column=3, sticky='w', padx=5)
+
+        # Combobox for Contributions (hidden initially)
+        self.name_combo = ttk.Combobox(form_frame, textvariable=self.description_var, width=28)
+        self.name_combo.bind('<<ComboboxSelected>>', self._on_asset_selected)
 
         # Buttons
         button_frame = ttk.Frame(form_frame)
@@ -470,32 +483,93 @@ class InputTab:
         self.logger.debug("Entered")
         """Update category dropdown based on transaction type"""
         transaction_type = self.type_var.get()
-        
+
         if transaction_type == "Income":
             categories = INCOME_CATEGORIES
         elif transaction_type == "Expense":
             categories = EXPENSE_CATEGORIES
+        elif transaction_type == "Contribution":
+            categories = CONTRIBUTION_CATEGORIES
         else:
             categories = []
-        
+
         self.category_combo['values'] = categories
         self.category_var.set("")
         self.subcategory_var.set("")
         self.subcategory_combo['values'] = []
+        self.description_var.set("")
+        self.selected_asset = None
+
+        # Switch between Description Entry and Name Combobox
+        if transaction_type == "Contribution":
+            self.description_label.config(text="Description:")
+            self.description_entry.grid_remove()
+            self.name_combo.grid(row=2, column=3, sticky='w', padx=5)
+            self.name_combo['values'] = []
+        else:
+            self.description_label.config(text="Description:")
+            self.name_combo.grid_remove()
+            self.description_entry.grid(row=2, column=3, sticky='w', padx=5)
     
     def update_subcategories(self, event=None):
         self.logger.debug("Entered")
         """Update subcategory dropdown based on category"""
         category = self.category_var.get()
         transaction_type = self.type_var.get()
-        
+
         if transaction_type == "Income":
             subcategories = INCOME_SUBCATEGORIES.get(category, [])
+        elif transaction_type == "Contribution":
+            subcategories = CONTRIBUTION_SUBCATEGORIES.get(category, [])
         else:
             subcategories = EXPENSE_SUBCATEGORIES.get(category, [])
-        
+
         self.subcategory_combo['values'] = subcategories
         self.subcategory_var.set("")
+
+        # For Contributions, update the asset name dropdown
+        if transaction_type == "Contribution":
+            self._update_asset_names()
+
+    def _on_subcategory_selected(self, event=None):
+        """Handle subcategory selection - update assets for Contributions"""
+        if self.type_var.get() == "Contribution":
+            self._update_asset_names()
+
+    def _update_asset_names(self, event=None):
+        """Update asset name dropdown for Contribution transactions"""
+        self.logger.debug("Entered")
+        category = self.category_var.get()
+        subcategory = self.subcategory_var.get()
+
+        if not category:
+            self.name_combo['values'] = []
+            return
+
+        # Get matching assets from data manager
+        assets = self.data_manager.get_assets_for_contribution(category, subcategory)
+        self.asset_list = assets  # Store for lookup when selected
+
+        # Populate combobox with asset names
+        asset_names = [asset['name'] for asset in assets]
+        self.name_combo['values'] = asset_names
+
+        # Clear current selection
+        self.description_var.set("")
+        self.selected_asset = None
+
+    def _on_asset_selected(self, event=None):
+        """Handle asset selection from the name dropdown"""
+        self.logger.debug("Entered")
+        selected_name = self.description_var.get()
+
+        if hasattr(self, 'asset_list'):
+            for asset in self.asset_list:
+                if asset['name'] == selected_name:
+                    self.selected_asset = asset
+                    return
+
+        self.selected_asset = None
     
     def add_transaction(self):
         self.logger.debug("Entered")
@@ -532,16 +606,28 @@ class InputTab:
                 if matched_asset:
                     asset_update_info = self._show_asset_match_dialog(matched_asset, amount)
 
+                    # Validate loan payment doesn't exceed remaining balance
+                    if (asset_update_info and asset_update_info.get('link') and
+                        asset_update_info['asset_type'] == 'loan' and
+                        not asset_update_info['is_new_value']):
+                        remaining = self.data_manager.get_loan_remaining_balance(asset_update_info['asset_id'])
+                        if remaining is not None and amount > remaining:
+                            show_error(self.frame, "Error",
+                                      f"Payment amount (${amount:,.2f}) exceeds remaining loan balance (${remaining:,.2f})")
+                            return
+                else:
+                    show_error(self.frame, "Error", "Asset does not exist")
+                    return
+
             # Add to data manager
-            if self.data_manager.add_transaction(transaction):
+            if self.data_manager.add_transaction(transaction['date'],transaction['amount'],transaction['description'],transaction['type'],transaction['category'],transaction['subcategory']):
                 # Update the matched asset if user chose to link
                 if asset_update_info and asset_update_info.get('link'):
                     self.data_manager.update_asset_from_transaction(
                         asset_type=asset_update_info['asset_type'],
                         asset_id=asset_update_info['asset_id'],
                         amount=amount,
-                        is_new_value=asset_update_info['is_new_value'],
-                        record_date=self.date_var.get()
+                        is_new_value=asset_update_info['is_new_value']
                     )
                 self.clear_form()
                 self.refresh_callback()
@@ -636,31 +722,27 @@ class InputTab:
 
         if ask_yes_no(self.frame, "Confirm", "Are you sure you want to delete this transaction?"):
             try:
-                # Get the first selected item (assuming single selection)
-                item_values = self.transaction_tree.item(selected[0])['values']
-                if not item_values:
-                    return
-                
-                # Find transaction by matching date, type, category, amount
-                date_str = item_values[0]
-                transaction_type = item_values[1]
-                category = item_values[2]
-                amount_str = item_values[4].replace('$', '').replace('-', '').replace(',', '')
-                amount = float(amount_str)
-                
-                # Find matching transaction
-                for transaction in self.data_manager.get_transactions_df():
-                    if (transaction['date'] == date_str and 
-                        transaction['type'] == transaction_type and
-                        transaction['category'] == category and
-                        abs(transaction['amount'] - amount) < 0.01):  # Handle floating point comparison
-                        
-                        if self.data_manager.delete_transaction(transaction['id']):
-                            self.refresh_callback()
-                            show_info(self.frame, "Success", "Transaction deleted successfully!")
-                        else:
-                            show_error(self.frame, "Error", "Failed to delete transaction")
-                        break
+                # The transaction ID is stored as the treeview item's iid
+                transaction_id = selected[0]
+
+                # Get transaction details before deleting (for reversing asset updates)
+                transaction = self.data_manager.get_transaction_by_id(transaction_id)
+
+                if self.data_manager.delete_transaction(transaction_id):
+                    # If it was a Contribution, reverse the asset update
+                    if transaction and transaction['type'] == 'Contribution':
+                        matched_asset = self.data_manager.find_matching_asset(transaction['description'])
+                        if matched_asset:
+                            self.data_manager.reverse_asset_from_transaction(
+                                asset_type=matched_asset['asset_type'],
+                                asset_id=matched_asset['asset_id'],
+                                amount=transaction['amount']
+                            )
+
+                    self.refresh_callback()
+                    show_info(self.frame, "Success", "Transaction deleted successfully!")
+                else:
+                    show_error(self.frame, "Error", "Failed to delete transaction")
 
             except Exception as e:
                 show_error(self.frame, "Error", f"Error deleting transaction: {str(e)}")
@@ -781,7 +863,7 @@ class InputTab:
                 amount_str = f"-{amount_str}"
                 tag = "Expense"
             elif type_str == 'Contribution':
-                tag = "Retirement"
+                tag = "Contribution"
 
             self.transaction_tree.insert('', 'end', iid=transaction.loc['id'], values=(
                 date_str,
@@ -798,4 +880,4 @@ class InputTab:
 
         self.transaction_tree.tag_configure('Income', background="#03310e")
         self.transaction_tree.tag_configure('Expense', background="#530b0b")
-        self.transaction_tree.tag_configure('Retirement', background="#1a3a52")
+        self.transaction_tree.tag_configure('Contribution', background="#1a3a52")

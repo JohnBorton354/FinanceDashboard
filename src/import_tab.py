@@ -657,15 +657,22 @@ class ImportTab:
             if self.data_manager.import_transactions(transactions_to_import):
                 # Apply asset updates for Contribution
                 assets_updated = 0
+                skipped_loan_payments = 0
                 for update in asset_updates:
+                    # For loans, validate payment doesn't exceed remaining balance
+                    if update['asset_type'] == 'loan':
+                        remaining = self.data_manager.get_loan_remaining_balance(update['asset_id'])
+                        if remaining is not None and update['amount'] > remaining:
+                            skipped_loan_payments += 1
+                            continue  # Skip this update
+
                     # For loans, subtract payment; for investments/savings, add contribution
-                    is_new_value = False  # Imported values are treated as contibution
+                    is_new_value = False  # Imported values are treated as contribution
                     success = self.data_manager.update_asset_from_transaction(
                         asset_type=update['asset_type'],
                         asset_id=update['asset_id'],
                         amount=update['amount'],
-                        is_new_value=is_new_value,
-                        record_date=update['date']
+                        is_new_value=is_new_value
                     )
                     if success:
                         assets_updated += 1
@@ -684,6 +691,8 @@ class ImportTab:
                     success_msg += f"\n\n{needs_review} transactions with '???' category were skipped."
                 if skipped_contibution > 0:
                     success_msg += f"\n\n{skipped_contibution} Contribution skipped (no matching asset)."
+                if skipped_loan_payments > 0:
+                    success_msg += f"\n\n{skipped_loan_payments} loan payment(s) skipped (exceeded remaining balance)."
                 show_info(self.frame, "Import Complete", success_msg)
             else:
                 show_error(self.frame, "Import Error", "Failed to import data")

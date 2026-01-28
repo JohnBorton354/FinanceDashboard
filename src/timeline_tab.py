@@ -44,9 +44,9 @@ class TimelineTab:
                        value="Yearly", command=self._update_timeline_period_selector).pack(side=tk.LEFT, padx=5)
 
         # Type filter (right side)
-        self.timeline_type_var = tk.StringVar(value="All")
+        self.timeline_type_var = tk.StringVar(value="Expense")
         type_combo = ttk.Combobox(timeline_ctrl_frame, textvariable=self.timeline_type_var,
-                                  values=['All', 'Expense', 'Income', 'Contribution'],
+                                  values=['Expense', 'Income', 'Contribution'], # Removed All
                                   state='readonly', width=15)
         type_combo.pack(side=tk.RIGHT, padx=(5, 0))
         type_combo.bind('<<ComboboxSelected>>', lambda _: self._update_timeline_period_selector())
@@ -261,10 +261,12 @@ class TimelineTab:
         df['week_start'] = df['date'] - pd.to_timedelta(df['date'].dt.dayofweek, unit='d')
         week_category_data = df.groupby(['week_start', 'category', 'type'])['amount'].sum().reset_index()
 
-        # Get all unique categories from the entire dataset (not just this month)
+        # Get unique categories for the current type filter
+        type_filter = self.timeline_type_var.get()
         all_df = self.transaction_manager.get_transactions_df()
         if not all_df.empty:
-            all_categories = sorted(all_df['category'].unique())
+            type_df = all_df[all_df['type'] == type_filter]
+            all_categories = sorted(type_df['category'].unique()) if not type_df.empty else []
         else:
             all_categories = sorted(df['category'].unique()) if not df.empty else []
 
@@ -335,10 +337,12 @@ class TimelineTab:
         df['month'] = df['date'].dt.to_period('M')
         month_category_data = df.groupby(['month', 'category', 'type'])['amount'].sum().reset_index()
 
-        # Get all unique categories from the entire dataset (not just this year)
+        # Get unique categories for the current type filter
+        type_filter = self.timeline_type_var.get()
         all_df = self.transaction_manager.get_transactions_df()
         if not all_df.empty:
-            all_categories = sorted(all_df['category'].unique())
+            type_df = all_df[all_df['type'] == type_filter]
+            all_categories = sorted(type_df['category'].unique()) if not type_df.empty else []
         else:
             all_categories = sorted(df['category'].unique()) if not df.empty else []
 

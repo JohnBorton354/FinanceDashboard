@@ -354,10 +354,8 @@ class AssetTab:
         self.calc_type_var = tk.StringVar(value="loan")
         ttk.Radiobutton(calc_frame, text="Loan Amortization", variable=self.calc_type_var, 
                        value="loan").pack(side='left', padx=10)
-        ttk.Radiobutton(calc_frame, text="Investment Growth", variable=self.calc_type_var, 
+        ttk.Radiobutton(calc_frame, text="Savings/Investment Growth", variable=self.calc_type_var, 
                        value="investment").pack(side='left', padx=10)
-        ttk.Radiobutton(calc_frame, text="Savings Growth", variable=self.calc_type_var, 
-                       value="savings").pack(side='left', padx=10)
         
         # Input fields
         ttk.Label(input_frame, text="Principal Amount:").grid(row=1, column=0, sticky='e', padx=5, pady=5)
@@ -417,9 +415,8 @@ class AssetTab:
                 self._calculate_loan_amortization(principal, rate, months, monthly_payment)
             elif calc_type == "investment":
                 self._calculate_investment_growth(principal, rate, months, monthly_payment)
-            else:  # savings
-                self._calculate_savings_growth(principal, rate, months, monthly_payment)
-                
+            else:
+                self.logger.error("Invalid radio button selection")
         except Exception as e:
             show_error(self.frame, "Calculation Error", f"Error in calculation: {str(e)}")
     
@@ -1299,6 +1296,9 @@ Return on Investment: {roi:.2f}%"""
             df = self.data_manager.get_all_assets_history('investment')
             title = "All Investments - Value Over Time"
             value_col = 'total_value'
+            # Get total initial investment for all investments
+            investments_df = self.data_manager.get_investments_df()
+            initial_value = investments_df['initial_investment'].sum() if not investments_df.empty else 0
         else:
             # Find asset ID by name
             assets = self.data_manager.get_asset_names_for_type('investment')
@@ -1309,17 +1309,21 @@ Return on Investment: {roi:.2f}%"""
             df = self.data_manager.get_asset_history('investment', asset_id)
             title = f"{selected} - Value Over Time"
             value_col = 'value'
+            # Get initial investment for this specific investment
+            investments_df = self.data_manager.get_investments_df()
+            inv_row = investments_df[investments_df['id'] == asset_id]
+            initial_value = inv_row['initial_investment'].iloc[0] if not inv_row.empty else 0
 
         if df.empty:
             self._show_no_data_message(self.investment_ax, self.investment_canvas)
             return
 
-        # Plot
+        # Calculate cumulative contributions starting from initial value
         dates = df['record_date']
-        values = df[value_col]
+        contributions = df[value_col].cumsum() + initial_value
 
-        self.investment_ax.plot(dates, values, 'lime', linewidth=2, marker='o', markersize=4)
-        self.investment_ax.fill_between(dates, values, alpha=0.3, color='lime')
+        self.investment_ax.plot(dates, contributions, 'lime', linewidth=2, marker='o', markersize=4)
+        self.investment_ax.fill_between(dates, contributions, alpha=0.3, color='lime')
 
         # Styling
         self.investment_ax.set_title(title, fontsize=11, fontweight='bold', color='wheat')
@@ -1344,6 +1348,8 @@ Return on Investment: {roi:.2f}%"""
             df = self.data_manager.get_all_assets_history('savings')
             title = "All Savings - Balance Over Time"
             value_col = 'total_value'
+            # No initial balance tracking for "all" - start from 0
+            initial_value = 0
         else:
             assets = self.data_manager.get_asset_names_for_type('savings')
             asset_id = next((a['id'] for a in assets if a['name'] == selected), None)
@@ -1353,16 +1359,19 @@ Return on Investment: {roi:.2f}%"""
             df = self.data_manager.get_asset_history('savings', asset_id)
             title = f"{selected} - Balance Over Time"
             value_col = 'value'
+            # No initial balance field in savings_accounts, start from 0
+            initial_value = 0
 
         if df.empty:
             self._show_no_data_message(self.savings_ax, self.savings_canvas)
             return
 
+        # Calculate cumulative contributions
         dates = df['record_date']
-        values = df[value_col]
+        balances = df[value_col].cumsum() + initial_value
 
-        self.savings_ax.plot(dates, values, '#00F5D4', linewidth=2, marker='o', markersize=4)
-        self.savings_ax.fill_between(dates, values, alpha=0.3, color='#00F5D4')
+        self.savings_ax.plot(dates, balances, '#00F5D4', linewidth=2, marker='o', markersize=4)
+        self.savings_ax.fill_between(dates, balances, alpha=0.3, color='#00F5D4')
 
         self.savings_ax.set_title(title, fontsize=11, fontweight='bold', color='wheat')
         self.savings_ax.set_xlabel("Date", color='wheat', fontsize=9)
@@ -1386,7 +1395,9 @@ Return on Investment: {roi:.2f}%"""
             df = self.data_manager.get_all_assets_history('loan')
             title = "All Loans - Remaining Balance Over Time"
             value_col = 'total_value'
-            original_amount = None
+            # Get total original amount for all loans
+            loans_df = self.data_manager.get_loans_df()
+            original_amount = loans_df['original_amount'].sum() if not loans_df.empty else 0
         else:
             assets = self.data_manager.get_asset_names_for_type('loan')
             asset_id = next((a['id'] for a in assets if a['name'] == selected), None)
@@ -1396,26 +1407,33 @@ Return on Investment: {roi:.2f}%"""
             df = self.data_manager.get_asset_history('loan', asset_id)
             title = f"{selected} - Payoff Progress"
             value_col = 'value'
-            # Get original amount for reference line
+            # Get original amount for this specific loan
             loans_df = self.data_manager.get_loans_df()
             loan_row = loans_df[loans_df['id'] == asset_id]
-            original_amount = loan_row['original_amount'].iloc[0] if not loan_row.empty else None
+            original_amount = loan_row['original_amount'].iloc[0] if not loan_row.empty else 0
 
         if df.empty:
             self._show_no_data_message(self.loan_ax, self.loan_canvas)
             return
 
+        # Calculate remaining balance: start from original and subtract cumulative payments
         dates = df['record_date']
-        values = df[value_col]
+        cumulative_payments = df[value_col].cumsum()
+        remaining_balance = original_amount - cumulative_payments
+        # Ensure balance doesn't go below 0
+        remaining_balance = remaining_balance.clip(lower=0)
 
         # Plot remaining balance
-        self.loan_ax.plot(dates, values, 'cyan', linewidth=2, marker='o', markersize=4, label='Remaining Balance')
-        self.loan_ax.fill_between(dates, values, alpha=0.3, color='cyan')
+        self.loan_ax.plot(dates, remaining_balance, 'cyan', linewidth=2, marker='o', markersize=4, label='Remaining Balance')
+        self.loan_ax.fill_between(dates, remaining_balance, alpha=0.3, color='cyan')
 
-        # Add original amount reference line if available
-        if original_amount is not None:
+        # Add original amount reference line
+        if original_amount > 0:
             self.loan_ax.axhline(y=original_amount, color='red', linestyle='--', linewidth=1.5,
                                  label=f'Original: ${original_amount:,.0f}', alpha=0.7)
+            # Add $0 target line
+            self.loan_ax.axhline(y=0, color='lime', linestyle='--', linewidth=1.5,
+                                 label='Paid Off', alpha=0.7)
             self.loan_ax.legend(facecolor='#2e2e2e', edgecolor='wheat', labelcolor='wheat', fontsize=8)
 
         self.loan_ax.set_title(title, fontsize=11, fontweight='bold', color='wheat')
