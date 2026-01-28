@@ -65,7 +65,7 @@ class DataManager:
                 CREATE TABLE IF NOT EXISTS transaction_types (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     description TEXT NOT NULL UNIQUE,
-                    type TEXT NOT NULL CHECK(type IN ('Income', 'Expense', 'Contributions')),
+                    type TEXT NOT NULL CHECK(type IN ('Income', 'Expense', 'Contribution')),
                     category TEXT NOT NULL,
                     subcategory TEXT,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -269,27 +269,27 @@ class DataManager:
                 except Exception as e:
                     self.logger.error(f"Error inserting {description}: {e}")
 
-        # Contributions combinations
-        for category in CONTRIBUTIONS_CATEGORIES:
-            subcategories = CONTRIBUTIONS_SUBCATEGORIES.get(category, [])
+        # Contribution combinations
+        for category in CONTRIBUTION_CATEGORIES:
+            subcategories = CONTRIBUTION_SUBCATEGORIES.get(category, [])
             if subcategories:
                 for subcategory in subcategories:
-                    description = f"Contributions - {category} - {subcategory}"
+                    description = f"Contribution - {category} - {subcategory}"
                     try:
                         cursor.execute('''
                             INSERT OR IGNORE INTO transaction_types (description, type, category, subcategory)
                             VALUES (?, ?, ?, ?)
-                        ''', (description, 'Contributions', category, subcategory))
+                        ''', (description, 'Contribution', category, subcategory))
                     except Exception as e:
                         self.logger.error(f"Error inserting {description}: {e}")
             else:
                 # Category with no subcategories
-                description = f"Contributions - {category}"
+                description = f"Contribution - {category}"
                 try:
                     cursor.execute('''
                         INSERT OR IGNORE INTO transaction_types (description, type, category, subcategory)
                         VALUES (?, ?, ?, ?)
-                    ''', (description, 'Contributions', category, None))
+                    ''', (description, 'Contribution', category, None))
                 except Exception as e:
                     self.logger.error(f"Error inserting {description}: {e}")
 
@@ -669,7 +669,7 @@ class DataManager:
         
         income_df = df[df['type'] == 'Income']
         expense_df = df[df['type'] == 'Expense']
-        savings_df = df[df['type'] == 'Contributions']
+        savings_df = df[df['type'] == 'Contribution']
         
         total_income = income_df['amount'].sum() if not income_df.empty else 0
         total_expenses = expense_df['amount'].sum() if not expense_df.empty else 0
@@ -726,7 +726,7 @@ class DataManager:
         if df.empty:
             return {}
         
-        savings_df = df[df['type'] == 'Contributions']
+        savings_df = df[df['type'] == 'Contribution']
         if savings_df.empty:
             return {}
         
@@ -782,7 +782,7 @@ class DataManager:
 
         Args:
             description: The transaction description to match
-            transaction_type: Optional filter by type ('Income', 'Expense', 'Contributions')
+            transaction_type: Optional filter by type ('Income', 'Expense', 'Contribution')
 
         Returns:
             Dictionary with type, category, subcategory, and full description, or None if no match

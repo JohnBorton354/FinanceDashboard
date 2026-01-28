@@ -46,7 +46,7 @@ class TimelineTab:
         # Type filter (right side)
         self.timeline_type_var = tk.StringVar(value="All")
         type_combo = ttk.Combobox(timeline_ctrl_frame, textvariable=self.timeline_type_var,
-                                  values=['All', 'Expense', 'Income', 'Contributions'],
+                                  values=['All', 'Expense', 'Income', 'Contribution'],
                                   state='readonly', width=15)
         type_combo.pack(side=tk.RIGHT, padx=(5, 0))
         type_combo.bind('<<ComboboxSelected>>', lambda _: self._update_timeline_period_selector())

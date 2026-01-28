@@ -8,6 +8,7 @@ from typing import Optional, Callable
 import tkinter as tk
 from tkinter import ttk
 import ttkbootstrap as tb
+from constants import *
 
 
 def center_dialog(dialog: tk.Toplevel, parent: tk.Widget = None):
@@ -292,7 +293,26 @@ def ask_ok_cancel(parent: tk.Widget, title: str, message: str) -> bool:
     result = dialog.show()
     return result == True
 
+# Helper to get all subcategories for a type and category from constants
+def get_all_subcategories_for_category(trans_type, category):
+    if trans_type == 'Income':
+        return INCOME_SUBCATEGORIES.get(category, [])
+    elif trans_type == 'Expense':
+        return EXPENSE_SUBCATEGORIES.get(category, [])
+    elif trans_type == 'Contribution':
+        return CONTRIBUTION_SUBCATEGORIES.get(category, [])
+    return []
 
+# Helper to get all categories for a type from constants
+def get_all_categories_for_type(trans_type):
+    if trans_type == 'Income':
+        return INCOME_CATEGORIES
+    elif trans_type == 'Expense':
+        return EXPENSE_CATEGORIES
+    elif trans_type == 'Contribution':
+        return CONTRIBUTION_CATEGORIES
+    return []
+    
 class DateParser:
     """Handles parsing of dates in multiple formats"""
     

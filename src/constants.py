@@ -2,7 +2,7 @@
 Constants
 Contains all constant values used throughout the application.
 """
-VALID_TRANSACTION_TYPES = ['Income', 'Expense', 'Contributions']
+VALID_TRANSACTION_TYPES = ['Income', 'Expense', 'Contribution']
 
 # Transaction categories
 INCOME_CATEGORIES = [
@@ -14,8 +14,8 @@ EXPENSE_CATEGORIES = [
     "Bills & Utilities", "Healthcare", "Education", "Travel", "Pet", "Other Expenses"
 ]
 
-CONTRIBUTIONS_CATEGORIES = [
-    "401k", "IRA", "Roth IRA", "Emergency Fund", "General Savings", "Other Savings"
+CONTRIBUTION_CATEGORIES = [
+    "401k", "IRA", "Roth IRA", "Emergency Fund", "General Savings", "Other Savings", "Loan"
 ]
 
 # Subcategory mappings
@@ -41,7 +41,7 @@ EXPENSE_SUBCATEGORIES = {
     "Other": ["Gifts", "Donations", "Fees", "Miscellaneous"]
 }
 
-CONTRIBUTIONS_SUBCATEGORIES = {
+CONTRIBUTION_SUBCATEGORIES = {
     "401k": ["Employee Contribution", "Employer Match", "Rollover"],
     "IRA": ["Traditional Contribution", "Rollover", "Conversion"],
     "Roth IRA": ["Contribution", "Conversion", "Rollover"],

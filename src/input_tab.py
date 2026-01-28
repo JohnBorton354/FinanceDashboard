@@ -149,7 +149,7 @@ class InputTab:
         # Type filter
         ttk.Label(filter_frame, text="Type:").grid(row=1, column=0, sticky='w', pady=2)
         type_filter_combo = ttk.Combobox(filter_frame, textvariable=self.filter_type_var,
-                                         values=["", "Income", "Expense", "Contributions"], width=12)
+                                         values=["", "Income", "Expense", "Contribution"], width=12)
         type_filter_combo.grid(row=1, column=1, sticky='w', padx=5)
         type_filter_combo.bind('<<ComboboxSelected>>', lambda e: self.apply_filters())
 
@@ -355,7 +355,7 @@ class InputTab:
         ttk.Label(dialog, text="Type:").grid(row=1, column=0, sticky='w', padx=10, pady=5)
         type_var = tk.StringVar(value=transaction.loc[0,'type'])
         type_combo = ttk.Combobox(dialog, textvariable=type_var, 
-                                values=['Income', 'Expense', 'Contributions'], 
+                                values=['Income', 'Expense', 'Contribution'], 
                                 state='readonly', width=28)
         type_combo.grid(row=1, column=1, sticky='w', padx=10, pady=5)
         
@@ -525,9 +525,9 @@ class InputTab:
                 "description": self.description_var.get()
             }
 
-            # Check for asset matching if Contributions transaction
+            # Check for asset matching if Contribution transaction
             asset_update_info = None
-            if self.type_var.get() == "Contributions" and self.description_var.get():
+            if self.type_var.get() == "Contribution" and self.description_var.get():
                 matched_asset = self.data_manager.find_matching_asset(self.description_var.get())
                 if matched_asset:
                     asset_update_info = self._show_asset_match_dialog(matched_asset, amount)
@@ -780,7 +780,7 @@ class InputTab:
             if type_str == 'Expense':
                 amount_str = f"-{amount_str}"
                 tag = "Expense"
-            elif type_str == 'Contributions':
+            elif type_str == 'Contribution':
                 tag = "Retirement"
 
             self.transaction_tree.insert('', 'end', iid=transaction.loc['id'], values=(

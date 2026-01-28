@@ -11,8 +11,7 @@ import os
 from typing import Callable
 from constants import *
 from Logger import *
-
-from utils import DateParser, center_dialog, show_info, show_warning, show_error, ask_yes_no
+from utils import *
 
 class ImportTab:
     """Handles CSV import interface with intelligent category mapping and inline editing"""
@@ -77,7 +76,7 @@ class ImportTab:
         ttk.Label(file_frame, text="  File Type:").pack(side='left', padx=(20, 5))
         self.file_type_var = tk.StringVar(value="Auto-Detect")
         file_type_combo = ttk.Combobox(file_frame, textvariable=self.file_type_var,
-                                       values=['Auto-Detect', 'Expense', 'Income', 'Contributions'],
+                                       values=['Auto-Detect', 'Expense', 'Income', 'Contribution'],
                                        state='readonly', width=15)
         file_type_combo.pack(side='left', padx=5)
     
@@ -223,7 +222,7 @@ class ImportTab:
     
     def _show_edit_dialog(self, item_id, row_data):
         self.logger.debug("Entered")
-        """Updated dialog with Contributions type support"""
+        """Updated dialog with Contribution type support"""
         dialog = tk.Toplevel(self.frame)
         dialog.title("Edit Transaction Category")
         dialog.geometry("450x300")
@@ -244,32 +243,10 @@ class ImportTab:
         ttk.Label(dialog, text="Type:").grid(row=2, column=0, sticky='w', padx=10, pady=5)
         type_var = tk.StringVar(value=row_data['type'])
         type_combo = ttk.Combobox(dialog, textvariable=type_var, 
-                                values=['Income', 'Expense', 'Contributions'], 
+                                values=['Income', 'Expense', 'Contribution'], 
                                 state='readonly', width=28)
         type_combo.grid(row=2, column=1, sticky='w', padx=10, pady=5)
         
-        # Helper to get all categories for a type from constants
-        def get_all_categories_for_type(trans_type):
-            self.logger.debug("Entered")
-            if trans_type == 'Income':
-                return INCOME_CATEGORIES
-            elif trans_type == 'Expense':
-                return EXPENSE_CATEGORIES
-            elif trans_type == 'Contributions':
-                return CONTRIBUTIONS_CATEGORIES
-            return []
-
-        # Helper to get all subcategories for a type and category from constants
-        def get_all_subcategories_for_category(trans_type, category):
-            self.logger.debug("Entered")
-            if trans_type == 'Income':
-                return INCOME_SUBCATEGORIES.get(category, [])
-            elif trans_type == 'Expense':
-                return EXPENSE_SUBCATEGORIES.get(category, [])
-            elif trans_type == 'Contributions':
-                return CONTRIBUTIONS_SUBCATEGORIES.get(category, [])
-            return []
-
         # Category
         ttk.Label(dialog, text="Category:").grid(row=3, column=0, sticky='w', padx=10, pady=5)
         category_var = tk.StringVar(value=row_data['category'] if row_data['category'] != '???' else '')
@@ -371,10 +348,10 @@ class ImportTab:
         """Update status bar with current counts"""
         total = len(self.csv_preview_data)
         needs_review = sum(1 for row in self.csv_preview_data if row['needs_review'])
-        auto_id = sum(1 for row in self.csv_preview_data if row['status'] == 'Auto-Identified')
+        id = sum(1 for row in self.csv_preview_data if row['status'] == 'Identified')
         edited = sum(1 for row in self.csv_preview_data if row['status'] == 'Edited')
         
-        status_msg = f"Total: {total} | Auto-ID: {auto_id} | Edited: {edited} | Review: {needs_review}"
+        status_msg = f"Total: {total} | Identified: {id} | Edited: {edited} | Review: {needs_review}"
         self.import_status_var.set(status_msg)
         
         # Update unidentified rows list
@@ -500,7 +477,7 @@ class ImportTab:
                         if prediction:
                             category = prediction['category']
                             subcategory = prediction['subcategory'] or '???'
-                            status = 'Auto-Identified'
+                            status = 'Identified'
                             tag = 'identified'
                             identified_count += 1
                         else:
@@ -607,12 +584,12 @@ class ImportTab:
                     if subcategory not in EXPENSE_SUBCATEGORIES[cat]:
                         reason = "Subcategory"
                         break
-        elif transaction_type == "Contributions":
-            if category not in CONTRIBUTIONS_CATEGORIES:
+        elif transaction_type == "Contribution":
+            if category not in CONTRIBUTION_CATEGORIES:
                 reason = "Category"
-            for cat in CONTRIBUTIONS_CATEGORIES:
+            for cat in CONTRIBUTION_CATEGORIES:
                 if category == cat:
-                    if subcategory not in CONTRIBUTIONS_SUBCATEGORIES[cat]:
+                    if subcategory not in CONTRIBUTION_SUBCATEGORIES[cat]:
                         reason = "Subcategory"
                         break
         return reason
@@ -638,7 +615,8 @@ class ImportTab:
         try:
             # Convert preview data to transaction format
             transactions_to_import = []
-            skipped_contributions = 0
+            skipped_contibution = 0
+            asset_updates = []  # Track asset updates to apply after import
             for row in self.csv_preview_data:
                 if row['category'] == "???":
                     continue
@@ -649,12 +627,21 @@ class ImportTab:
                 except:
                     continue
 
-                # Skip Contributions transactions that don't match an asset
-                if row['type'] == 'Contributions':
+                # For Contribution, check if it matches an asset
+                matched_asset = None
+                if row['type'] == 'Contribution':
                     matched_asset = self.data_manager.find_matching_asset(row['description'])
                     if not matched_asset:
-                        skipped_contributions += 1
+                        skipped_contibution += 1
                         continue
+                    # Store asset update info for later
+                    asset_updates.append({
+                        'asset_type': matched_asset['asset_type'],
+                        'asset_id': matched_asset['asset_id'],
+                        'amount': float(row['amount']),
+                        'date': row['date'],
+                        'is_loan': matched_asset['asset_type'] == 'loan'
+                    })
 
                 transaction = {
                     "date": row['date'],
@@ -668,18 +655,35 @@ class ImportTab:
             
             # Import transactions
             if self.data_manager.import_transactions(transactions_to_import):
+                # Apply asset updates for Contribution
+                assets_updated = 0
+                for update in asset_updates:
+                    # For loans, subtract payment; for investments/savings, add contribution
+                    is_new_value = False  # Imported values are treated as contibution
+                    success = self.data_manager.update_asset_from_transaction(
+                        asset_type=update['asset_type'],
+                        asset_id=update['asset_id'],
+                        amount=update['amount'],
+                        is_new_value=is_new_value,
+                        record_date=update['date']
+                    )
+                    if success:
+                        assets_updated += 1
+
                 # Clear preview
                 self.clear_preview(False)
                 self.csv_file_var.set("")
-                
+
                 # Refresh all tabs
                 self.refresh_callback()
-                
+
                 success_msg = f"Successfully imported {len(transactions_to_import)} transactions!"
+                if assets_updated > 0:
+                    success_msg += f"\n\n{assets_updated} asset values updated."
                 if needs_review > 0:
                     success_msg += f"\n\n{needs_review} transactions with '???' category were skipped."
-                if skipped_contributions > 0:
-                    success_msg += f"\n\n{skipped_contributions} Contributions skipped (no matching asset)."
+                if skipped_contibution > 0:
+                    success_msg += f"\n\n{skipped_contibution} Contribution skipped (no matching asset)."
                 show_info(self.frame, "Import Complete", success_msg)
             else:
                 show_error(self.frame, "Import Error", "Failed to import data")

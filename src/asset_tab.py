@@ -499,26 +499,26 @@ Payoff Time: {len(principal_paid)-1} months ({(len(principal_paid)-1)/12:.1f} ye
         self.calc_ax.set_facecolor("#1e1e1e")
         
         balances = [principal]
-        contributions_total = [principal]
+        contibution_total = [principal]
         
         balance = principal
-        total_contributions = principal
+        total_contibution = principal
         
         for month in range(months):
             balance = balance * (1 + monthly_rate) + monthly_contribution
-            total_contributions += monthly_contribution
+            total_contibution += monthly_contribution
             
             balances.append(balance)
 
-            contributions_total.append(total_contributions)
+            contibution_total.append(total_contibution)
 
         # Plot
         months_range = range(len(balances))
         self.calc_ax.plot(months_range, balances, 'lime', linewidth=2, label='Investment Value')
-        self.calc_ax.plot(months_range, contributions_total, 'orange', linewidth=2, 
+        self.calc_ax.plot(months_range, contibution_total, 'orange', linewidth=2, 
                          linestyle='--', label='Total Contributions')
                          
-        self.calc_ax.fill_between(months_range, balances, contributions_total, 
+        self.calc_ax.fill_between(months_range, balances, contibution_total, 
                                  alpha=0.3, color='lime', label='Gains')
         
         self.calc_ax.set_title("Investment Growth Projection", fontsize=12, fontweight='bold', color='wheat')
@@ -537,7 +537,7 @@ Payoff Time: {len(principal_paid)-1} months ({(len(principal_paid)-1)/12:.1f} ye
         
         # Display results
         final_value = balances[-1]
-        total_contrib = contributions_total[-1]
+        total_contrib = contibution_total[-1]
         gains = final_value - total_contrib
         roi = (gains / total_contrib) * 100 if total_contrib > 0 else 0
         
