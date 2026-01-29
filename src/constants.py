@@ -48,7 +48,7 @@ CONTRIBUTION_SUBCATEGORIES = {
     "Emergency Fund": ["Automatic Transfer", "Manual Deposit", "Other"],
     "General Savings": ["Regular Deposit", "Windfall", "Other"],
     "Other Savings": ["HSA", "529 Plan", "Brokerage", "Other"],
-    "Loan":["Mortgage","Auto Loan","Student Loan", "Personal Loan", "Credit Card", "Other Loan"]
+    "Loan":["Mortgage","Auto Loan","Student Loan", "Personal Loan", "Credit Card", "Other Loan", "Prior Payment"]
 }
 
 # Date range options

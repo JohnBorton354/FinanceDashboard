@@ -298,7 +298,9 @@ class HomeTab:
             # Get transactions and calculate cash flow
             df_sorted = df.sort_values("date").copy()
             df_sorted["net"] = df_sorted.apply(
-                lambda x: x["amount"] if x["type"] == "Income" else -x["amount"],
+                lambda x: x["amount"] if x["type"] == "Income" else (
+                    -x["amount"] if x["type"] == "Expense" else x["amount"]
+                ),
                 axis=1
             )
 
@@ -337,6 +339,13 @@ class HomeTab:
             if combined_data:
                 # Create combined DataFrame and sort by date
                 combined_df = pd.DataFrame(combined_data).sort_values('date')
+
+                # Group by date to get net totals for each day
+                combined_df = combined_df.groupby('date').agg({
+                    'cash_flow': 'sum',
+                    'asset': 'sum',
+                    'liability': 'sum'
+                }).reset_index()
 
                 # Calculate cumulative values
                 combined_df['cumulative_cash'] = combined_df['cash_flow'].cumsum()

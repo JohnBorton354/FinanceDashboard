@@ -56,7 +56,7 @@ class InputTab:
     def init_variables(self):
         self.logger.debug("Entered")
         """Initialize tkinter variables"""
-        self.date_var = tk.StringVar(value=datetime.now().strftime("%Y-%m-%d"))
+        self.date_var = tk.StringVar(value=datetime.now().strftime("%m/%d/%y"))
         self.type_var = tk.StringVar()
         self.category_var = tk.StringVar()
         self.subcategory_var = tk.StringVar()
@@ -97,7 +97,8 @@ class InputTab:
 
         # Date
         ttk.Label(form_frame, text="Date:").grid(row=0, column=0, sticky='w', pady=2)
-        ttk.Entry(form_frame, textvariable=self.date_var, width=15).grid(row=0, column=1, sticky='w', padx=5)
+        self.date_entry = DateEntry(form_frame, width=12)
+        self.date_entry.grid(row=0, column=1, sticky='w', padx=5)
 
         # Type
         ttk.Label(form_frame, text="Type:").grid(row=0, column=2, sticky='w', pady=2, padx=(20,0))
@@ -447,8 +448,12 @@ class InputTab:
             try:
                 datetime.strptime(new_date, "%Y-%m-%d")
             except ValueError:
-                show_warning(dialog, "Invalid Date", "Date must be in YYYY-MM-DD format.")
-                return
+                try:
+                    datetime_object = datetime.strptime(new_date, '%m/%d/%Y')
+                    new_date = datetime_object.strftime('%Y-%m-%d')
+                except:
+                    show_warning(dialog, "Invalid Date", "Date must be in YYYY-MM-DD format.")
+                    return
 
             # Validate amount
             try:
@@ -575,13 +580,17 @@ class InputTab:
         self.logger.debug("Entered")
         """Add a new transaction"""
         try:
+            # Get date from DateEntry
+            date_str = self.date_entry.entry.get()
+
             # Validate inputs
-            if not all([self.date_var.get(), self.type_var.get(), self.category_var.get(), self.amount_var.get()]):
+            if not all([date_str, self.type_var.get(), self.category_var.get(), self.amount_var.get()]):
                 show_error(self.frame, "Error", "Please fill in all required fields")
                 return
 
             # Validate date format
-            datetime.strptime(self.date_var.get(), "%Y-%m-%d")
+            datetime_object = datetime.strptime(date_str, '%m/%d/%Y')
+            date_str = datetime_object.strftime('%Y-%m-%d')
 
             # Validate amount
             amount = float(self.amount_var.get())
@@ -591,7 +600,7 @@ class InputTab:
 
             # Create transaction
             transaction = {
-                "date": self.date_var.get(),
+                "date": date_str,
                 "type": self.type_var.get(),
                 "category": self.category_var.get(),
                 "subcategory": self.subcategory_var.get(),
@@ -705,7 +714,7 @@ class InputTab:
     def clear_form(self):
         self.logger.debug("Entered")
         """Clear the input form"""
-        self.date_var.set(datetime.now().strftime("%Y-%m-%d"))
+        self.date_var.set(datetime.now().strftime("%m/%d/%y"))
         self.type_var.set("")
         self.category_var.set("")
         self.subcategory_var.set("")
@@ -714,38 +723,48 @@ class InputTab:
     
     def delete_transaction(self):
         self.logger.debug("Entered")
-        """Delete selected transaction"""
+        """Delete selected transaction(s)"""
         selected = self.transaction_tree.selection()
         if not selected:
             show_warning(self.frame, "Warning", "Please select a transaction to delete")
             return
 
-        if ask_yes_no(self.frame, "Confirm", "Are you sure you want to delete this transaction?"):
+        count = len(selected)
+        confirm_msg = f"Are you sure you want to delete {count} transaction(s)?"
+
+        if ask_yes_no(self.frame, "Confirm", confirm_msg):
             try:
-                # The transaction ID is stored as the treeview item's iid
-                transaction_id = selected[0]
+                deleted_count = 0
+                failed_count = 0
 
-                # Get transaction details before deleting (for reversing asset updates)
-                transaction = self.data_manager.get_transaction_by_id(transaction_id)
+                for transaction_id in selected:
+                    # Get transaction details before deleting (for reversing asset updates)
+                    transaction = self.data_manager.get_transaction_by_id(transaction_id)
 
-                if self.data_manager.delete_transaction(transaction_id):
-                    # If it was a Contribution, reverse the asset update
-                    if transaction and transaction['type'] == 'Contribution':
-                        matched_asset = self.data_manager.find_matching_asset(transaction['description'])
-                        if matched_asset:
-                            self.data_manager.reverse_asset_from_transaction(
-                                asset_type=matched_asset['asset_type'],
-                                asset_id=matched_asset['asset_id'],
-                                amount=transaction['amount']
-                            )
+                    if self.data_manager.delete_transaction(transaction_id):
+                        # If it was a Contribution, reverse the asset update
+                        if transaction and transaction['type'] == 'Contribution':
+                            matched_asset = self.data_manager.find_matching_asset(transaction['description'])
+                            if matched_asset:
+                                self.data_manager.reverse_asset_from_transaction(
+                                    asset_type=matched_asset['asset_type'],
+                                    asset_id=matched_asset['asset_id'],
+                                    amount=transaction['amount']
+                                )
+                        deleted_count += 1
+                    else:
+                        failed_count += 1
 
-                    self.refresh_callback()
-                    show_info(self.frame, "Success", "Transaction deleted successfully!")
+                self.refresh_callback()
+
+                if failed_count == 0:
+                    show_info(self.frame, "Success", f"{deleted_count} transaction(s) deleted successfully!")
                 else:
-                    show_error(self.frame, "Error", "Failed to delete transaction")
+                    show_warning(self.frame, "Partial Success",
+                                f"Deleted {deleted_count} transaction(s), {failed_count} failed.")
 
             except Exception as e:
-                show_error(self.frame, "Error", f"Error deleting transaction: {str(e)}")
+                show_error(self.frame, "Error", f"Error deleting transactions: {str(e)}")
     
     def update_display(self):
         self.logger.debug("Entered")
@@ -769,14 +788,12 @@ class InputTab:
         date_end = None
         if filter_date_start:
             try:
-                #date_start = datetime.strptime(filter_date_start, "%Y-%m-%d").date()
                 date_start = filter_date_start.date()
             except ValueError:
                 pass
         if filter_date_end:
             try:
                 date_end = filter_date_end.date()
-                #date_end = datetime.strptime(filter_date_end, "%Y-%m-%d").date()
             except ValueError:
                 pass
 

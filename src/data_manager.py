@@ -1674,7 +1674,7 @@ class DataManager:
                     'amount': row['balance']
                 })
 
-        # Get loans with origination dates (liabilities are negative)
+        # Get loans with origination dates (liabilities use original_amount at origination)
         loans_df = self.get_loans_df()
         for _, row in loans_df.iterrows():
             if pd.notna(row['origination_date']):
@@ -1682,7 +1682,7 @@ class DataManager:
                     'date': pd.to_datetime(row['origination_date']),
                     'type': 'liability',
                     'category': 'loan',
-                    'amount': row['remaining_balance']  # This will be subtracted
+                    'amount': row['original_amount']  # Use original amount at origination date
                 })
 
         if timeline_data:

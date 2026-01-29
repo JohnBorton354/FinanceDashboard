@@ -181,6 +181,12 @@ class TimelineTab:
                 self._clear_timeline()
                 return
 
+        # Exclude Prior Payments from timeline (they're for historical loan balance tracking only)
+        df = df[df['subcategory'] != 'Prior Payment']
+        if df.empty:
+            self._clear_timeline()
+            return
+
         mode = self.timeline_mode_var.get()
         period_display = self.timeline_period_var.get()
 

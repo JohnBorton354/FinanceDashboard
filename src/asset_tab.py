@@ -5,8 +5,11 @@ Tracks possessions, investments, savings accounts with interest/amortization cal
 
 import tkinter as tk
 from tkinter import ttk
+import ttkbootstrap as ttkbt
+from ttkbootstrap.widgets import DateEntry
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+import pandas as pd
 from datetime import datetime, timedelta
 from typing import Callable
 from Logger import *
@@ -579,9 +582,8 @@ Return on Investment: {roi:.2f}%"""
         category_combo.grid(row=1, column=1, padx=5, pady=5)
         
         ttk.Label(dialog, text="Purchase Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
-        date_entry = ttk.Entry(dialog, width=30)
+        date_entry = DateEntry(dialog, width=27)
         date_entry.grid(row=2, column=1, padx=5, pady=5)
-        date_entry.insert(0, datetime.now().strftime("%Y-%m-%d"))
         
         ttk.Label(dialog, text="Purchase Price:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
         purchase_entry = ttk.Entry(dialog, width=30)
@@ -600,7 +602,7 @@ Return on Investment: {roi:.2f}%"""
             result = self.data_manager.add_possession(
                 name=name_entry.get(),
                 category=category_var.get(),
-                purchase_date=date_entry.get(),
+                purchase_date=date_entry.entry.get(),
                 purchase_price=float(purchase_entry.get() or 0),
                 current_value=float(value_entry.get() or 0),
                 notes=notes_text.get(1.0, tk.END).strip()
@@ -636,9 +638,8 @@ Return on Investment: {roi:.2f}%"""
         type_combo.grid(row=1, column=1, padx=5, pady=5)
 
         ttk.Label(dialog, text="Acquisition Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
-        date_entry = ttk.Entry(dialog, width=30)
+        date_entry = DateEntry(dialog, width=27)
         date_entry.grid(row=2, column=1, padx=5, pady=5)
-        date_entry.insert(0, datetime.now().strftime("%Y-%m-%d"))
 
         ttk.Label(dialog, text="Initial Investment:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
         initial_entry = ttk.Entry(dialog, width=30)
@@ -664,7 +665,7 @@ Return on Investment: {roi:.2f}%"""
                 initial_investment=float(initial_entry.get() or 0),
                 current_value=float(value_entry.get() or 0),
                 return_rate=float(rate_entry.get() or 0),
-                acquisition_date=date_entry.get(),
+                acquisition_date=date_entry.entry.get(),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
 
@@ -695,9 +696,8 @@ Return on Investment: {roi:.2f}%"""
         bank_entry.grid(row=1, column=1, padx=5, pady=5)
 
         ttk.Label(dialog, text="Opened Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
-        date_entry = ttk.Entry(dialog, width=30)
+        date_entry = DateEntry(dialog, width=27)
         date_entry.grid(row=2, column=1, padx=5, pady=5)
-        date_entry.insert(0, datetime.now().strftime("%Y-%m-%d"))
 
         ttk.Label(dialog, text="Balance:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
         balance_entry = ttk.Entry(dialog, width=30)
@@ -726,7 +726,7 @@ Return on Investment: {roi:.2f}%"""
                 balance=float(balance_entry.get() or 0),
                 interest_rate=float(rate_entry.get() or 0),
                 account_type=type_var.get(),
-                opened_date=date_entry.get(),
+                opened_date=date_entry.entry.get(),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
 
@@ -760,9 +760,8 @@ Return on Investment: {roi:.2f}%"""
         type_combo.grid(row=1, column=1, padx=5, pady=5)
 
         ttk.Label(dialog, text="Origination Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
-        date_entry = ttk.Entry(dialog, width=30)
+        date_entry = DateEntry(dialog, width=27)
         date_entry.grid(row=2, column=1, padx=5, pady=5)
-        date_entry.insert(0, datetime.now().strftime("%Y-%m-%d"))
 
         ttk.Label(dialog, text="Original Amount:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
         original_entry = ttk.Entry(dialog, width=30)
@@ -786,18 +785,36 @@ Return on Investment: {roi:.2f}%"""
 
         def save():
             self.logger.debug("Entered")
+            loan_name = name_entry.get()
+            loan_type = type_var.get()
+            original_amount = float(original_entry.get() or 0)
+            remaining_balance = float(balance_entry.get() or 0)
+
             result = self.data_manager.add_loan(
-                name=name_entry.get(),
-                type=type_var.get(),
-                original_amount=float(original_entry.get() or 0),
-                remaining_balance=float(balance_entry.get() or 0),
+                name=loan_name,
+                type=loan_type,
+                original_amount=original_amount,
+                remaining_balance=remaining_balance,
                 interest_rate=float(rate_entry.get() or 0),
                 monthly_payment=float(payment_entry.get() or 0),
-                origination_date=date_entry.get(),
+                origination_date=date_entry.entry.get(),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
 
             if result:
+                # If remaining balance differs from original, create a Prior Payment contribution
+                if original_amount > remaining_balance:
+                    prior_payment = original_amount - remaining_balance
+                    today = datetime.now().strftime("%Y-%m-%d")
+                    self.data_manager.add_transaction(
+                        date=today,
+                        amount=prior_payment,
+                        description=loan_name,
+                        type="Contribution",
+                        category="Loan",
+                        subcategory="Prior Payment",
+                        notes="Automatic prior payment for loan balance difference"
+                    )
                 self.refresh_callback()
                 dialog.destroy()
             else:
@@ -898,9 +915,11 @@ Return on Investment: {roi:.2f}%"""
         category_combo.grid(row=1, column=1, padx=5, pady=5)
 
         ttk.Label(dialog, text="Purchase Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
-        date_entry = ttk.Entry(dialog, width=30)
+        date_entry = DateEntry(dialog, width=27)
         date_entry.grid(row=2, column=1, padx=5, pady=5)
-        date_entry.insert(0, current['purchase_date'] or '')
+        if current['purchase_date']:
+            date_entry.entry.delete(0, 'end')
+            date_entry.entry.insert(0, current['purchase_date'])
 
         ttk.Label(dialog, text="Purchase Price:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
         purchase_entry = ttk.Entry(dialog, width=30)
@@ -923,7 +942,7 @@ Return on Investment: {roi:.2f}%"""
                 possession_id=possession_id,
                 name=name_entry.get(),
                 category=category_var.get(),
-                purchase_date=date_entry.get(),
+                purchase_date=date_entry.entry.get(),
                 purchase_price=float(purchase_entry.get() or 0),
                 current_value=float(value_entry.get() or 0),
                 notes=notes_text.get(1.0, tk.END).strip()
@@ -969,9 +988,11 @@ Return on Investment: {roi:.2f}%"""
         type_combo.grid(row=1, column=1, padx=5, pady=5)
 
         ttk.Label(dialog, text="Acquisition Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
-        date_entry = ttk.Entry(dialog, width=30)
+        date_entry = DateEntry(dialog, width=27)
         date_entry.grid(row=2, column=1, padx=5, pady=5)
-        date_entry.insert(0, current['acquisition_date'] or '')
+        if current['acquisition_date']:
+            date_entry.entry.delete(0, 'end')
+            date_entry.entry.insert(0, current['acquisition_date'])
 
         ttk.Label(dialog, text="Initial Investment:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
         initial_entry = ttk.Entry(dialog, width=30)
@@ -1002,7 +1023,7 @@ Return on Investment: {roi:.2f}%"""
                 initial_investment=float(initial_entry.get() or 0),
                 current_value=float(value_entry.get() or 0),
                 return_rate=float(rate_entry.get() or 0),
-                acquisition_date=date_entry.get(),
+                acquisition_date=date_entry.entry.get(),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
 
@@ -1044,9 +1065,11 @@ Return on Investment: {roi:.2f}%"""
         bank_entry.insert(0, current['bank'] or '')
 
         ttk.Label(dialog, text="Opened Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
-        date_entry = ttk.Entry(dialog, width=30)
+        date_entry = DateEntry(dialog, width=27)
         date_entry.grid(row=2, column=1, padx=5, pady=5)
-        date_entry.insert(0, current['opened_date'] or '')
+        if current['opened_date']:
+            date_entry.entry.delete(0, 'end')
+            date_entry.entry.insert(0, current['opened_date'])
 
         ttk.Label(dialog, text="Balance:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
         balance_entry = ttk.Entry(dialog, width=30)
@@ -1079,7 +1102,7 @@ Return on Investment: {roi:.2f}%"""
                 balance=float(balance_entry.get() or 0),
                 interest_rate=float(rate_entry.get() or 0),
                 account_type=type_var.get(),
-                opened_date=date_entry.get(),
+                opened_date=date_entry.entry.get(),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
 
@@ -1123,9 +1146,11 @@ Return on Investment: {roi:.2f}%"""
         type_combo.grid(row=1, column=1, padx=5, pady=5)
 
         ttk.Label(dialog, text="Origination Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
-        date_entry = ttk.Entry(dialog, width=30)
+        date_entry = DateEntry(dialog, width=27)
         date_entry.grid(row=2, column=1, padx=5, pady=5)
-        date_entry.insert(0, current['origination_date'] or '')
+        if current['origination_date']:
+            date_entry.entry.delete(0, 'end')
+            date_entry.entry.insert(0, current['origination_date'])
 
         ttk.Label(dialog, text="Original Amount:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
         original_entry = ttk.Entry(dialog, width=30)
@@ -1162,7 +1187,7 @@ Return on Investment: {roi:.2f}%"""
                 remaining_balance=float(balance_entry.get() or 0),
                 interest_rate=float(rate_entry.get() or 0),
                 monthly_payment=float(payment_entry.get() or 0),
-                origination_date=date_entry.get(),
+                origination_date=date_entry.entry.get(),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
 
@@ -1390,14 +1415,18 @@ Return on Investment: {roi:.2f}%"""
         self.loan_ax.set_facecolor("#1e1e1e")
 
         selected = self.loan_history_var.get()
+        loans_df = self.data_manager.get_loans_df()
 
         if selected == 'All Loans':
             df = self.data_manager.get_all_assets_history('loan')
             title = "All Loans - Remaining Balance Over Time"
             value_col = 'total_value'
-            # Get total original amount for all loans
-            loans_df = self.data_manager.get_loans_df()
+            # Get total original amount and earliest origination date for all loans
             original_amount = loans_df['original_amount'].sum() if not loans_df.empty else 0
+            if not loans_df.empty and loans_df['origination_date'].notna().any():
+                origination_date = pd.to_datetime(loans_df['origination_date']).min()
+            else:
+                origination_date = None
         else:
             assets = self.data_manager.get_asset_names_for_type('loan')
             asset_id = next((a['id'] for a in assets if a['name'] == selected), None)
@@ -1407,21 +1436,39 @@ Return on Investment: {roi:.2f}%"""
             df = self.data_manager.get_asset_history('loan', asset_id)
             title = f"{selected} - Payoff Progress"
             value_col = 'value'
-            # Get original amount for this specific loan
-            loans_df = self.data_manager.get_loans_df()
+            # Get original amount and origination date for this specific loan
             loan_row = loans_df[loans_df['id'] == asset_id]
             original_amount = loan_row['original_amount'].iloc[0] if not loan_row.empty else 0
+            if not loan_row.empty and pd.notna(loan_row['origination_date'].iloc[0]):
+                origination_date = pd.to_datetime(loan_row['origination_date'].iloc[0])
+            else:
+                origination_date = None
 
-        if df.empty:
+        # Build date/balance series starting from origination date
+        if origination_date is not None:
+            # Start with origination date at original amount
+            all_dates = [origination_date]
+            all_balances = [original_amount]
+
+            if not df.empty:
+                # Add payment dates with remaining balances
+                payment_dates = pd.to_datetime(df['record_date'])
+                cumulative_payments = df[value_col].cumsum()
+                remaining_balances = (original_amount - cumulative_payments).clip(lower=0)
+
+                all_dates.extend(payment_dates.tolist())
+                all_balances.extend(remaining_balances.tolist())
+
+            dates = pd.Series(all_dates)
+            remaining_balance = pd.Series(all_balances)
+        elif not df.empty:
+            # No origination date, just show payments
+            dates = pd.to_datetime(df['record_date'])
+            cumulative_payments = df[value_col].cumsum()
+            remaining_balance = (original_amount - cumulative_payments).clip(lower=0)
+        else:
             self._show_no_data_message(self.loan_ax, self.loan_canvas)
             return
-
-        # Calculate remaining balance: start from original and subtract cumulative payments
-        dates = df['record_date']
-        cumulative_payments = df[value_col].cumsum()
-        remaining_balance = original_amount - cumulative_payments
-        # Ensure balance doesn't go below 0
-        remaining_balance = remaining_balance.clip(lower=0)
 
         # Plot remaining balance
         self.loan_ax.plot(dates, remaining_balance, 'cyan', linewidth=2, marker='o', markersize=4, label='Remaining Balance')
