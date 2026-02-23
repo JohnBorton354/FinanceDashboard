@@ -719,8 +719,20 @@ class ImportTab:
                         results['skipped'] += 1
                         continue
                     elif choice == 'overwrite':
-                        # Delete existing and add new
-                        self.data_manager.delete_investment(existing_row['id'])
+                        # Update existing record instead of delete+add
+                        self.data_manager.update_investment(
+                            investment_id=existing_row['id'],
+                            name=name,
+                            type=inv.get('type', ''),
+                            initial_investment=float(inv.get('initial_investment', 0) or 0),
+                            current_value=new_value,
+                            return_rate=float(inv.get('return_rate', 0) or 0),
+                            acquisition_date=inv.get('acquisition_date') or None,
+                            notes=inv.get('notes') or None,
+                            monthly_contribution=float(inv.get('monthly_contribution', 0) or 0)
+                        )
+                        results['investments'] += 1
+                        continue
                     else:  # skip
                         results['skipped'] += 1
                         continue
@@ -766,7 +778,20 @@ class ImportTab:
                         results['skipped'] += 1
                         continue
                     elif choice == 'overwrite':
-                        self.data_manager.delete_savings_account(existing_row['id'])
+                        # Update existing record instead of delete+add
+                        self.data_manager.update_savings_account(
+                            account_id=existing_row['id'],
+                            name=name,
+                            bank=sav.get('bank') or None,
+                            balance=new_value,
+                            interest_rate=float(sav.get('interest_rate', 0) or 0),
+                            account_type=sav.get('account_type') or None,
+                            opened_date=sav.get('opened_date') or None,
+                            notes=sav.get('notes') or None,
+                            monthly_contribution=float(sav.get('monthly_contribution', 0) or 0)
+                        )
+                        results['savings'] += 1
+                        continue
                     else:
                         results['skipped'] += 1
                         continue
@@ -812,7 +837,20 @@ class ImportTab:
                         results['skipped'] += 1
                         continue
                     elif choice == 'overwrite':
-                        self.data_manager.delete_loan(existing_row['id'])
+                        # Update existing record instead of delete+add
+                        self.data_manager.update_loan(
+                            loan_id=existing_row['id'],
+                            name=name,
+                            type=loan.get('type', ''),
+                            original_amount=float(loan.get('original_amount', 0) or 0),
+                            remaining_balance=new_value,
+                            interest_rate=float(loan.get('interest_rate', 0) or 0),
+                            monthly_payment=float(loan.get('monthly_payment', 0) or 0),
+                            origination_date=loan.get('origination_date') or None,
+                            notes=loan.get('notes') or None
+                        )
+                        results['loans'] += 1
+                        continue
                     else:
                         results['skipped'] += 1
                         continue
@@ -850,7 +888,18 @@ class ImportTab:
                         results['skipped'] += 1
                         continue
                     elif choice == 'overwrite':
-                        self.data_manager.delete_possession(existing_row['id'])
+                        # Update existing record instead of delete+add
+                        self.data_manager.update_possession(
+                            possession_id=existing_row['id'],
+                            name=name,
+                            category=poss.get('category', ''),
+                            purchase_date=poss.get('purchase_date') or None,
+                            purchase_price=float(poss.get('purchase_price', 0) or 0),
+                            current_value=new_value,
+                            notes=poss.get('notes') or None
+                        )
+                        results['possessions'] += 1
+                        continue
                     else:
                         results['skipped'] += 1
                         continue

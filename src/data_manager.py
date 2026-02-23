@@ -1375,10 +1375,17 @@ class DataManager:
                     name, purchase_date, purchase_price, current_value = result
                     from datetime import datetime
                     today = datetime.now().strftime('%Y-%m-%d')
-                    data = [
-                        {'record_date': purchase_date, 'value': purchase_price},
-                        {'record_date': today, 'value': current_value}
-                    ]
+                    data = []
+                    # Only add purchase date point if it exists and is valid
+                    if purchase_date:
+                        try:
+                            # Normalize date format to YYYY-MM-DD
+                            if ' ' in str(purchase_date):
+                                purchase_date = str(purchase_date).split(' ')[0]
+                            data.append({'record_date': purchase_date, 'value': purchase_price})
+                        except:
+                            pass
+                    data.append({'record_date': today, 'value': current_value})
                     return pd.DataFrame(data)
                 else:
                     return pd.DataFrame()
@@ -1439,9 +1446,12 @@ class DataManager:
                     purchase_data = {}
                     total_current = 0
                     for purchase_date, purchase_price, current_value in rows:
-                        if purchase_date not in purchase_data:
-                            purchase_data[purchase_date] = 0
-                        purchase_data[purchase_date] += purchase_price
+                        # Normalize date format to YYYY-MM-DD (strip time component if present)
+                        if purchase_date:
+                            normalized_date = str(purchase_date).split(' ')[0] if ' ' in str(purchase_date) else str(purchase_date)
+                            if normalized_date not in purchase_data:
+                                purchase_data[normalized_date] = 0
+                            purchase_data[normalized_date] += purchase_price
                         total_current += current_value
                     data = [{'record_date': date, 'total_value': value}
                             for date, value in purchase_data.items()]
