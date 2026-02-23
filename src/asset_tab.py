@@ -170,7 +170,7 @@ class AssetTab:
         tree_frame = ttk.Frame(table_frame)
         tree_frame.pack(fill='both', expand=True, padx=5, pady=5)
 
-        columns = ('name', 'type', 'acquisition_date', 'initial_investment', 'current_value', 'return_rate', 'notes')
+        columns = ('name', 'type', 'acquisition_date', 'initial_investment', 'current_value', 'return_rate', 'monthly_contribution', 'notes')
         self.investments_tree = ttk.Treeview(tree_frame, columns=columns, show='headings', height=8)
 
         self.investments_tree.heading('name', text='Account Name')
@@ -179,15 +179,17 @@ class AssetTab:
         self.investments_tree.heading('initial_investment', text='Initial Investment')
         self.investments_tree.heading('current_value', text='Current Value')
         self.investments_tree.heading('return_rate', text='Return Rate %')
+        self.investments_tree.heading('monthly_contribution', text='Monthly Contrib.')
         self.investments_tree.heading('notes', text='Notes')
 
-        self.investments_tree.column('name', width=150)
-        self.investments_tree.column('type', width=120)
+        self.investments_tree.column('name', width=140)
+        self.investments_tree.column('type', width=100)
         self.investments_tree.column('acquisition_date', width=100)
-        self.investments_tree.column('initial_investment', width=120, anchor='e')
-        self.investments_tree.column('current_value', width=120, anchor='e')
-        self.investments_tree.column('return_rate', width=100, anchor='e')
-        self.investments_tree.column('notes', width=200)
+        self.investments_tree.column('initial_investment', width=110, anchor='e')
+        self.investments_tree.column('current_value', width=110, anchor='e')
+        self.investments_tree.column('return_rate', width=90, anchor='e')
+        self.investments_tree.column('monthly_contribution', width=100, anchor='e')
+        self.investments_tree.column('notes', width=150)
 
         scrollbar = ttk.Scrollbar(tree_frame, orient='vertical', command=self.investments_tree.yview)
         self.investments_tree.configure(yscrollcommand=scrollbar.set)
@@ -246,7 +248,7 @@ class AssetTab:
         tree_frame = ttk.Frame(table_frame)
         tree_frame.pack(fill='both', expand=True, padx=5, pady=5)
 
-        columns = ('name', 'bank', 'opened_date', 'balance', 'interest_rate', 'type', 'notes')
+        columns = ('name', 'bank', 'opened_date', 'balance', 'interest_rate', 'monthly_contribution', 'type', 'notes')
         self.savings_tree = ttk.Treeview(tree_frame, columns=columns, show='headings', height=8)
 
         self.savings_tree.heading('name', text='Account Name')
@@ -254,14 +256,16 @@ class AssetTab:
         self.savings_tree.heading('opened_date', text='Opened Date')
         self.savings_tree.heading('balance', text='Balance')
         self.savings_tree.heading('interest_rate', text='Interest Rate %')
+        self.savings_tree.heading('monthly_contribution', text='Monthly Contrib.')
         self.savings_tree.heading('type', text='Account Type')
         self.savings_tree.heading('notes', text='Notes')
 
-        self.savings_tree.column('name', width=150)
-        self.savings_tree.column('bank', width=120)
+        self.savings_tree.column('name', width=140)
+        self.savings_tree.column('bank', width=100)
         self.savings_tree.column('opened_date', width=100)
-        self.savings_tree.column('balance', width=120, anchor='e')
-        self.savings_tree.column('interest_rate', width=100, anchor='e')
+        self.savings_tree.column('balance', width=110, anchor='e')
+        self.savings_tree.column('interest_rate', width=90, anchor='e')
+        self.savings_tree.column('monthly_contribution', width=100, anchor='e')
         self.savings_tree.column('type', width=120)
         self.savings_tree.column('notes', width=200)
 
@@ -323,7 +327,7 @@ class AssetTab:
         tree_frame.pack(fill='both', expand=True, padx=5, pady=5)
 
         columns = ('name', 'type', 'origination_date', 'original_amount', 'remaining_balance', 'interest_rate',
-                  'monthly_payment', 'notes')
+                  'monthly_payment', 'monthly_contribution', 'notes')
         self.loans_tree = ttk.Treeview(tree_frame, columns=columns, show='headings', height=8)
 
         self.loans_tree.heading('name', text='Loan Name')
@@ -333,16 +337,18 @@ class AssetTab:
         self.loans_tree.heading('remaining_balance', text='Remaining Balance')
         self.loans_tree.heading('interest_rate', text='Interest Rate %')
         self.loans_tree.heading('monthly_payment', text='Monthly Payment')
+        self.loans_tree.heading('monthly_contribution', text='Monthly Contrib.')
         self.loans_tree.heading('notes', text='Notes')
 
-        self.loans_tree.column('name', width=120)
-        self.loans_tree.column('type', width=100)
+        self.loans_tree.column('name', width=110)
+        self.loans_tree.column('type', width=90)
         self.loans_tree.column('origination_date', width=100)
-        self.loans_tree.column('original_amount', width=120, anchor='e')
-        self.loans_tree.column('remaining_balance', width=120, anchor='e')
-        self.loans_tree.column('interest_rate', width=100, anchor='e')
-        self.loans_tree.column('monthly_payment', width=120, anchor='e')
-        self.loans_tree.column('notes', width=150)
+        self.loans_tree.column('original_amount', width=110, anchor='e')
+        self.loans_tree.column('remaining_balance', width=110, anchor='e')
+        self.loans_tree.column('interest_rate', width=90, anchor='e')
+        self.loans_tree.column('monthly_payment', width=100, anchor='e')
+        self.loans_tree.column('monthly_contribution', width=100, anchor='e')
+        self.loans_tree.column('notes', width=120)
 
         scrollbar = ttk.Scrollbar(tree_frame, orient='vertical', command=self.loans_tree.yview)
         self.loans_tree.configure(yscrollcommand=scrollbar.set)
@@ -1286,6 +1292,7 @@ Return on Investment: {roi:.2f}%"""
 
         investments_df = self.data_manager.get_investments_df()
         for _, row in investments_df.iterrows():
+            monthly_contrib = row.get('monthly_contribution', 0) or 0
             self.investments_tree.insert('', 'end', tags=(str(row['id']),), values=(
                 row['name'],
                 row['type'],
@@ -1293,6 +1300,7 @@ Return on Investment: {roi:.2f}%"""
                 f"${row['initial_investment']:,.2f}",
                 f"${row['current_value']:,.2f}",
                 f"{row['return_rate']:.2f}%",
+                f"${monthly_contrib:,.2f}",
                 row['notes']
             ))
 
@@ -1302,12 +1310,14 @@ Return on Investment: {roi:.2f}%"""
 
         savings_df = self.data_manager.get_savings_accounts_df()
         for _, row in savings_df.iterrows():
+            monthly_contrib = row.get('monthly_contribution', 0) or 0
             self.savings_tree.insert('', 'end', tags=(str(row['id']),), values=(
                 row['name'],
                 row['bank'],
                 row['opened_date'] or '',
                 f"${row['balance']:,.2f}",
                 f"{row['interest_rate']:.2f}%",
+                f"${monthly_contrib:,.2f}",
                 row['account_type'],
                 row['notes']
             ))
@@ -1318,6 +1328,7 @@ Return on Investment: {roi:.2f}%"""
 
         loans_df = self.data_manager.get_loans_df()
         for _, row in loans_df.iterrows():
+            monthly_contrib = row.get('monthly_contribution', 0) or 0
             self.loans_tree.insert('', 'end', tags=(str(row['id']),), values=(
                 row['name'],
                 row['type'],
@@ -1326,6 +1337,7 @@ Return on Investment: {roi:.2f}%"""
                 f"${row['remaining_balance']:,.2f}",
                 f"{row['interest_rate']:.2f}%",
                 f"${row['monthly_payment']:,.2f}",
+                f"${monthly_contrib:,.2f}",
                 row['notes']
             ))
 
@@ -1377,51 +1389,96 @@ Return on Investment: {roi:.2f}%"""
         self.investment_ax.set_facecolor("#1e1e1e")
 
         selected = self.investment_history_var.get()
+        investments_df = self.data_manager.get_investments_df()
 
-        if selected == 'All Investments':
-            df = self.data_manager.get_all_assets_history('investment')
-            title = "All Investments - Value Over Time"
-            value_col = 'total_value'
-            # Get total initial investment for all investments
-            investments_df = self.data_manager.get_investments_df()
-            initial_value = investments_df['initial_investment'].sum() if not investments_df.empty else 0
-        else:
-            # Find asset ID by name
-            assets = self.data_manager.get_asset_names_for_type('investment')
-            asset_id = next((a['id'] for a in assets if a['name'] == selected), None)
-            if asset_id is None:
-                self._show_no_data_message(self.investment_ax, self.investment_canvas)
-                return
-            df = self.data_manager.get_asset_history('investment', asset_id)
-            title = f"{selected} - Value Over Time"
-            value_col = 'value'
-            # Get initial investment for this specific investment
-            investments_df = self.data_manager.get_investments_df()
-            inv_row = investments_df[investments_df['id'] == asset_id]
-            initial_value = inv_row['initial_investment'].iloc[0] if not inv_row.empty else 0
+        try:
+            if selected == 'All Investments':
+                df = self.data_manager.get_all_assets_history('investment')
+                title = "All Investments - Value Over Time"
+                value_col = 'total_value'
+                # Get total initial investment and earliest acquisition date
+                initial_value = investments_df['initial_investment'].sum() if not investments_df.empty else 0
+                if not investments_df.empty and investments_df['acquisition_date'].notna().any():
+                    parsed_dates = self._safe_parse_dates(investments_df['acquisition_date'])
+                    valid_dates = parsed_dates.dropna()
+                    start_date = valid_dates.min() if not valid_dates.empty else None
+                else:
+                    start_date = None
+            else:
+                # Find asset ID by name
+                assets = self.data_manager.get_asset_names_for_type('investment')
+                asset_id = next((a['id'] for a in assets if a['name'] == selected), None)
+                if asset_id is None:
+                    self._show_no_data_message(self.investment_ax, self.investment_canvas)
+                    return
+                df = self.data_manager.get_asset_history('investment', asset_id)
+                title = f"{selected} - Value Over Time"
+                value_col = 'value'
+                # Get initial investment and acquisition date for this specific investment
+                inv_row = investments_df[investments_df['id'] == asset_id]
+                initial_value = inv_row['initial_investment'].iloc[0] if not inv_row.empty else 0
+                if not inv_row.empty and pd.notna(inv_row['acquisition_date'].iloc[0]):
+                    parsed_date = self._safe_parse_dates(pd.Series([inv_row['acquisition_date'].iloc[0]]))
+                    start_date = parsed_date.iloc[0] if pd.notna(parsed_date.iloc[0]) else None
+                else:
+                    start_date = None
 
-        if df.empty:
+            # Build date/value series starting from acquisition date with initial value
+            all_dates = []
+            all_values = []
+
+            if start_date is not None and initial_value > 0:
+                all_dates.append(start_date)
+                all_values.append(initial_value)
+
+            if not df.empty:
+                # Parse transaction dates
+                tx_dates = self._safe_parse_dates(df['record_date'])
+                valid_mask = pd.notna(tx_dates)
+                if valid_mask.any():
+                    tx_dates = tx_dates[valid_mask]
+                    tx_values = df[value_col][valid_mask]
+                    # Calculate cumulative values starting from initial
+                    cumulative = tx_values.cumsum() + initial_value
+                    all_dates.extend(tx_dates.tolist())
+                    all_values.extend(cumulative.tolist())
+
+            if not all_dates:
+                # No transaction history but we have initial value - show current value
+                if initial_value > 0:
+                    from datetime import datetime
+                    all_dates = [datetime.now()]
+                    all_values = [initial_value]
+                else:
+                    self._show_no_data_message(self.investment_ax, self.investment_canvas)
+                    return
+
+            dates = pd.Series(all_dates)
+            values = pd.Series(all_values)
+
+            self.investment_ax.plot(dates, values, 'lime', linewidth=2, marker='o', markersize=4)
+            self.investment_ax.fill_between(dates, values, alpha=0.3, color='lime')
+
+            # Add reference line for initial value
+            if initial_value > 0:
+                self.investment_ax.axhline(y=initial_value, color='white', linestyle='--', linewidth=1,
+                                           label=f'Initial: ${initial_value:,.0f}', alpha=0.5)
+                self.investment_ax.legend(facecolor='#2e2e2e', edgecolor='wheat', labelcolor='wheat', fontsize=8)
+
+            # Styling
+            self.investment_ax.set_title(title, fontsize=11, fontweight='bold', color='wheat')
+            self.investment_ax.set_xlabel("Date", color='wheat', fontsize=9)
+            self.investment_ax.set_ylabel("Value ($)", color='wheat', fontsize=9)
+            self.investment_ax.tick_params(colors='wheat', labelsize=8)
+            self.investment_ax.grid(True, alpha=0.3, color='gray')
+            for spine in self.investment_ax.spines.values():
+                spine.set_color('wheat')
+
+            self.investment_fig.tight_layout()
+            self.investment_canvas.draw()
+        except Exception as e:
+            self.logger.error(f"Error updating investment chart: {e}")
             self._show_no_data_message(self.investment_ax, self.investment_canvas)
-            return
-
-        # Calculate cumulative contributions starting from initial value
-        dates = df['record_date']
-        contributions = df[value_col].cumsum() + initial_value
-
-        self.investment_ax.plot(dates, contributions, 'lime', linewidth=2, marker='o', markersize=4)
-        self.investment_ax.fill_between(dates, contributions, alpha=0.3, color='lime')
-
-        # Styling
-        self.investment_ax.set_title(title, fontsize=11, fontweight='bold', color='wheat')
-        self.investment_ax.set_xlabel("Date", color='wheat', fontsize=9)
-        self.investment_ax.set_ylabel("Value ($)", color='wheat', fontsize=9)
-        self.investment_ax.tick_params(colors='wheat', labelsize=8)
-        self.investment_ax.grid(True, alpha=0.3, color='gray')
-        for spine in self.investment_ax.spines.values():
-            spine.set_color('wheat')
-
-        self.investment_fig.tight_layout()
-        self.investment_canvas.draw()
 
     def _update_savings_chart(self):
         """Update savings balance chart based on selection"""
@@ -1429,46 +1486,98 @@ Return on Investment: {roi:.2f}%"""
         self.savings_ax.set_facecolor("#1e1e1e")
 
         selected = self.savings_history_var.get()
+        savings_df = self.data_manager.get_savings_accounts_df()
 
-        if selected == 'All Savings':
-            df = self.data_manager.get_all_assets_history('savings')
-            title = "All Savings - Balance Over Time"
-            value_col = 'total_value'
-            # No initial balance tracking for "all" - start from 0
-            initial_value = 0
-        else:
-            assets = self.data_manager.get_asset_names_for_type('savings')
-            asset_id = next((a['id'] for a in assets if a['name'] == selected), None)
-            if asset_id is None:
-                self._show_no_data_message(self.savings_ax, self.savings_canvas)
-                return
-            df = self.data_manager.get_asset_history('savings', asset_id)
-            title = f"{selected} - Balance Over Time"
-            value_col = 'value'
-            # No initial balance field in savings_accounts, start from 0
-            initial_value = 0
+        try:
+            if selected == 'All Savings':
+                df = self.data_manager.get_all_assets_history('savings')
+                title = "All Savings - Balance Over Time"
+                value_col = 'total_value'
+                # Get total current balance and earliest opened date
+                current_balance = savings_df['balance'].sum() if not savings_df.empty else 0
+                if not savings_df.empty and savings_df['opened_date'].notna().any():
+                    parsed_dates = self._safe_parse_dates(savings_df['opened_date'])
+                    valid_dates = parsed_dates.dropna()
+                    start_date = valid_dates.min() if not valid_dates.empty else None
+                else:
+                    start_date = None
+            else:
+                assets = self.data_manager.get_asset_names_for_type('savings')
+                asset_id = next((a['id'] for a in assets if a['name'] == selected), None)
+                if asset_id is None:
+                    self._show_no_data_message(self.savings_ax, self.savings_canvas)
+                    return
+                df = self.data_manager.get_asset_history('savings', asset_id)
+                title = f"{selected} - Balance Over Time"
+                value_col = 'value'
+                # Get current balance and opened date for this specific account
+                sav_row = savings_df[savings_df['id'] == asset_id]
+                current_balance = sav_row['balance'].iloc[0] if not sav_row.empty else 0
+                if not sav_row.empty and pd.notna(sav_row['opened_date'].iloc[0]):
+                    parsed_date = self._safe_parse_dates(pd.Series([sav_row['opened_date'].iloc[0]]))
+                    start_date = parsed_date.iloc[0] if pd.notna(parsed_date.iloc[0]) else None
+                else:
+                    start_date = None
 
-        if df.empty:
+            # Build date/value series
+            all_dates = []
+            all_values = []
+
+            # Calculate starting balance (current balance minus all contributions)
+            total_contributions = df[value_col].sum() if not df.empty else 0
+            initial_balance = max(0, current_balance - total_contributions)
+
+            if start_date is not None:
+                all_dates.append(start_date)
+                all_values.append(initial_balance)
+
+            if not df.empty:
+                # Parse transaction dates
+                tx_dates = self._safe_parse_dates(df['record_date'])
+                valid_mask = pd.notna(tx_dates)
+                if valid_mask.any():
+                    tx_dates = tx_dates[valid_mask]
+                    tx_values = df[value_col][valid_mask]
+                    # Calculate cumulative values starting from initial balance
+                    cumulative = tx_values.cumsum() + initial_balance
+                    all_dates.extend(tx_dates.tolist())
+                    all_values.extend(cumulative.tolist())
+
+            if not all_dates:
+                # No transaction history - show current balance
+                if current_balance > 0:
+                    from datetime import datetime
+                    all_dates = [datetime.now()]
+                    all_values = [current_balance]
+                else:
+                    self._show_no_data_message(self.savings_ax, self.savings_canvas)
+                    return
+
+            dates = pd.Series(all_dates)
+            values = pd.Series(all_values)
+
+            self.savings_ax.plot(dates, values, '#00F5D4', linewidth=2, marker='o', markersize=4)
+            self.savings_ax.fill_between(dates, values, alpha=0.3, color='#00F5D4')
+
+            # Add reference line for initial balance if we have one
+            if initial_balance > 0 and len(all_values) > 1:
+                self.savings_ax.axhline(y=initial_balance, color='white', linestyle='--', linewidth=1,
+                                        label=f'Initial: ${initial_balance:,.0f}', alpha=0.5)
+                self.savings_ax.legend(facecolor='#2e2e2e', edgecolor='wheat', labelcolor='wheat', fontsize=8)
+
+            self.savings_ax.set_title(title, fontsize=11, fontweight='bold', color='wheat')
+            self.savings_ax.set_xlabel("Date", color='wheat', fontsize=9)
+            self.savings_ax.set_ylabel("Balance ($)", color='wheat', fontsize=9)
+            self.savings_ax.tick_params(colors='wheat', labelsize=8)
+            self.savings_ax.grid(True, alpha=0.3, color='gray')
+            for spine in self.savings_ax.spines.values():
+                spine.set_color('wheat')
+
+            self.savings_fig.tight_layout()
+            self.savings_canvas.draw()
+        except Exception as e:
+            self.logger.error(f"Error updating savings chart: {e}")
             self._show_no_data_message(self.savings_ax, self.savings_canvas)
-            return
-
-        # Calculate cumulative contributions
-        dates = df['record_date']
-        balances = df[value_col].cumsum() + initial_value
-
-        self.savings_ax.plot(dates, balances, '#00F5D4', linewidth=2, marker='o', markersize=4)
-        self.savings_ax.fill_between(dates, balances, alpha=0.3, color='#00F5D4')
-
-        self.savings_ax.set_title(title, fontsize=11, fontweight='bold', color='wheat')
-        self.savings_ax.set_xlabel("Date", color='wheat', fontsize=9)
-        self.savings_ax.set_ylabel("Balance ($)", color='wheat', fontsize=9)
-        self.savings_ax.tick_params(colors='wheat', labelsize=8)
-        self.savings_ax.grid(True, alpha=0.3, color='gray')
-        for spine in self.savings_ax.spines.values():
-            spine.set_color('wheat')
-
-        self.savings_fig.tight_layout()
-        self.savings_canvas.draw()
 
     def _update_loan_chart(self):
         """Update loan payoff progress chart based on selection"""
