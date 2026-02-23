@@ -1003,7 +1003,7 @@ Return on Investment: {roi:.2f}%"""
 
         dialog = tk.Toplevel(self.frame)
         dialog.title("Edit Investment")
-        dialog.geometry("400x360")
+        dialog.geometry("400x390")
         dialog.transient(self.frame)
         dialog.grab_set()
         center_dialog(dialog, self.frame)
@@ -1042,9 +1042,14 @@ Return on Investment: {roi:.2f}%"""
         rate_entry.grid(row=5, column=1, padx=5, pady=5)
         rate_entry.insert(0, str(current['return_rate']))
 
-        ttk.Label(dialog, text="Notes:").grid(row=6, column=0, sticky='ne', padx=5, pady=5)
+        ttk.Label(dialog, text="Monthly Contribution:").grid(row=6, column=0, sticky='e', padx=5, pady=5)
+        contrib_entry = ttk.Entry(dialog, width=30)
+        contrib_entry.grid(row=6, column=1, padx=5, pady=5)
+        contrib_entry.insert(0, str(current.get('monthly_contribution', 0) or 0))
+
+        ttk.Label(dialog, text="Notes:").grid(row=7, column=0, sticky='ne', padx=5, pady=5)
         notes_text = tk.Text(dialog, width=30, height=3)
-        notes_text.grid(row=6, column=1, padx=5, pady=5)
+        notes_text.grid(row=7, column=1, padx=5, pady=5)
         notes_text.insert(1.0, current['notes'] or '')
 
         def save():
@@ -1057,6 +1062,7 @@ Return on Investment: {roi:.2f}%"""
                 current_value=float(value_entry.get() or 0),
                 return_rate=float(rate_entry.get() or 0),
                 acquisition_date=date_entry.entry.get(),
+                monthly_contribution=float(contrib_entry.get() or 0),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
 
@@ -1066,7 +1072,7 @@ Return on Investment: {roi:.2f}%"""
             else:
                 show_error(dialog, "Error", "Failed to update investment")
 
-        ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
+        ttk.Button(dialog, text="Save", command=save).grid(row=8, column=0, columnspan=2, pady=10)
 
     def _edit_savings(self, account_id):
         self.logger.debug("Entered")
@@ -1082,7 +1088,7 @@ Return on Investment: {roi:.2f}%"""
 
         dialog = tk.Toplevel(self.frame)
         dialog.title("Edit Savings Account")
-        dialog.geometry("400x360")
+        dialog.geometry("400x390")
         dialog.transient(self.frame)
         dialog.grab_set()
         center_dialog(dialog, self.frame)
@@ -1121,9 +1127,14 @@ Return on Investment: {roi:.2f}%"""
                                         'CD', 'Checking', 'Other'])
         type_combo.grid(row=5, column=1, padx=5, pady=5)
 
-        ttk.Label(dialog, text="Notes:").grid(row=6, column=0, sticky='ne', padx=5, pady=5)
+        ttk.Label(dialog, text="Monthly Contribution:").grid(row=6, column=0, sticky='e', padx=5, pady=5)
+        contrib_entry = ttk.Entry(dialog, width=30)
+        contrib_entry.grid(row=6, column=1, padx=5, pady=5)
+        contrib_entry.insert(0, str(current.get('monthly_contribution', 0) or 0))
+
+        ttk.Label(dialog, text="Notes:").grid(row=7, column=0, sticky='ne', padx=5, pady=5)
         notes_text = tk.Text(dialog, width=30, height=3)
-        notes_text.grid(row=6, column=1, padx=5, pady=5)
+        notes_text.grid(row=7, column=1, padx=5, pady=5)
         notes_text.insert(1.0, current['notes'] or '')
 
         def save():
@@ -1136,6 +1147,7 @@ Return on Investment: {roi:.2f}%"""
                 interest_rate=float(rate_entry.get() or 0),
                 account_type=type_var.get(),
                 opened_date=date_entry.entry.get(),
+                monthly_contribution=float(contrib_entry.get() or 0),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
 
@@ -1145,7 +1157,7 @@ Return on Investment: {roi:.2f}%"""
             else:
                 show_error(dialog, "Error", "Failed to update savings account")
 
-        ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
+        ttk.Button(dialog, text="Save", command=save).grid(row=8, column=0, columnspan=2, pady=10)
 
     def _edit_loan(self, loan_id):
         self.logger.debug("Entered")
@@ -1161,7 +1173,7 @@ Return on Investment: {roi:.2f}%"""
 
         dialog = tk.Toplevel(self.frame)
         dialog.title("Edit Loan")
-        dialog.geometry("400x390")
+        dialog.geometry("400x420")
         dialog.transient(self.frame)
         dialog.grab_set()
         center_dialog(dialog, self.frame)
@@ -1205,9 +1217,14 @@ Return on Investment: {roi:.2f}%"""
         payment_entry.grid(row=6, column=1, padx=5, pady=5)
         payment_entry.insert(0, str(current['monthly_payment']))
 
-        ttk.Label(dialog, text="Notes:").grid(row=7, column=0, sticky='ne', padx=5, pady=5)
+        ttk.Label(dialog, text="Monthly Contribution:").grid(row=7, column=0, sticky='e', padx=5, pady=5)
+        contrib_entry = ttk.Entry(dialog, width=30)
+        contrib_entry.grid(row=7, column=1, padx=5, pady=5)
+        contrib_entry.insert(0, str(current.get('monthly_contribution', 0) or 0))
+
+        ttk.Label(dialog, text="Notes:").grid(row=8, column=0, sticky='ne', padx=5, pady=5)
         notes_text = tk.Text(dialog, width=30, height=3)
-        notes_text.grid(row=7, column=1, padx=5, pady=5)
+        notes_text.grid(row=8, column=1, padx=5, pady=5)
         notes_text.insert(1.0, current['notes'] or '')
 
         def save():
@@ -1220,6 +1237,7 @@ Return on Investment: {roi:.2f}%"""
                 remaining_balance=float(balance_entry.get() or 0),
                 interest_rate=float(rate_entry.get() or 0),
                 monthly_payment=float(payment_entry.get() or 0),
+                monthly_contribution=float(contrib_entry.get() or 0),
                 origination_date=date_entry.entry.get(),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
@@ -1230,7 +1248,7 @@ Return on Investment: {roi:.2f}%"""
             else:
                 show_error(dialog, "Error", "Failed to update loan")
 
-        ttk.Button(dialog, text="Save", command=save).grid(row=8, column=0, columnspan=2, pady=10)
+        ttk.Button(dialog, text="Save", command=save).grid(row=9, column=0, columnspan=2, pady=10)
 
     def update_display(self):
         self.logger.debug("Entered")
@@ -1460,82 +1478,123 @@ Return on Investment: {roi:.2f}%"""
         selected = self.loan_history_var.get()
         loans_df = self.data_manager.get_loans_df()
 
-        if selected == 'All Loans':
-            df = self.data_manager.get_all_assets_history('loan')
-            title = "All Loans - Remaining Balance Over Time"
-            value_col = 'total_value'
-            # Get total original amount and earliest origination date for all loans
-            original_amount = loans_df['original_amount'].sum() if not loans_df.empty else 0
-            if not loans_df.empty and loans_df['origination_date'].notna().any():
-                origination_date = pd.to_datetime(loans_df['origination_date']).min()
+        try:
+            if selected == 'All Loans':
+                df = self.data_manager.get_all_assets_history('loan')
+                title = "All Loans - Remaining Balance Over Time"
+                value_col = 'total_value'
+                # Get total original amount and earliest origination date for all loans
+                original_amount = loans_df['original_amount'].sum() if not loans_df.empty else 0
+                if not loans_df.empty and loans_df['origination_date'].notna().any():
+                    parsed_dates = self._safe_parse_dates(loans_df['origination_date'])
+                    valid_dates = parsed_dates.dropna()
+                    origination_date = valid_dates.min() if not valid_dates.empty else None
+                else:
+                    origination_date = None
             else:
-                origination_date = None
-        else:
-            assets = self.data_manager.get_asset_names_for_type('loan')
-            asset_id = next((a['id'] for a in assets if a['name'] == selected), None)
-            if asset_id is None:
+                assets = self.data_manager.get_asset_names_for_type('loan')
+                asset_id = next((a['id'] for a in assets if a['name'] == selected), None)
+                if asset_id is None:
+                    self._show_no_data_message(self.loan_ax, self.loan_canvas)
+                    return
+                df = self.data_manager.get_asset_history('loan', asset_id)
+                title = f"{selected} - Payoff Progress"
+                value_col = 'value'
+                # Get original amount and origination date for this specific loan
+                loan_row = loans_df[loans_df['id'] == asset_id]
+                original_amount = loan_row['original_amount'].iloc[0] if not loan_row.empty else 0
+                if not loan_row.empty and pd.notna(loan_row['origination_date'].iloc[0]):
+                    parsed_date = self._safe_parse_dates(pd.Series([loan_row['origination_date'].iloc[0]]))
+                    origination_date = parsed_date.iloc[0] if pd.notna(parsed_date.iloc[0]) else None
+                else:
+                    origination_date = None
+
+            # Build date/balance series starting from origination date
+            if origination_date is not None:
+                # Start with origination date at original amount
+                all_dates = [origination_date]
+                all_balances = [original_amount]
+
+                if not df.empty:
+                    # Add payment dates with remaining balances
+                    payment_dates = self._safe_parse_dates(df['record_date'])
+                    valid_mask = pd.notna(payment_dates)
+                    if valid_mask.any():
+                        payment_dates = payment_dates[valid_mask]
+                        values_filtered = df[value_col][valid_mask]
+                        cumulative_payments = values_filtered.cumsum()
+                        remaining_balances = (original_amount - cumulative_payments).clip(lower=0)
+
+                        all_dates.extend(payment_dates.tolist())
+                        all_balances.extend(remaining_balances.tolist())
+
+                dates = pd.Series(all_dates)
+                remaining_balance = pd.Series(all_balances)
+            elif not df.empty:
+                # No origination date, just show payments
+                dates = self._safe_parse_dates(df['record_date'])
+                valid_mask = pd.notna(dates)
+                if not valid_mask.any():
+                    self._show_no_data_message(self.loan_ax, self.loan_canvas)
+                    return
+                dates = dates[valid_mask]
+                values_filtered = df[value_col][valid_mask]
+                cumulative_payments = values_filtered.cumsum()
+                remaining_balance = (original_amount - cumulative_payments).clip(lower=0)
+            else:
                 self._show_no_data_message(self.loan_ax, self.loan_canvas)
                 return
-            df = self.data_manager.get_asset_history('loan', asset_id)
-            title = f"{selected} - Payoff Progress"
-            value_col = 'value'
-            # Get original amount and origination date for this specific loan
-            loan_row = loans_df[loans_df['id'] == asset_id]
-            original_amount = loan_row['original_amount'].iloc[0] if not loan_row.empty else 0
-            if not loan_row.empty and pd.notna(loan_row['origination_date'].iloc[0]):
-                origination_date = pd.to_datetime(loan_row['origination_date'].iloc[0])
-            else:
-                origination_date = None
 
-        # Build date/balance series starting from origination date
-        if origination_date is not None:
-            # Start with origination date at original amount
-            all_dates = [origination_date]
-            all_balances = [original_amount]
+            # Plot remaining balance
+            self.loan_ax.plot(dates, remaining_balance, 'cyan', linewidth=2, marker='o', markersize=4, label='Remaining Balance')
+            self.loan_ax.fill_between(dates, remaining_balance, alpha=0.3, color='cyan')
 
-            if not df.empty:
-                # Add payment dates with remaining balances
-                payment_dates = pd.to_datetime(df['record_date'])
-                cumulative_payments = df[value_col].cumsum()
-                remaining_balances = (original_amount - cumulative_payments).clip(lower=0)
+            # Add original amount reference line
+            if original_amount > 0:
+                self.loan_ax.axhline(y=original_amount, color='red', linestyle='--', linewidth=1.5,
+                                     label=f'Original: ${original_amount:,.0f}', alpha=0.7)
+                # Add $0 target line
+                self.loan_ax.axhline(y=0, color='lime', linestyle='--', linewidth=1.5,
+                                     label='Paid Off', alpha=0.7)
+                self.loan_ax.legend(facecolor='#2e2e2e', edgecolor='wheat', labelcolor='wheat', fontsize=8)
 
-                all_dates.extend(payment_dates.tolist())
-                all_balances.extend(remaining_balances.tolist())
+            self.loan_ax.set_title(title, fontsize=11, fontweight='bold', color='wheat')
+            self.loan_ax.set_xlabel("Date", color='wheat', fontsize=9)
+            self.loan_ax.set_ylabel("Balance ($)", color='wheat', fontsize=9)
+            self.loan_ax.tick_params(colors='wheat', labelsize=8)
+            self.loan_ax.grid(True, alpha=0.3, color='gray')
+            for spine in self.loan_ax.spines.values():
+                spine.set_color('wheat')
 
-            dates = pd.Series(all_dates)
-            remaining_balance = pd.Series(all_balances)
-        elif not df.empty:
-            # No origination date, just show payments
-            dates = pd.to_datetime(df['record_date'])
-            cumulative_payments = df[value_col].cumsum()
-            remaining_balance = (original_amount - cumulative_payments).clip(lower=0)
-        else:
+            self.loan_fig.tight_layout()
+            self.loan_canvas.draw()
+        except Exception as e:
+            self.logger.error(f"Error updating loan chart: {e}")
             self._show_no_data_message(self.loan_ax, self.loan_canvas)
-            return
 
-        # Plot remaining balance
-        self.loan_ax.plot(dates, remaining_balance, 'cyan', linewidth=2, marker='o', markersize=4, label='Remaining Balance')
-        self.loan_ax.fill_between(dates, remaining_balance, alpha=0.3, color='cyan')
+    def _safe_parse_dates(self, date_series):
+        """Safely parse dates from various formats with error handling"""
+        try:
+            # Try standard parsing first with multiple format inference
+            dates = pd.to_datetime(date_series, errors='coerce', infer_datetime_format=True)
 
-        # Add original amount reference line
-        if original_amount > 0:
-            self.loan_ax.axhline(y=original_amount, color='red', linestyle='--', linewidth=1.5,
-                                 label=f'Original: ${original_amount:,.0f}', alpha=0.7)
-            # Add $0 target line
-            self.loan_ax.axhline(y=0, color='lime', linestyle='--', linewidth=1.5,
-                                 label='Paid Off', alpha=0.7)
-            self.loan_ax.legend(facecolor='#2e2e2e', edgecolor='wheat', labelcolor='wheat', fontsize=8)
+            # If all dates failed to parse, try common formats manually
+            if dates.isna().all():
+                for fmt in ['%Y-%m-%d', '%m/%d/%Y', '%d/%m/%Y', '%Y/%m/%d',
+                           '%Y-%m-%d %H:%M:%S', '%m/%d/%Y %H:%M:%S']:
+                    try:
+                        dates = pd.to_datetime(date_series, format=fmt, errors='coerce')
+                        if not dates.isna().all():
+                            break
+                    except:
+                        continue
 
-        self.loan_ax.set_title(title, fontsize=11, fontweight='bold', color='wheat')
-        self.loan_ax.set_xlabel("Date", color='wheat', fontsize=9)
-        self.loan_ax.set_ylabel("Balance ($)", color='wheat', fontsize=9)
-        self.loan_ax.tick_params(colors='wheat', labelsize=8)
-        self.loan_ax.grid(True, alpha=0.3, color='gray')
-        for spine in self.loan_ax.spines.values():
-            spine.set_color('wheat')
-
-        self.loan_fig.tight_layout()
-        self.loan_canvas.draw()
+            # Drop any rows with NaT (failed parsing) and return valid dates
+            return dates
+        except Exception as e:
+            self.logger.error(f"Error parsing dates: {e}")
+            # Return the series as-is, matplotlib may still handle it
+            return date_series
 
     def _update_possessions_chart(self):
         """Update possessions value chart based on selection"""
@@ -1549,56 +1608,68 @@ Return on Investment: {roi:.2f}%"""
             self._show_no_data_message(self.possession_ax, self.possession_canvas)
             return
 
-        if selected == 'All Possessions':
-            df = self.data_manager.get_all_assets_history('possession')
-            title = "All Possessions - Value Over Time"
-            if df.empty:
+        try:
+            if selected == 'All Possessions':
+                df = self.data_manager.get_all_assets_history('possession')
+                title = "All Possessions - Value Over Time"
+                if df.empty:
+                    self._show_no_data_message(self.possession_ax, self.possession_canvas)
+                    return
+                dates = self._safe_parse_dates(df['record_date'])
+                values = df['total_value']
+            else:
+                # Find asset ID by name
+                assets = self.data_manager.get_asset_names_for_type('possession')
+                asset_id = next((a['id'] for a in assets if a['name'] == selected), None)
+                if asset_id is None:
+                    self._show_no_data_message(self.possession_ax, self.possession_canvas)
+                    return
+                df = self.data_manager.get_asset_history('possession', asset_id)
+                title = f"{selected} - Value Over Time"
+                if df.empty:
+                    self._show_no_data_message(self.possession_ax, self.possession_canvas)
+                    return
+                dates = self._safe_parse_dates(df['record_date'])
+                values = df['value']
+
+            # Filter out any rows where date parsing failed
+            valid_mask = pd.notna(dates)
+            if not valid_mask.any():
                 self._show_no_data_message(self.possession_ax, self.possession_canvas)
                 return
-            dates = pd.to_datetime(df['record_date'])
-            values = df['total_value']
-        else:
-            # Find asset ID by name
-            assets = self.data_manager.get_asset_names_for_type('possession')
-            asset_id = next((a['id'] for a in assets if a['name'] == selected), None)
-            if asset_id is None:
-                self._show_no_data_message(self.possession_ax, self.possession_canvas)
-                return
-            df = self.data_manager.get_asset_history('possession', asset_id)
-            title = f"{selected} - Value Over Time"
-            if df.empty:
-                self._show_no_data_message(self.possession_ax, self.possession_canvas)
-                return
-            dates = pd.to_datetime(df['record_date'])
-            values = df['value']
+            dates = dates[valid_mask]
+            values = values[valid_mask]
 
-        # Determine color based on appreciation/depreciation
-        if len(values) >= 2:
-            appreciated = values.iloc[-1] >= values.iloc[0]
-        else:
-            appreciated = True
-        line_color = 'lime' if appreciated else '#FF6B6B'
+            # Determine color based on appreciation/depreciation
+            if len(values) >= 2:
+                appreciated = values.iloc[-1] >= values.iloc[0]
+            else:
+                appreciated = True
+            line_color = 'lime' if appreciated else '#FF6B6B'
 
-        self.possession_ax.plot(dates, values, line_color, linewidth=2, marker='o', markersize=6)
-        self.possession_ax.fill_between(dates, values, alpha=0.3, color=line_color)
+            self.possession_ax.plot(dates, values, line_color, linewidth=2, marker='o', markersize=6)
+            self.possession_ax.fill_between(dates, values, alpha=0.3, color=line_color)
 
-        # Add reference line for initial value
-        if len(values) >= 2:
-            initial_val = values.iloc[0]
-            self.possession_ax.axhline(y=initial_val, color='white', linestyle='--', linewidth=1,
-                                       label=f'Purchase: ${initial_val:,.0f}', alpha=0.5)
-            self.possession_ax.legend(facecolor='#2e2e2e', edgecolor='wheat', labelcolor='wheat', fontsize=8)
+            # Add reference line for initial value
+            if len(values) >= 2:
+                initial_val = values.iloc[0]
+                self.possession_ax.axhline(y=initial_val, color='white', linestyle='--', linewidth=1,
+                                           label=f'Purchase: ${initial_val:,.0f}', alpha=0.5)
+                self.possession_ax.legend(facecolor='#2e2e2e', edgecolor='wheat', labelcolor='wheat', fontsize=8)
 
-        self.possession_ax.set_title(title, fontsize=11, fontweight='bold', color='wheat')
-        self.possession_ax.set_xlabel("Date", color='wheat', fontsize=9)
-        self.possession_ax.set_ylabel("Value ($)", color='wheat', fontsize=9)
-        self.possession_ax.tick_params(colors='wheat', labelsize=8)
-        self.possession_ax.grid(True, alpha=0.3, color='gray')
-        for spine in self.possession_ax.spines.values():
-            spine.set_color('wheat')
+            self.possession_ax.set_title(title, fontsize=11, fontweight='bold', color='wheat')
+            self.possession_ax.set_xlabel("Date", color='wheat', fontsize=9)
+            self.possession_ax.set_ylabel("Value ($)", color='wheat', fontsize=9)
+            self.possession_ax.tick_params(colors='wheat', labelsize=8)
+            self.possession_ax.grid(True, alpha=0.3, color='gray')
+            for spine in self.possession_ax.spines.values():
+                spine.set_color('wheat')
 
-        self.possession_fig.tight_layout()
-        self.possession_canvas.draw()
+            self.possession_fig.tight_layout()
+            self.possession_canvas.draw()
+        except Exception as e:
+            self.logger.error(f"Error updating possessions chart: {e}")
+            self._show_no_data_message(self.possession_ax, self.possession_canvas)
 
     def _show_no_data_message(self, ax, canvas):
         """Show 'no data' message on chart"""

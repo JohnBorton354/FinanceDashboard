@@ -263,9 +263,10 @@ class ForecastTab:
             row += 1
 
             for _, loan in loans.iterrows():
+                contrib = loan.get('monthly_contribution', 0) or loan.get('monthly_payment', 0) or 0
                 self._add_asset_row(row, loan['id'], loan['name'], 'loan',
                                    -loan['remaining_balance'], loan.get('interest_rate', 5),
-                                   default_contribution=loan.get('monthly_payment', 0),
+                                   default_contribution=contrib,
                                    type_index=type_indices['loan'],
                                    type_count=type_counts['loan'])
                 type_indices['loan'] += 1
@@ -436,7 +437,7 @@ class ForecastTab:
                     success = self.data_manager.update_loan(
                         asset['id'],
                         interest_rate=rate,
-                        monthly_payment=monthly_contrib
+                        monthly_contribution=monthly_contrib
                     )
                 else:
                     success = False

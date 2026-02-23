@@ -330,6 +330,14 @@ class DataManager:
             # Column already exists
             pass
 
+        # Add monthly_contribution to loans
+        try:
+            cursor.execute('ALTER TABLE loans ADD COLUMN monthly_contribution REAL DEFAULT 0')
+            self.logger.info("Added monthly_contribution column to loans table")
+        except sqlite3.OperationalError:
+            # Column already exists
+            pass
+
         conn.commit()
 
     def get_or_create_transaction_type(self, description: str, type: str, 
@@ -1260,7 +1268,8 @@ class DataManager:
     def update_loan(self, loan_id: int, name: str = None, type: str = None,
                    original_amount: float = None, remaining_balance: float = None,
                    interest_rate: float = None, monthly_payment: float = None,
-                   origination_date: str = None, notes: str = None) -> bool:
+                   origination_date: str = None, notes: str = None,
+                   monthly_contribution: float = None) -> bool:
         self.logger.debug("Entered")
         """Update an existing loan"""
         try:
@@ -1282,15 +1291,17 @@ class DataManager:
                 new_monthly_payment = monthly_payment if monthly_payment is not None else current['monthly_payment']
                 new_origination_date = origination_date if origination_date is not None else current['origination_date']
                 new_notes = notes if notes is not None else current['notes']
+                new_monthly_contribution = monthly_contribution if monthly_contribution is not None else (current['monthly_contribution'] or 0)
 
                 cursor.execute('''
                     UPDATE loans
                     SET name = ?, type = ?, original_amount = ?, remaining_balance = ?,
                         interest_rate = ?, monthly_payment = ?, origination_date = ?, notes = ?,
-                        updated_at = CURRENT_TIMESTAMP
+                        monthly_contribution = ?, updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                 ''', (new_name, new_type, new_original, new_remaining,
-                      new_interest_rate, new_monthly_payment, new_origination_date, new_notes, loan_id))
+                      new_interest_rate, new_monthly_payment, new_origination_date, new_notes,
+                      new_monthly_contribution, loan_id))
 
                 return cursor.rowcount > 0
         except Exception as e:

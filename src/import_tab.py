@@ -582,7 +582,7 @@ class ImportTab:
                         'balance')
 
         create_asset_tab(notebook, "Loans", sections.get('LOANS', []),
-                        ['name', 'type', 'remaining_balance', 'interest_rate', 'monthly_payment'],
+                        ['name', 'type', 'remaining_balance', 'interest_rate', 'monthly_contribution'],
                         'remaining_balance')
 
         create_asset_tab(notebook, "Possessions", sections.get('POSSESSIONS', []),
@@ -846,6 +846,7 @@ class ImportTab:
                             remaining_balance=new_value,
                             interest_rate=float(loan.get('interest_rate', 0) or 0),
                             monthly_payment=float(loan.get('monthly_payment', 0) or 0),
+                            monthly_contribution=float(loan.get('monthly_contribution', 0) or 0),
                             origination_date=loan.get('origination_date') or None,
                             notes=loan.get('notes') or None
                         )
@@ -865,6 +866,15 @@ class ImportTab:
                     origination_date=loan.get('origination_date') or None,
                     notes=loan.get('notes') or None
                 )
+                # Update monthly contribution if present
+                if loan.get('monthly_contribution'):
+                    loans_df = self.data_manager.get_loans_df()
+                    loan_row = find_duplicate(loans_df, name)
+                    if loan_row is not None:
+                        self.data_manager.update_loan(
+                            loan_row['id'],
+                            monthly_contribution=float(loan.get('monthly_contribution', 0) or 0)
+                        )
                 results['loans'] += 1
             except Exception as e:
                 results['errors'].append(f"Loan '{loan.get('name', '?')}': {str(e)}")

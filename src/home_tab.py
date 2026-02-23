@@ -267,7 +267,7 @@ class HomeTab:
                 file.write("\n# SECTION: LOANS\n")
                 if not loans_df.empty:
                     loan_fields = ['name', 'type', 'original_amount', 'remaining_balance',
-                                  'interest_rate', 'monthly_payment', 'origination_date', 'notes']
+                                  'interest_rate', 'monthly_payment', 'monthly_contribution', 'origination_date', 'notes']
                     writer = csv.DictWriter(file, fieldnames=loan_fields)
                     writer.writeheader()
 
@@ -279,6 +279,7 @@ class HomeTab:
                             'remaining_balance': loan.get('remaining_balance', 0),
                             'interest_rate': loan.get('interest_rate', 0),
                             'monthly_payment': loan.get('monthly_payment', 0),
+                            'monthly_contribution': loan.get('monthly_contribution', 0),
                             'origination_date': loan.get('origination_date', ''),
                             'notes': loan.get('notes', '')
                         })
