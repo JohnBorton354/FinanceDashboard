@@ -87,7 +87,7 @@ class HomeTab:
         self.filter_date_end.bind('<<DateEntrySelected>>', lambda e: self.update_dashboard())
 
         ttk.Button(ctrl_frame, text="Clear Filters", command=self._clear_date_filters).pack(side='left', padx=5)
-        ttk.Button(ctrl_frame, text="Clear All Data", command=self.delete_transactions).pack(side='left', padx=5)
+        ttk.Button(ctrl_frame, text="Clear All Data", command=self.delete_all_data).pack(side='left', padx=5)
         ttk.Button(ctrl_frame, text="Export All to CSV", command=self.export_to_csv).pack(side='left', padx=5)
 
     def _select_chart_type(self, chart_type):
@@ -150,61 +150,191 @@ class HomeTab:
         self.quick_range_var.set("All Time")
         self.update_dashboard()
 
-    def delete_transactions(self):
+    def delete_all_data(self):
         self.logger.debug("Entered")
 
-        if not ask_yes_no(self.frame, "Confirm Deletion", "This cannot be undone"):
+        if not ask_yes_no(self.frame, "Confirm Delete All Data",
+            "This will delete ALL data including:\n\n"
+            "• All transactions\n"
+            "• All investments\n"
+            "• All savings accounts\n"
+            "• All loans\n"
+            "• All possessions\n\n"
+            "This cannot be undone. Continue?"):
             return
 
-        self.transaction_manager.delete_all_transactions()
+        self.transaction_manager.delete_all_data()
         self.refresh_callback()
 
 
     def export_to_csv(self):
         self.logger.debug("Entered")
 
-        """Export all transactions to a CSV file"""
-        if len(self.transaction_manager.get_transactions_df()) == 0:
-            show_info(self.frame, "No Data", "There are no transactions to export.")
+        """Export all data with assets at top, related transactions grouped, income/expense at bottom"""
+        transactions_df = self.transaction_manager.get_transactions_df()
+        investments_df = self.transaction_manager.get_investments_df()
+        savings_df = self.transaction_manager.get_savings_accounts_df()
+        loans_df = self.transaction_manager.get_loans_df()
+        possessions_df = self.transaction_manager.get_possessions_df()
+
+        total_items = (len(transactions_df) + len(investments_df) +
+                      len(savings_df) + len(loans_df) + len(possessions_df))
+
+        if total_items == 0:
+            show_info(self.frame, "No Data", "There is no data to export.")
             return
-        
+
         # Ask user for save location
         filename = filedialog.asksaveasfilename(
-            title="Export Transactions to CSV",
+            title="Export All Data to CSV",
             defaultextension=".csv",
-            initialfile=f"transactions_export_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+            initialfile=f"finance_backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
             filetypes=[("CSV files", "*.csv"), ("All files", "*.*")]
         )
-        
+
         if not filename:
             return
-        
+
+        # Separate contribution transactions from income/expense
+        contribution_txs = transactions_df[transactions_df['type'] == 'Contribution'] if not transactions_df.empty else None
+        other_txs = transactions_df[transactions_df['type'] != 'Contribution'] if not transactions_df.empty else None
+
         try:
-            # Write CSV file
             with open(filename, 'w', newline='', encoding='utf-8') as file:
-                fieldnames = ['date', 'type', 'category', 'subcategory', 'amount', 'description']
-                writer = csv.DictWriter(file, fieldnames=fieldnames)
-                writer.writeheader()
-                
-                # Sort transactions by date for export
-                sorted_transactions = self.transaction_manager.get_transactions_df().sort_values(by='date')
-                
-                
-                for index, transaction in sorted_transactions.iterrows():
-                    writer.writerow({
-                        'date': transaction.loc['date'],
-                        'type': transaction.loc['type'],
-                        'category': transaction.loc['category'],
-                        'subcategory': transaction.loc['subcategory'],
-                        'amount': transaction.loc['amount'],
-                        'description': transaction.loc['description']
-                    })
-            
-            show_info(self.frame, "Export Successful",
-                f"Successfully exported {len(self.transaction_manager.get_transactions_df())} transactions to:\n{filename}")
+                tx_fields = ['date', 'type', 'category', 'subcategory', 'amount', 'description']
+
+                # --- INVESTMENTS SECTION (with related transactions) ---
+                file.write("# SECTION: INVESTMENTS\n")
+                if not investments_df.empty:
+                    inv_fields = ['name', 'type', 'initial_investment', 'current_value',
+                                 'return_rate', 'acquisition_date', 'monthly_contribution', 'notes']
+                    writer = csv.DictWriter(file, fieldnames=inv_fields)
+                    writer.writeheader()
+
+                    for _, inv in investments_df.iterrows():
+                        writer.writerow({
+                            'name': inv['name'],
+                            'type': inv.get('type', ''),
+                            'initial_investment': inv.get('initial_investment', 0),
+                            'current_value': inv.get('current_value', 0),
+                            'return_rate': inv.get('return_rate', 0),
+                            'acquisition_date': inv.get('acquisition_date', ''),
+                            'monthly_contribution': inv.get('monthly_contribution', 0),
+                            'notes': inv.get('notes', '')
+                        })
+
+                # Investment-related transactions
+                if contribution_txs is not None and not contribution_txs.empty:
+                    inv_txs = contribution_txs[contribution_txs['category'] == 'Investment']
+                    if not inv_txs.empty:
+                        file.write("# TRANSACTIONS: INVESTMENTS\n")
+                        writer = csv.DictWriter(file, fieldnames=tx_fields)
+                        writer.writeheader()
+                        for _, tx in inv_txs.sort_values(by='date').iterrows():
+                            writer.writerow({k: tx[k] for k in tx_fields})
+
+                # --- SAVINGS ACCOUNTS SECTION (with related transactions) ---
+                file.write("\n# SECTION: SAVINGS_ACCOUNTS\n")
+                if not savings_df.empty:
+                    sav_fields = ['name', 'bank', 'balance', 'interest_rate',
+                                 'account_type', 'opened_date', 'monthly_contribution', 'notes']
+                    writer = csv.DictWriter(file, fieldnames=sav_fields)
+                    writer.writeheader()
+
+                    for _, sav in savings_df.iterrows():
+                        writer.writerow({
+                            'name': sav['name'],
+                            'bank': sav.get('bank', ''),
+                            'balance': sav.get('balance', 0),
+                            'interest_rate': sav.get('interest_rate', 0),
+                            'account_type': sav.get('account_type', ''),
+                            'opened_date': sav.get('opened_date', ''),
+                            'monthly_contribution': sav.get('monthly_contribution', 0),
+                            'notes': sav.get('notes', '')
+                        })
+
+                # Savings-related transactions
+                if contribution_txs is not None and not contribution_txs.empty:
+                    sav_txs = contribution_txs[contribution_txs['category'] == 'Savings']
+                    if not sav_txs.empty:
+                        file.write("# TRANSACTIONS: SAVINGS_ACCOUNTS\n")
+                        writer = csv.DictWriter(file, fieldnames=tx_fields)
+                        writer.writeheader()
+                        for _, tx in sav_txs.sort_values(by='date').iterrows():
+                            writer.writerow({k: tx[k] for k in tx_fields})
+
+                # --- LOANS SECTION (with related transactions) ---
+                file.write("\n# SECTION: LOANS\n")
+                if not loans_df.empty:
+                    loan_fields = ['name', 'type', 'original_amount', 'remaining_balance',
+                                  'interest_rate', 'monthly_payment', 'origination_date', 'notes']
+                    writer = csv.DictWriter(file, fieldnames=loan_fields)
+                    writer.writeheader()
+
+                    for _, loan in loans_df.iterrows():
+                        writer.writerow({
+                            'name': loan['name'],
+                            'type': loan.get('type', ''),
+                            'original_amount': loan.get('original_amount', 0),
+                            'remaining_balance': loan.get('remaining_balance', 0),
+                            'interest_rate': loan.get('interest_rate', 0),
+                            'monthly_payment': loan.get('monthly_payment', 0),
+                            'origination_date': loan.get('origination_date', ''),
+                            'notes': loan.get('notes', '')
+                        })
+
+                # Loan-related transactions
+                if contribution_txs is not None and not contribution_txs.empty:
+                    loan_txs = contribution_txs[contribution_txs['category'] == 'Loan']
+                    if not loan_txs.empty:
+                        file.write("# TRANSACTIONS: LOANS\n")
+                        writer = csv.DictWriter(file, fieldnames=tx_fields)
+                        writer.writeheader()
+                        for _, tx in loan_txs.sort_values(by='date').iterrows():
+                            writer.writerow({k: tx[k] for k in tx_fields})
+
+                # --- POSSESSIONS SECTION ---
+                file.write("\n# SECTION: POSSESSIONS\n")
+                if not possessions_df.empty:
+                    poss_fields = ['name', 'category', 'purchase_date', 'purchase_price',
+                                  'current_value', 'notes']
+                    writer = csv.DictWriter(file, fieldnames=poss_fields)
+                    writer.writeheader()
+
+                    for _, poss in possessions_df.iterrows():
+                        writer.writerow({
+                            'name': poss['name'],
+                            'category': poss.get('category', ''),
+                            'purchase_date': poss.get('purchase_date', ''),
+                            'purchase_price': poss.get('purchase_price', 0),
+                            'current_value': poss.get('current_value', 0),
+                            'notes': poss.get('notes', '')
+                        })
+
+                # --- INCOME/EXPENSE TRANSACTIONS (at bottom, sorted by date) ---
+                file.write("\n# SECTION: TRANSACTIONS\n")
+                if other_txs is not None and not other_txs.empty:
+                    writer = csv.DictWriter(file, fieldnames=tx_fields)
+                    writer.writeheader()
+
+                    sorted_transactions = other_txs.sort_values(by='date')
+                    for _, tx in sorted_transactions.iterrows():
+                        writer.writerow({k: tx[k] for k in tx_fields})
+
+            # Summary message
+            contrib_count = len(contribution_txs) if contribution_txs is not None and not contribution_txs.empty else 0
+            other_count = len(other_txs) if other_txs is not None and not other_txs.empty else 0
+            summary = f"Exported to:\n{filename}\n\n"
+            summary += f"Investments: {len(investments_df)}\n"
+            summary += f"Savings Accounts: {len(savings_df)}\n"
+            summary += f"Loans: {len(loans_df)}\n"
+            summary += f"Possessions: {len(possessions_df)}\n"
+            summary += f"Contribution Transactions: {contrib_count}\n"
+            summary += f"Income/Expense Transactions: {other_count}"
+            show_info(self.frame, "Export Successful", summary)
 
         except Exception as e:
-            show_error(self.frame, "Export Error", f"Failed to export transactions: {str(e)}")
+            show_error(self.frame, "Export Error", f"Failed to export data: {str(e)}")
     # ---------------- LAYOUT ---------------- #
     def _create_layout(self):
         self.logger.debug("Entered")

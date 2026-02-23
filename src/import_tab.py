@@ -369,6 +369,332 @@ class ImportTab:
             self.csv_file_var.set(filename)
             self.preview_csv()
     
+    def _is_backup_file(self, filepath):
+        """Check if the file is a full backup with section markers"""
+        try:
+            with open(filepath, 'r', encoding='utf-8') as f:
+                first_line = f.readline().strip()
+                return first_line.startswith("# SECTION:")
+        except:
+            return False
+
+    def _parse_backup_file(self, filepath):
+        """Parse a backup file into sections"""
+        sections = {
+            'TRANSACTIONS': [],
+            'INVESTMENTS': [],
+            'SAVINGS_ACCOUNTS': [],
+            'LOANS': [],
+            'POSSESSIONS': [],
+            'TRANSACTIONS_INVESTMENTS': [],
+            'TRANSACTIONS_SAVINGS': [],
+            'TRANSACTIONS_LOANS': []
+        }
+        current_section = None
+        current_rows = []
+        current_headers = None
+
+        with open(filepath, 'r', encoding='utf-8') as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+
+                if line.startswith("# SECTION:") or line.startswith("# TRANSACTIONS:"):
+                    # Save previous section
+                    if current_section and current_rows:
+                        sections[current_section] = sections.get(current_section, []) + current_rows
+
+                    # Start new section
+                    if line.startswith("# SECTION:"):
+                        section_name = line.replace("# SECTION:", "").strip()
+                    else:
+                        # Map TRANSACTIONS: X to TRANSACTIONS_X
+                        tx_type = line.replace("# TRANSACTIONS:", "").strip()
+                        section_name = f"TRANSACTIONS_{tx_type.replace('_ACCOUNTS', '')}"
+
+                    current_section = section_name
+                    current_rows = []
+                    current_headers = None
+                elif current_section:
+                    if current_headers is None:
+                        # This is the header row
+                        current_headers = line.split(',')
+                    else:
+                        # Data row - parse with csv reader to handle quotes
+                        import io
+                        reader = csv.DictReader(io.StringIO(line), fieldnames=current_headers)
+                        for row in reader:
+                            current_rows.append(row)
+
+            # Save the last section
+            if current_section and current_rows:
+                sections[current_section] = sections.get(current_section, []) + current_rows
+
+        return sections
+
+    def _show_duplicate_dialog(self, asset_type, name, old_value, new_value):
+        """Show dialog for duplicate asset and return user choice: 'keep', 'overwrite', or 'skip'"""
+        dialog = tk.Toplevel(self.frame)
+        dialog.title(f"Duplicate {asset_type} Found")
+        dialog.geometry("450x250")
+        dialog.transient(self.frame)
+        dialog.grab_set()
+        center_dialog(dialog, self.frame)
+
+        result = {'choice': 'skip'}
+
+        ttk.Label(dialog, text=f"A {asset_type.lower()} named '{name}' already exists.",
+                 font=("Arial", 10, "bold")).pack(pady=(15, 10))
+
+        # Comparison frame
+        compare_frame = ttk.Frame(dialog)
+        compare_frame.pack(fill='x', padx=20, pady=10)
+
+        ttk.Label(compare_frame, text="Existing:", font=("Arial", 9, "bold")).grid(row=0, column=0, sticky='w')
+        ttk.Label(compare_frame, text=f"${old_value:,.2f}", font=("Arial", 10)).grid(row=0, column=1, sticky='e', padx=(20, 0))
+
+        ttk.Label(compare_frame, text="From Backup:", font=("Arial", 9, "bold")).grid(row=1, column=0, sticky='w', pady=(5, 0))
+        ttk.Label(compare_frame, text=f"${new_value:,.2f}", font=("Arial", 10)).grid(row=1, column=1, sticky='e', padx=(20, 0), pady=(5, 0))
+
+        ttk.Label(dialog, text="What would you like to do?").pack(pady=10)
+
+        button_frame = ttk.Frame(dialog)
+        button_frame.pack(pady=10)
+
+        def keep_existing():
+            result['choice'] = 'keep'
+            dialog.destroy()
+
+        def overwrite():
+            result['choice'] = 'overwrite'
+            dialog.destroy()
+
+        def skip():
+            result['choice'] = 'skip'
+            dialog.destroy()
+
+        ttk.Button(button_frame, text="Keep Existing", command=keep_existing).pack(side='left', padx=5)
+        ttk.Button(button_frame, text="Overwrite", command=overwrite).pack(side='left', padx=5)
+        ttk.Button(button_frame, text="Skip", command=skip).pack(side='left', padx=5)
+
+        dialog.wait_window()
+        return result['choice']
+
+    def _import_backup_file(self, filepath):
+        """Import a full backup file"""
+        sections = self._parse_backup_file(filepath)
+
+        results = {
+            'transactions': 0,
+            'investments': 0,
+            'savings': 0,
+            'loans': 0,
+            'possessions': 0,
+            'skipped': 0,
+            'errors': []
+        }
+
+        def find_duplicate(df, name):
+            """Find a duplicate by name in a DataFrame, returns the row or None"""
+            if df is None or df.empty:
+                return None
+            name = str(name).strip()
+            # Compare with stripped names
+            matches = df[df['name'].astype(str).str.strip() == name]
+            if not matches.empty:
+                return matches.iloc[0]
+            return None
+
+        # Import Investments first (before transactions that may reference them)
+        for inv in sections.get('INVESTMENTS', []):
+            try:
+                name = str(inv.get('name', '')).strip()
+                new_value = float(inv.get('current_value', 0) or 0)
+
+                # Check for duplicate - refresh data each time to catch all duplicates
+                existing_investments = self.data_manager.get_investments_df()
+                existing_row = find_duplicate(existing_investments, name)
+                if existing_row is not None:
+                    old_value = existing_row['current_value']
+                    choice = self._show_duplicate_dialog("Investment", name, old_value, new_value)
+
+                    if choice == 'keep':
+                        results['skipped'] += 1
+                        continue
+                    elif choice == 'overwrite':
+                        # Delete existing and add new
+                        self.data_manager.delete_investment(existing_row['id'])
+                    else:  # skip
+                        results['skipped'] += 1
+                        continue
+
+                self.data_manager.add_investment(
+                    name=name,
+                    type=inv.get('type', ''),
+                    initial_investment=float(inv.get('initial_investment', 0) or 0),
+                    current_value=new_value,
+                    return_rate=float(inv.get('return_rate', 0) or 0),
+                    acquisition_date=inv.get('acquisition_date') or None,
+                    notes=inv.get('notes') or None
+                )
+                # Update monthly contribution if present
+                if inv.get('monthly_contribution'):
+                    investments_df = self.data_manager.get_investments_df()
+                    inv_row = find_duplicate(investments_df, name)
+                    if inv_row is not None:
+                        self.data_manager.update_investment(
+                            inv_row['id'],
+                            monthly_contribution=float(inv.get('monthly_contribution', 0) or 0)
+                        )
+                results['investments'] += 1
+            except Exception as e:
+                results['errors'].append(f"Investment '{inv.get('name', '?')}': {str(e)}")
+
+        # Import Savings Accounts
+        for sav in sections.get('SAVINGS_ACCOUNTS', []):
+            try:
+                name = str(sav.get('name', '')).strip()
+                new_value = float(sav.get('balance', 0) or 0)
+
+                # Check for duplicate - refresh data each time
+                existing_savings = self.data_manager.get_savings_accounts_df()
+                existing_row = find_duplicate(existing_savings, name)
+                if existing_row is not None:
+                    old_value = existing_row['balance']
+                    choice = self._show_duplicate_dialog("Savings Account", name, old_value, new_value)
+
+                    if choice == 'keep':
+                        results['skipped'] += 1
+                        continue
+                    elif choice == 'overwrite':
+                        self.data_manager.delete_savings_account(existing_row['id'])
+                    else:
+                        results['skipped'] += 1
+                        continue
+
+                self.data_manager.add_savings_account(
+                    name=name,
+                    bank=sav.get('bank') or None,
+                    balance=new_value,
+                    interest_rate=float(sav.get('interest_rate', 0) or 0),
+                    account_type=sav.get('account_type') or None,
+                    opened_date=sav.get('opened_date') or None,
+                    notes=sav.get('notes') or None
+                )
+                # Update monthly contribution if present
+                if sav.get('monthly_contribution'):
+                    savings_df = self.data_manager.get_savings_accounts_df()
+                    sav_row = find_duplicate(savings_df, name)
+                    if sav_row is not None:
+                        self.data_manager.update_savings_account(
+                            sav_row['id'],
+                            monthly_contribution=float(sav.get('monthly_contribution', 0) or 0)
+                        )
+                results['savings'] += 1
+            except Exception as e:
+                results['errors'].append(f"Savings '{sav.get('name', '?')}': {str(e)}")
+
+        # Import Loans
+        for loan in sections.get('LOANS', []):
+            try:
+                name = str(loan.get('name', '')).strip()
+                new_value = float(loan.get('remaining_balance', 0) or 0)
+
+                # Check for duplicate - refresh data each time
+                existing_loans = self.data_manager.get_loans_df()
+                existing_row = find_duplicate(existing_loans, name)
+                if existing_row is not None:
+                    old_value = existing_row['remaining_balance']
+                    choice = self._show_duplicate_dialog("Loan", name, old_value, new_value)
+
+                    if choice == 'keep':
+                        results['skipped'] += 1
+                        continue
+                    elif choice == 'overwrite':
+                        self.data_manager.delete_loan(existing_row['id'])
+                    else:
+                        results['skipped'] += 1
+                        continue
+
+                self.data_manager.add_loan(
+                    name=name,
+                    type=loan.get('type', ''),
+                    original_amount=float(loan.get('original_amount', 0) or 0),
+                    remaining_balance=new_value,
+                    interest_rate=float(loan.get('interest_rate', 0) or 0),
+                    monthly_payment=float(loan.get('monthly_payment', 0) or 0),
+                    origination_date=loan.get('origination_date') or None,
+                    notes=loan.get('notes') or None
+                )
+                results['loans'] += 1
+            except Exception as e:
+                results['errors'].append(f"Loan '{loan.get('name', '?')}': {str(e)}")
+
+        # Import Possessions
+        for poss in sections.get('POSSESSIONS', []):
+            try:
+                name = str(poss.get('name', '')).strip()
+                new_value = float(poss.get('current_value', 0) or 0)
+
+                # Check for duplicate - refresh data each time
+                existing_possessions = self.data_manager.get_possessions_df()
+                existing_row = find_duplicate(existing_possessions, name)
+                if existing_row is not None:
+                    old_value = existing_row['current_value']
+                    choice = self._show_duplicate_dialog("Possession", name, old_value, new_value)
+
+                    if choice == 'keep':
+                        results['skipped'] += 1
+                        continue
+                    elif choice == 'overwrite':
+                        self.data_manager.delete_possession(existing_row['id'])
+                    else:
+                        results['skipped'] += 1
+                        continue
+
+                self.data_manager.add_possession(
+                    name=name,
+                    category=poss.get('category', ''),
+                    purchase_date=poss.get('purchase_date') or None,
+                    purchase_price=float(poss.get('purchase_price', 0) or 0),
+                    current_value=new_value,
+                    notes=poss.get('notes') or None
+                )
+                results['possessions'] += 1
+            except Exception as e:
+                results['errors'].append(f"Possession '{poss.get('name', '?')}': {str(e)}")
+
+        # Collect all transactions (from main section + asset-specific sections)
+        date_parser = DateParser()
+        transactions_to_import = []
+
+        # Get transactions from all transaction sections
+        all_tx_sections = ['TRANSACTIONS', 'TRANSACTIONS_INVESTMENTS',
+                          'TRANSACTIONS_SAVINGS', 'TRANSACTIONS_LOANS']
+        for section_name in all_tx_sections:
+            for tx in sections.get(section_name, []):
+                try:
+                    parsed_date = date_parser.parse_date(tx.get('date', ''))
+                    amount = float(tx.get('amount', 0))
+                    if amount > 0:
+                        transactions_to_import.append({
+                            'date': parsed_date,
+                            'type': tx.get('type', ''),
+                            'category': tx.get('category', ''),
+                            'subcategory': tx.get('subcategory', ''),
+                            'amount': amount,
+                            'description': tx.get('description', '')
+                        })
+                except Exception as e:
+                    results['errors'].append(f"Transaction: {str(e)}")
+
+        if transactions_to_import:
+            if self.data_manager.import_transactions(transactions_to_import):
+                results['transactions'] = len(transactions_to_import)
+
+        return results
+
     def preview_csv(self, alert = True):
         self.logger.debug("Entered")
 
@@ -381,7 +707,41 @@ class ImportTab:
         if not os.path.exists(csv_file):
             show_error(self.frame, "Error", "Selected file does not exist")
             return
-        
+
+        # Check if this is a backup file
+        if self._is_backup_file(csv_file):
+            if ask_yes_no(self.frame, "Backup File Detected",
+                "This appears to be a full backup file with assets and transactions.\n\n"
+                "Do you want to import all data (investments, savings, loans, possessions, and transactions)?"):
+                try:
+                    results = self._import_backup_file(csv_file)
+
+                    # Build result message
+                    msg = "Import Complete:\n\n"
+                    msg += f"Investments: {results['investments']}\n"
+                    msg += f"Savings Accounts: {results['savings']}\n"
+                    msg += f"Loans: {results['loans']}\n"
+                    msg += f"Possessions: {results['possessions']}\n"
+                    msg += f"Transactions: {results['transactions']}\n"
+
+                    if results['skipped'] > 0:
+                        msg += f"\nSkipped (duplicates): {results['skipped']}\n"
+
+                    if results['errors']:
+                        msg += f"\nErrors ({len(results['errors'])}):\n"
+                        msg += "\n".join(results['errors'][:5])
+                        if len(results['errors']) > 5:
+                            msg += f"\n... and {len(results['errors']) - 5} more"
+
+                    show_info(self.frame, "Backup Import Complete", msg)
+                    self.refresh_callback()
+                    return
+                except Exception as e:
+                    show_error(self.frame, "Import Error", f"Failed to import backup: {str(e)}")
+                    return
+            else:
+                return  # User cancelled
+
         try:
             # Clear existing preview
             self.clear_preview()

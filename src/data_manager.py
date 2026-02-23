@@ -440,7 +440,23 @@ class DataManager:
         except Exception as e:
             self.logger.error(f"Error deleting all transactions: {e}")
             return False
-    
+
+    def delete_all_data(self) -> bool:
+        self.logger.debug("Entered")
+        """Delete all data: transactions, investments, savings accounts, loans, and possessions"""
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('DELETE FROM transactions')
+                cursor.execute('DELETE FROM investments')
+                cursor.execute('DELETE FROM savings_accounts')
+                cursor.execute('DELETE FROM loans')
+                cursor.execute('DELETE FROM possessions')
+            return True
+        except Exception as e:
+            self.logger.error(f"Error deleting all data: {e}")
+            return False
+
     def update_transaction(self, transaction_id: int, date: str = None, 
                           amount: float = None, description: str = None,
                           type: str = None, category: str = None, 

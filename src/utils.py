@@ -330,7 +330,11 @@ class DateParser:
     def parse_date(self, date_str: str) -> str:
         """Parse date string in multiple formats and return YYYY-MM-DD format"""
         date_str = date_str.strip()
-        
+
+        # Remove time component if present (e.g., "2024-01-15 10:30:00" -> "2024-01-15")
+        if ' ' in date_str:
+            date_str = date_str.split(' ')[0]
+
         for date_format in self.date_formats:
             try:
                 parsed_date = datetime.strptime(date_str, date_format)
