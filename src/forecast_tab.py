@@ -605,7 +605,9 @@ class ForecastTab:
             # Track which asset we're currently withdrawing from
             current_asset_idx = 0
 
-            # Simulate withdrawals starting at retirement (all in today's dollars)
+            # Simulate withdrawals starting at retirement
+            # monthly_withdrawal is in TODAY'S dollars - we maintain purchasing power
+            # So the nominal withdrawal amount increases with inflation each month
             for i in range(months_to_retirement, months + 1):
                 if i == months_to_retirement:
                     # Initialize with starting balances
@@ -616,8 +618,15 @@ class ForecastTab:
                         if asset['balance'] > 0:
                             asset['balance'] *= (1 + asset['monthly_real_rate'])
 
-                    # Withdraw from lowest-rate asset first (withdrawal is in today's dollars)
-                    remaining_withdrawal = monthly_withdrawal
+                    # Calculate the inflation-adjusted withdrawal for this specific month
+                    # monthly_withdrawal is in today's dollars, but we need to withdraw
+                    # the equivalent purchasing power, which means more nominal dollars over time
+                    # Since balances are in today's dollars, we withdraw monthly_withdrawal directly
+                    # The nominal amount withdrawn = monthly_withdrawal * inflation_multipliers[i]
+                    real_withdrawal = monthly_withdrawal  # In today's dollars
+
+                    # Withdraw from lowest-rate asset first
+                    remaining_withdrawal = real_withdrawal
                     while remaining_withdrawal > 0 and current_asset_idx < len(retirement_assets):
                         current_asset = retirement_assets[current_asset_idx]
 
@@ -639,7 +648,10 @@ class ForecastTab:
                             total_assets += data['adjusted_values'][i]
 
                     net_worth_adjusted[i] = total_assets
-                    withdrawal_projection[i] = monthly_withdrawal - remaining_withdrawal
+                    # Store the actual withdrawal made this month (in today's dollars)
+                    actual_withdrawal_real = real_withdrawal - remaining_withdrawal
+                    # Store nominal withdrawal (inflation-adjusted for this month)
+                    withdrawal_projection[i] = actual_withdrawal_real * inflation_multipliers[i]
 
                     # Update individual asset projections with actual depleted values
                     for asset in retirement_assets:
