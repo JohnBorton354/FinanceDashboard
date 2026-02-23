@@ -69,44 +69,77 @@ class AssetTab:
     
     def _create_possessions_tab(self):
         self.logger.debug("Entered")
-        """Create possessions management tab"""
+        """Create possessions management tab with value chart"""
         frame = ttk.Frame(self.asset_notebook)
         self.asset_notebook.add(frame, text="Possessions")
-        
+
+        # Create paned window for table and chart
+        paned = ttk.PanedWindow(frame, orient='vertical')
+        paned.pack(fill='both', expand=True, padx=5, pady=5)
+
+        # Top pane: Table section
+        table_frame = ttk.Frame(paned)
+        paned.add(table_frame, weight=1)
+
         # Control buttons
-        btn_frame = ttk.Frame(frame)
-        btn_frame.pack(fill='x', padx=10, pady=5)
-        
-        ttk.Button(btn_frame, text="Add Possession", 
+        btn_frame = ttk.Frame(table_frame)
+        btn_frame.pack(fill='x', padx=5, pady=5)
+
+        ttk.Button(btn_frame, text="Add Possession",
                   command=self._add_possession).pack(side='left', padx=5)
-        ttk.Button(btn_frame, text="Edit Selected", 
+        ttk.Button(btn_frame, text="Edit Selected",
                   command=lambda: self._edit_asset('possessions')).pack(side='left', padx=5)
-        ttk.Button(btn_frame, text="Delete Selected", 
+        ttk.Button(btn_frame, text="Delete Selected",
                   command=lambda: self._delete_asset('possessions')).pack(side='left', padx=5)
-        
+
         # Possessions table
+        tree_frame = ttk.Frame(table_frame)
+        tree_frame.pack(fill='both', expand=True, padx=5, pady=5)
+
         columns = ('name', 'category', 'purchase_date', 'purchase_price', 'current_value', 'notes')
-        self.possessions_tree = ttk.Treeview(frame, columns=columns, show='headings', height=10)
-        
+        self.possessions_tree = ttk.Treeview(tree_frame, columns=columns, show='headings', height=8)
+
         self.possessions_tree.heading('name', text='Name')
         self.possessions_tree.heading('category', text='Category')
         self.possessions_tree.heading('purchase_date', text='Purchase Date')
         self.possessions_tree.heading('purchase_price', text='Purchase Price')
         self.possessions_tree.heading('current_value', text='Current Value')
         self.possessions_tree.heading('notes', text='Notes')
-        
+
         self.possessions_tree.column('name', width=150)
         self.possessions_tree.column('category', width=120)
         self.possessions_tree.column('purchase_date', width=100)
         self.possessions_tree.column('purchase_price', width=120, anchor='e')
         self.possessions_tree.column('current_value', width=120, anchor='e')
         self.possessions_tree.column('notes', width=200)
-        
-        scrollbar = ttk.Scrollbar(frame, orient='vertical', command=self.possessions_tree.yview)
+
+        scrollbar = ttk.Scrollbar(tree_frame, orient='vertical', command=self.possessions_tree.yview)
         self.possessions_tree.configure(yscrollcommand=scrollbar.set)
-        
-        self.possessions_tree.pack(side='left', fill='both', expand=True, padx=(10, 0), pady=5)
-        scrollbar.pack(side='right', fill='y', padx=(0, 10), pady=5)
+
+        self.possessions_tree.pack(side='left', fill='both', expand=True)
+        scrollbar.pack(side='right', fill='y')
+
+        # Bottom pane: Chart section
+        chart_frame = ttk.LabelFrame(paned, text="Value History", padding=5)
+        paned.add(chart_frame, weight=1)
+
+        # Chart controls
+        chart_ctrl = ttk.Frame(chart_frame)
+        chart_ctrl.pack(fill='x', pady=(0, 5))
+
+        ttk.Label(chart_ctrl, text="View:").pack(side='left', padx=(0, 5))
+        self.possession_history_var = tk.StringVar(value="All Possessions")
+        self.possession_history_combo = ttk.Combobox(chart_ctrl, textvariable=self.possession_history_var,
+                                                      state='readonly', width=25)
+        self.possession_history_combo.pack(side='left', padx=5)
+        self.possession_history_combo.bind('<<ComboboxSelected>>', lambda _: self._update_possessions_chart())
+
+        # Matplotlib chart
+        self.possession_fig, self.possession_ax = plt.subplots(figsize=(10, 3))
+        self.possession_fig.patch.set_facecolor("#1e1e1e")
+        self.possession_ax.set_facecolor("#1e1e1e")
+        self.possession_canvas = FigureCanvasTkAgg(self.possession_fig, chart_frame)
+        self.possession_canvas.get_tk_widget().pack(fill='both', expand=True)
     
     def _create_investments_tab(self):
         self.logger.debug("Entered")
@@ -1279,12 +1312,22 @@ Return on Investment: {roi:.2f}%"""
             ))
 
         # Update chart dropdowns and charts
+        self._populate_possession_selector()
         self._populate_investment_selector()
         self._populate_savings_selector()
         self._populate_loan_selector()
+        self._update_possessions_chart()
         self._update_investment_chart()
         self._update_savings_chart()
         self._update_loan_chart()
+
+    def _populate_possession_selector(self):
+        """Populate possession history dropdown"""
+        assets = self.data_manager.get_asset_names_for_type('possession')
+        options = ['All Possessions'] + [a['name'] for a in assets]
+        self.possession_history_combo['values'] = options
+        if self.possession_history_var.get() not in options:
+            self.possession_history_var.set('All Possessions')
 
     def _populate_investment_selector(self):
         """Populate investment history dropdown"""
@@ -1493,6 +1536,69 @@ Return on Investment: {roi:.2f}%"""
 
         self.loan_fig.tight_layout()
         self.loan_canvas.draw()
+
+    def _update_possessions_chart(self):
+        """Update possessions value chart based on selection"""
+        self.possession_ax.clear()
+        self.possession_ax.set_facecolor("#1e1e1e")
+
+        selected = self.possession_history_var.get()
+        possessions_df = self.data_manager.get_possessions_df()
+
+        if possessions_df.empty:
+            self._show_no_data_message(self.possession_ax, self.possession_canvas)
+            return
+
+        if selected == 'All Possessions':
+            df = self.data_manager.get_all_assets_history('possession')
+            title = "All Possessions - Value Over Time"
+            if df.empty:
+                self._show_no_data_message(self.possession_ax, self.possession_canvas)
+                return
+            dates = pd.to_datetime(df['record_date'])
+            values = df['total_value']
+        else:
+            # Find asset ID by name
+            assets = self.data_manager.get_asset_names_for_type('possession')
+            asset_id = next((a['id'] for a in assets if a['name'] == selected), None)
+            if asset_id is None:
+                self._show_no_data_message(self.possession_ax, self.possession_canvas)
+                return
+            df = self.data_manager.get_asset_history('possession', asset_id)
+            title = f"{selected} - Value Over Time"
+            if df.empty:
+                self._show_no_data_message(self.possession_ax, self.possession_canvas)
+                return
+            dates = pd.to_datetime(df['record_date'])
+            values = df['value']
+
+        # Determine color based on appreciation/depreciation
+        if len(values) >= 2:
+            appreciated = values.iloc[-1] >= values.iloc[0]
+        else:
+            appreciated = True
+        line_color = 'lime' if appreciated else '#FF6B6B'
+
+        self.possession_ax.plot(dates, values, line_color, linewidth=2, marker='o', markersize=6)
+        self.possession_ax.fill_between(dates, values, alpha=0.3, color=line_color)
+
+        # Add reference line for initial value
+        if len(values) >= 2:
+            initial_val = values.iloc[0]
+            self.possession_ax.axhline(y=initial_val, color='white', linestyle='--', linewidth=1,
+                                       label=f'Purchase: ${initial_val:,.0f}', alpha=0.5)
+            self.possession_ax.legend(facecolor='#2e2e2e', edgecolor='wheat', labelcolor='wheat', fontsize=8)
+
+        self.possession_ax.set_title(title, fontsize=11, fontweight='bold', color='wheat')
+        self.possession_ax.set_xlabel("Date", color='wheat', fontsize=9)
+        self.possession_ax.set_ylabel("Value ($)", color='wheat', fontsize=9)
+        self.possession_ax.tick_params(colors='wheat', labelsize=8)
+        self.possession_ax.grid(True, alpha=0.3, color='gray')
+        for spine in self.possession_ax.spines.values():
+            spine.set_color('wheat')
+
+        self.possession_fig.tight_layout()
+        self.possession_canvas.draw()
 
     def _show_no_data_message(self, ax, canvas):
         """Show 'no data' message on chart"""

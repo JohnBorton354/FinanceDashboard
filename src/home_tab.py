@@ -4,6 +4,7 @@ Home Tab - Dashboard with charts and KPIs
 
 import tkinter as tk
 from tkinter import ttk, filedialog
+from ttkbootstrap.widgets import DateEntry
 import matplotlib.pyplot as plt
 import csv
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
@@ -27,8 +28,9 @@ class HomeTab:
         self.frame = ttk.Frame(self.notebook)
         self.notebook.add(self.frame, text="Home")
 
-        # Filter
-        self.month_filter = tk.StringVar(value="All")
+        # Filter date entries (initialized in _create_controls)
+        self.filter_date_start = None
+        self.filter_date_end = None
         self._create_controls()
 
         # Layout
@@ -43,13 +45,110 @@ class HomeTab:
         ctrl_frame = ttk.Frame(self.frame)
         ctrl_frame.pack(fill="x", padx=10, pady=5)
 
-        ttk.Label(ctrl_frame, text="Month Range:").pack(side=tk.LEFT, padx=(0, 5))
-        options = ["All", "Last Month","Last 3 Months", "Last 6 Months", "YTD"]
-        ttk.OptionMenu(ctrl_frame, self.month_filter, options[0], *options, 
-                      command=lambda _: self.update_dashboard()).pack(side=tk.LEFT, padx=(0, 15))
+        # Chart type toggle buttons
+        self.chart_type_var = tk.StringVar(value="Net Worth")
+        toggle_frame = ttk.Frame(ctrl_frame)
+        toggle_frame.pack(side=tk.LEFT, padx=(0, 20))
 
-        ttk.Button(ctrl_frame, text="Clear All Data", command = self.delete_transactions).pack(side='left', padx=5)
+        self.btn_net_worth = tk.Button(
+            toggle_frame, text="Net Worth", font=("Arial", 11, "bold"),
+            width=14, height=1, relief=tk.RAISED, cursor="hand2",
+            command=lambda: self._select_chart_type("Net Worth")
+        )
+        self.btn_net_worth.pack(side=tk.LEFT, padx=(0, 2))
+
+        self.btn_transactions = tk.Button(
+            toggle_frame, text="Transactions", font=("Arial", 11, "bold"),
+            width=14, height=1, relief=tk.RAISED, cursor="hand2",
+            command=lambda: self._select_chart_type("Transactions")
+        )
+        self.btn_transactions.pack(side=tk.LEFT)
+
+        # Set initial button states
+        self._update_toggle_buttons()
+
+        # Quick date range dropdown
+        ttk.Label(ctrl_frame, text="Quick Range:").pack(side=tk.LEFT, padx=(0, 5))
+        self.quick_range_var = tk.StringVar(value="All Time")
+        options = ["All Time", "Last 30 Days", "Last 90 Days", "Last 6 Months", "Last Year", "YTD"]
+        ttk.OptionMenu(ctrl_frame, self.quick_range_var, options[0], *options,
+                      command=self._on_quick_range_selected).pack(side=tk.LEFT, padx=(0, 15))
+
+        ttk.Label(ctrl_frame, text="Date From:").pack(side=tk.LEFT, padx=(0, 5))
+        self.filter_date_start = DateEntry(ctrl_frame, width=10)
+        self.filter_date_start.pack(side=tk.LEFT, padx=(0, 10))
+        self.filter_date_start.entry.delete(0, 'end')  # Clear default date
+        self.filter_date_start.bind('<<DateEntrySelected>>', lambda e: self.update_dashboard())
+
+        ttk.Label(ctrl_frame, text="Date To:").pack(side=tk.LEFT, padx=(0, 5))
+        self.filter_date_end = DateEntry(ctrl_frame, width=10)
+        self.filter_date_end.pack(side=tk.LEFT, padx=(0, 15))
+        self.filter_date_end.entry.delete(0, 'end')  # Clear default date
+        self.filter_date_end.bind('<<DateEntrySelected>>', lambda e: self.update_dashboard())
+
+        ttk.Button(ctrl_frame, text="Clear Filters", command=self._clear_date_filters).pack(side='left', padx=5)
+        ttk.Button(ctrl_frame, text="Clear All Data", command=self.delete_transactions).pack(side='left', padx=5)
         ttk.Button(ctrl_frame, text="Export All to CSV", command=self.export_to_csv).pack(side='left', padx=5)
+
+    def _select_chart_type(self, chart_type):
+        """Handle chart type button selection"""
+        self.chart_type_var.set(chart_type)
+        self._update_toggle_buttons()
+        self.update_dashboard()
+
+    def _update_toggle_buttons(self):
+        """Update toggle button appearance based on selection"""
+        selected = self.chart_type_var.get()
+        # Active style: sunken, highlighted background
+        # Inactive style: raised, normal background
+        if selected == "Net Worth":
+            self.btn_net_worth.config(relief=tk.SUNKEN, bg="#4a90d9", fg="white")
+            self.btn_transactions.config(relief=tk.RAISED, bg="#3d3d3d", fg="white")
+        else:
+            self.btn_net_worth.config(relief=tk.RAISED, bg="#3d3d3d", fg="white")
+            self.btn_transactions.config(relief=tk.SUNKEN, bg="#4a90d9", fg="white")
+
+    def _on_quick_range_selected(self, selection):
+        """Set date boxes based on quick range selection"""
+        today = datetime.now()
+        today_str = today.strftime("%Y-%m-%d")
+
+        # Clear existing dates
+        self.filter_date_start.entry.delete(0, 'end')
+        self.filter_date_end.entry.delete(0, 'end')
+
+        if selection == "All Time":
+            # Leave both empty for all data
+            pass
+        elif selection == "Last 30 Days":
+            start = today - pd.DateOffset(days=30)
+            self.filter_date_start.entry.insert(0, start.strftime("%Y-%m-%d"))
+            self.filter_date_end.entry.insert(0, today_str)
+        elif selection == "Last 90 Days":
+            start = today - pd.DateOffset(days=90)
+            self.filter_date_start.entry.insert(0, start.strftime("%Y-%m-%d"))
+            self.filter_date_end.entry.insert(0, today_str)
+        elif selection == "Last 6 Months":
+            start = today - pd.DateOffset(months=6)
+            self.filter_date_start.entry.insert(0, start.strftime("%Y-%m-%d"))
+            self.filter_date_end.entry.insert(0, today_str)
+        elif selection == "Last Year":
+            start = today - pd.DateOffset(years=1)
+            self.filter_date_start.entry.insert(0, start.strftime("%Y-%m-%d"))
+            self.filter_date_end.entry.insert(0, today_str)
+        elif selection == "YTD":
+            start = datetime(today.year, 1, 1)
+            self.filter_date_start.entry.insert(0, start.strftime("%Y-%m-%d"))
+            self.filter_date_end.entry.insert(0, today_str)
+
+        self.update_dashboard()
+
+    def _clear_date_filters(self):
+        """Clear date filter fields and refresh"""
+        self.filter_date_start.entry.delete(0, 'end')
+        self.filter_date_end.entry.delete(0, 'end')
+        self.quick_range_var.set("All Time")
+        self.update_dashboard()
 
     def delete_transactions(self):
         self.logger.debug("Entered")
@@ -253,15 +352,14 @@ class HomeTab:
         # --- KPIs ---
         total_income = df[df["type"] == "Income"]["amount"].sum()
         total_expense = df[df["type"] == "Expense"]["amount"].sum()
-        cash_flow = total_income - total_expense
 
         # Get asset and liability data
         net_worth_data = self.transaction_manager.get_net_worth()
         total_assets = net_worth_data['total_assets']
         total_liabilities = net_worth_data['total_liabilities']
 
-        # Calculate true net worth: Assets + Cash Flow - Liabilities
-        net_worth = total_assets + cash_flow - total_liabilities
+        # Calculate net worth: Assets - Liabilities
+        net_worth = total_assets - total_liabilities
 
         # Calculate monthly averages
         monthly = df.groupby([df["date"].dt.to_period("M"), "type"])["amount"].sum().unstack(fill_value=0)
@@ -290,128 +388,19 @@ class HomeTab:
         self.avg_income_label.config(text=f"Avg Monthly Income: ${avg_income:,.2f}")
         self.avg_expense_label.config(text=f"Avg Monthly Expense: ${avg_expense:,.2f}")
 
-        # --- Cumulative Net Worth Chart ---
+        # --- Chart based on selection ---
         self.ax_networth.clear()
         self.ax_networth.set_facecolor("#1e1e1e")
 
+        chart_type = self.chart_type_var.get()
+
         try:
-            # Get transactions and calculate cash flow
-            df_sorted = df.sort_values("date").copy()
-            df_sorted["net"] = df_sorted.apply(
-                lambda x: x["amount"] if x["type"] == "Income" else (
-                    -x["amount"] if x["type"] == "Expense" else x["amount"]
-                ),
-                axis=1
-            )
-
-            # Get assets and liabilities timeline
-            assets_liabilities_df = self.transaction_manager.get_assets_liabilities_timeline()
-
-            # Create a combined timeline
-            combined_data = []
-
-            # Add transactions
-            for _, row in df_sorted.iterrows():
-                combined_data.append({
-                    'date': row['date'],
-                    'cash_flow': row['net'],
-                    'asset': 0,
-                    'liability': 0
-                })
-
-            # Add assets and liabilities
-            for _, row in assets_liabilities_df.iterrows():
-                if row['type'] == 'asset':
-                    combined_data.append({
-                        'date': row['date'],
-                        'cash_flow': 0,
-                        'asset': row['amount'],
-                        'liability': 0
-                    })
-                else:  # liability
-                    combined_data.append({
-                        'date': row['date'],
-                        'cash_flow': 0,
-                        'asset': 0,
-                        'liability': row['amount']
-                    })
-
-            if combined_data:
-                # Create combined DataFrame and sort by date
-                combined_df = pd.DataFrame(combined_data).sort_values('date')
-
-                # Group by date to get net totals for each day
-                combined_df = combined_df.groupby('date').agg({
-                    'cash_flow': 'sum',
-                    'asset': 'sum',
-                    'liability': 'sum'
-                }).reset_index()
-
-                # Calculate cumulative values
-                combined_df['cumulative_cash'] = combined_df['cash_flow'].cumsum()
-                combined_df['cumulative_assets'] = combined_df['asset'].cumsum()
-                combined_df['cumulative_liabilities'] = combined_df['liability'].cumsum()
-
-                # Net worth = Cash Flow + Assets - Liabilities
-                combined_df['net_worth'] = (combined_df['cumulative_cash'] +
-                                           combined_df['cumulative_assets'] -
-                                           combined_df['cumulative_liabilities'])
-
-                # Plot net worth over time
-                line_color = "cyan" if combined_df["net_worth"].iloc[-1] >= 0 else "red"
-                self.ax_networth.plot(
-                    combined_df["date"],
-                    combined_df["net_worth"],
-                    color=line_color,
-                    linewidth=2,
-                    alpha=0.9
-                )
-
-                # Add fill under curve
-                self.ax_networth.fill_between(
-                    combined_df["date"],
-                    combined_df["net_worth"],
-                    0,
-                    alpha=0.2,
-                    color=line_color
-                )
-
-                # Add zero line reference
-                if combined_df["net_worth"].min() < 0 or combined_df["net_worth"].max() > 0:
-                    self.ax_networth.axhline(
-                        y=0,
-                        color='white',
-                        linestyle='--',
-                        linewidth=0.5,
-                        alpha=0.5
-                    )
+            if chart_type == "Net Worth":
+                self._render_net_worth_chart(df)
             else:
-                # No combined data, just plot cash flow
-                df_sorted["cumulative"] = df_sorted["net"].cumsum()
-                line_color = "cyan" if df_sorted["cumulative"].iloc[-1] >= 0 else "red"
-                self.ax_networth.plot(
-                    df_sorted["date"],
-                    df_sorted["cumulative"],
-                    color=line_color,
-                    linewidth=2,
-                    alpha=0.9
-                )
-                self.ax_networth.fill_between(
-                    df_sorted["date"],
-                    df_sorted["cumulative"],
-                    0,
-                    alpha=0.2,
-                    color=line_color
-                )
+                self._render_transactions_chart(df)
 
-            # Formatting
-            self.ax_networth.set_title(
-                "Cumulative Net Worth Over Time",
-                fontsize=12,
-                fontweight="bold",
-                color="white",
-                pad=10
-            )
+            # Common formatting
             self.ax_networth.tick_params(
                 colors="white",
                 labelsize=9,
@@ -432,7 +421,7 @@ class HomeTab:
             self.ax_networth.grid(True, alpha=0.3, linestyle='--', color='gray')
 
         except Exception as e:
-            self.logger.error(f"Error updating net worth chart: {e}")
+            self.logger.error(f"Error updating chart: {e}")
             import traceback
             traceback.print_exc()
             self.ax_networth.text(
@@ -486,25 +475,34 @@ class HomeTab:
 
     def _apply_filter(self, df):
         self.logger.debug("Entered")
-        """Apply time-based filter to dataframe"""
-        filter_value = self.month_filter.get()
-        
-        if filter_value == "All":
-            return df
-        
-        today = pd.Timestamp.now()
-        if filter_value == "Last Month":
-            cutoff = today - pd.DateOffset(months=1)
-        elif filter_value == "Last 3 Months":
-            cutoff = today - pd.DateOffset(months=3)
-        elif filter_value == "Last 6 Months":
-            cutoff = today - pd.DateOffset(months=6)
-        elif filter_value == "YTD":
-            cutoff = pd.Timestamp(today.year, 1, 1)
-        else:
-            return df
-        
-        return df[df["date"] >= cutoff]
+        """Apply date range filter to dataframe"""
+        # Get date filter values
+        start_str = self.filter_date_start.entry.get().strip()
+        end_str = self.filter_date_end.entry.get().strip()
+
+        # Parse start date
+        date_start = None
+        if start_str:
+            try:
+                date_start = pd.to_datetime(start_str)
+            except ValueError:
+                pass
+
+        # Parse end date
+        date_end = None
+        if end_str:
+            try:
+                date_end = pd.to_datetime(end_str)
+            except ValueError:
+                pass
+
+        # Apply filters
+        if date_start is not None:
+            df = df[df["date"] >= date_start]
+        if date_end is not None:
+            df = df[df["date"] <= date_end]
+
+        return df
 
     def _show_empty_state(self, message="No transactions to display"):
         self.logger.debug("Entered")
@@ -563,3 +561,223 @@ class HomeTab:
         for spine in self.ax_networth.spines.values():
             spine.set_color("white")
         self.canvas.draw()
+
+    def _render_net_worth_chart(self, _df):
+        """Render the Net Worth chart showing assets and liabilities over time"""
+        # Get filter dates directly from the DateEntry widgets (net worth uses all data)
+        start_str = self.filter_date_start.entry.get().strip()
+        end_str = self.filter_date_end.entry.get().strip()
+
+        filter_start_date = None
+        filter_end_date = None
+        if start_str:
+            try:
+                filter_start_date = pd.to_datetime(start_str)
+            except ValueError:
+                pass
+        if end_str:
+            try:
+                filter_end_date = pd.to_datetime(end_str)
+            except ValueError:
+                pass
+
+        # Get assets and liabilities timeline (initial values at origination)
+        assets_liabilities_df = self.transaction_manager.get_assets_liabilities_timeline()
+
+        # Get ALL transactions to find contributions that change asset/liability values
+        all_transactions = self.transaction_manager.get_transactions_df()
+
+        # Create a combined timeline
+        combined_data = []
+
+        # Add initial asset/liability values at origination dates
+        for _, row in assets_liabilities_df.iterrows():
+            if row['type'] == 'asset':
+                combined_data.append({
+                    'date': row['date'],
+                    'asset': row['amount'],
+                    'liability': 0
+                })
+            else:  # liability
+                combined_data.append({
+                    'date': row['date'],
+                    'asset': 0,
+                    'liability': row['amount']
+                })
+
+        # Add contribution transactions that change asset/liability values
+        if not all_transactions.empty:
+            contributions = all_transactions[all_transactions['type'] == 'Contribution'].copy()
+            # Exclude Prior Payments (they're already reflected in origination values)
+            contributions = contributions[contributions['subcategory'] != 'Prior Payment']
+
+            for _, row in contributions.iterrows():
+                if row['category'] == 'Loan':
+                    # Loan payments reduce liabilities (negative liability change)
+                    combined_data.append({
+                        'date': row['date'],
+                        'asset': 0,
+                        'liability': -row['amount']
+                    })
+                else:
+                    # Investment/savings contributions increase assets
+                    combined_data.append({
+                        'date': row['date'],
+                        'asset': row['amount'],
+                        'liability': 0
+                    })
+
+        if combined_data:
+            # Create combined DataFrame and sort by date
+            combined_df = pd.DataFrame(combined_data).sort_values('date')
+
+            # Group by date to get net totals for each day
+            combined_df = combined_df.groupby('date').agg({
+                'asset': 'sum',
+                'liability': 'sum'
+            }).reset_index()
+
+            # Calculate cumulative values from ALL historical data
+            combined_df['cumulative_assets'] = combined_df['asset'].cumsum()
+            combined_df['cumulative_liabilities'] = combined_df['liability'].cumsum()
+
+            # Net worth = Assets - Liabilities
+            combined_df['net_worth'] = (combined_df['cumulative_assets'] -
+                                       combined_df['cumulative_liabilities'])
+
+            # Filter display range only (net worth is already calculated from all data)
+            if filter_start_date is not None:
+                combined_df = combined_df[combined_df['date'] >= filter_start_date]
+            if filter_end_date is not None:
+                combined_df = combined_df[combined_df['date'] <= filter_end_date]
+
+            if combined_df.empty:
+                self.ax_networth.text(
+                    0.5, 0.5, "No data in selected date range",
+                    ha='center', va='center', fontsize=12, color='wheat',
+                    transform=self.ax_networth.transAxes
+                )
+                return
+
+            # Plot net worth over time
+            line_color = "cyan" if combined_df["net_worth"].iloc[-1] >= 0 else "red"
+            self.ax_networth.plot(
+                combined_df["date"],
+                combined_df["net_worth"],
+                color=line_color,
+                linewidth=2,
+                alpha=0.9
+            )
+
+            # Add fill under curve
+            self.ax_networth.fill_between(
+                combined_df["date"],
+                combined_df["net_worth"],
+                0,
+                alpha=0.2,
+                color=line_color
+            )
+
+            # Add zero line reference
+            if combined_df["net_worth"].min() < 0 or combined_df["net_worth"].max() > 0:
+                self.ax_networth.axhline(
+                    y=0,
+                    color='white',
+                    linestyle='--',
+                    linewidth=0.5,
+                    alpha=0.5
+                )
+        else:
+            # No assets or liabilities data
+            self.ax_networth.text(
+                0.5, 0.5, "No assets or liabilities to display",
+                ha='center', va='center', fontsize=12, color='wheat',
+                transform=self.ax_networth.transAxes
+            )
+
+        # Set title
+        self.ax_networth.set_title(
+            "Cumulative Net Worth Over Time",
+            fontsize=12,
+            fontweight="bold",
+            color="white",
+            pad=10
+        )
+
+    def _render_transactions_chart(self, df):
+        """Render the Transactions chart showing cumulative income/expenses over time"""
+        # Filter to only Income and Expense transactions
+        tx_df = df[df['type'].isin(['Income', 'Expense'])].copy()
+
+        if tx_df.empty:
+            self.ax_networth.text(
+                0.5, 0.5, "No income or expense transactions to display",
+                ha='center', va='center', fontsize=12, color='wheat',
+                transform=self.ax_networth.transAxes
+            )
+            return
+
+        # Get ALL transactions for cumulative calculation (to start where we left off when filtered)
+        all_transactions = self.transaction_manager.get_transactions_df()
+        all_tx = all_transactions[all_transactions['type'].isin(['Income', 'Expense'])].copy()
+
+        if all_tx.empty:
+            return
+
+        # Group by date and calculate net (income - expense) for each day
+        all_tx['net'] = all_tx.apply(
+            lambda x: x['amount'] if x['type'] == 'Income' else -x['amount'],
+            axis=1
+        )
+
+        # Group by date
+        daily = all_tx.groupby('date')['net'].sum().reset_index()
+        daily = daily.sort_values('date')
+
+        # Calculate cumulative sum
+        daily['cumulative'] = daily['net'].cumsum()
+
+        # Filter to only show data within the filtered range
+        filter_start_date = tx_df['date'].min()
+        daily_filtered = daily[daily['date'] >= filter_start_date]
+
+        if daily_filtered.empty:
+            return
+
+        # Plot cumulative cash flow
+        line_color = "green" if daily_filtered["cumulative"].iloc[-1] >= 0 else "red"
+        self.ax_networth.plot(
+            daily_filtered["date"],
+            daily_filtered["cumulative"],
+            color=line_color,
+            linewidth=2,
+            alpha=0.9
+        )
+
+        # Add fill under curve
+        self.ax_networth.fill_between(
+            daily_filtered["date"],
+            daily_filtered["cumulative"],
+            0,
+            alpha=0.2,
+            color=line_color
+        )
+
+        # Add zero line reference
+        if daily_filtered["cumulative"].min() < 0 or daily_filtered["cumulative"].max() > 0:
+            self.ax_networth.axhline(
+                y=0,
+                color='white',
+                linestyle='--',
+                linewidth=0.5,
+                alpha=0.5
+            )
+
+        # Set title
+        self.ax_networth.set_title(
+            "Cumulative Cash Flow (Income - Expenses)",
+            fontsize=12,
+            fontweight="bold",
+            color="white",
+            pad=10
+        )

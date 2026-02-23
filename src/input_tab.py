@@ -75,6 +75,9 @@ class InputTab:
         self.total_count_var = tk.StringVar(value="Total: 0")
         self.filtered_count_var = tk.StringVar(value="Showing: 0")
 
+        # Transaction view toggle (All, Cash Flow, Net Worth)
+        self.tx_view_var = tk.StringVar(value="All")
+
         # Asset selection for Contribution transactions
         self.asset_list = []
         self.selected_asset = None
@@ -206,6 +209,30 @@ class InputTab:
         ttk.Label(filter_button_frame, textvariable=self.total_count_var).pack(side='left', padx=10)
         ttk.Label(filter_button_frame, textvariable=self.filtered_count_var).pack(side='left', padx=5)
 
+    def _select_tx_view(self, view_type):
+        """Handle transaction view button selection"""
+        self.tx_view_var.set(view_type)
+        self._update_tx_toggle_buttons()
+        self.update_display()
+
+    def _update_tx_toggle_buttons(self):
+        """Update toggle button appearance based on selection"""
+        selected = self.tx_view_var.get()
+        # Active style: sunken, highlighted background
+        # Inactive style: raised, normal background
+        if selected == "All":
+            self.btn_all_tx.config(relief=tk.SUNKEN, bg="#4a90d9", fg="white")
+            self.btn_cash_flow.config(relief=tk.RAISED, bg="#3d3d3d", fg="white")
+            self.btn_net_worth_tx.config(relief=tk.RAISED, bg="#3d3d3d", fg="white")
+        elif selected == "Cash Flow":
+            self.btn_all_tx.config(relief=tk.RAISED, bg="#3d3d3d", fg="white")
+            self.btn_cash_flow.config(relief=tk.SUNKEN, bg="#4a90d9", fg="white")
+            self.btn_net_worth_tx.config(relief=tk.RAISED, bg="#3d3d3d", fg="white")
+        else:  # Net Worth
+            self.btn_all_tx.config(relief=tk.RAISED, bg="#3d3d3d", fg="white")
+            self.btn_cash_flow.config(relief=tk.RAISED, bg="#3d3d3d", fg="white")
+            self.btn_net_worth_tx.config(relief=tk.SUNKEN, bg="#4a90d9", fg="white")
+
     def clear_filters(self):
         self.logger.debug("Entered")
 
@@ -250,6 +277,36 @@ class InputTab:
         """Create the transaction list display"""
         list_frame = ttk.LabelFrame(self.frame, text="Recent Transactions (Double-click to edit, Click headers to sort)")
         list_frame.pack(fill='both', expand=True, padx=10, pady=5)
+
+        # Transaction view toggle buttons
+        toggle_frame = tk.Frame(list_frame)
+        toggle_frame.pack(fill='x', padx=5, pady=5)
+
+        self.tx_view_var = tk.StringVar(value="All")
+
+        self.btn_all_tx = tk.Button(
+            toggle_frame, text="All", font=("Arial", 10, "bold"),
+            width=12, height=1, relief=tk.RAISED, cursor="hand2",
+            command=lambda: self._select_tx_view("All")
+        )
+        self.btn_all_tx.pack(side=tk.LEFT, padx=(0, 2))
+
+        self.btn_cash_flow = tk.Button(
+            toggle_frame, text="Cash Flow", font=("Arial", 10, "bold"),
+            width=12, height=1, relief=tk.RAISED, cursor="hand2",
+            command=lambda: self._select_tx_view("Cash Flow")
+        )
+        self.btn_cash_flow.pack(side=tk.LEFT, padx=(0, 2))
+
+        self.btn_net_worth_tx = tk.Button(
+            toggle_frame, text="Net Worth", font=("Arial", 10, "bold"),
+            width=12, height=1, relief=tk.RAISED, cursor="hand2",
+            command=lambda: self._select_tx_view("Net Worth")
+        )
+        self.btn_net_worth_tx.pack(side=tk.LEFT)
+
+        # Set initial button states
+        self._update_tx_toggle_buttons()
         
         # Create treeview
         columns = ('Date', 'Type', 'Category', 'Subcategory', 'Amount', 'Description')
@@ -822,6 +879,14 @@ class InputTab:
 
         # Get all transactions
         all_transactions = self.data_manager.get_transactions_df().sort_values(by='date', ascending=False)
+
+        # Apply view filter (All, Cash Flow, Net Worth)
+        tx_view = self.tx_view_var.get()
+        if tx_view == "Cash Flow":
+            all_transactions = all_transactions[all_transactions['type'].isin(['Income', 'Expense'])]
+        elif tx_view == "Net Worth":
+            all_transactions = all_transactions[all_transactions['type'] == 'Contribution']
+
         total_count = len(all_transactions)
         filtered_count = 0
 

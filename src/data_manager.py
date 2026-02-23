@@ -1317,6 +1317,21 @@ class DataManager:
                     cursor.execute('SELECT name FROM savings_accounts WHERE id = ?', (asset_id,))
                 elif asset_type == 'loan':
                     cursor.execute('SELECT name FROM loans WHERE id = ?', (asset_id,))
+                elif asset_type == 'possession':
+                    # Possessions don't have transaction history - return purchase and current value points
+                    cursor.execute('''SELECT name, purchase_date, purchase_price, current_value
+                                     FROM possessions WHERE id = ?''', (asset_id,))
+                    result = cursor.fetchone()
+                    if not result:
+                        return pd.DataFrame()
+                    name, purchase_date, purchase_price, current_value = result
+                    from datetime import datetime
+                    today = datetime.now().strftime('%Y-%m-%d')
+                    data = [
+                        {'record_date': purchase_date, 'value': purchase_price},
+                        {'record_date': today, 'value': current_value}
+                    ]
+                    return pd.DataFrame(data)
                 else:
                     return pd.DataFrame()
 
@@ -1363,6 +1378,28 @@ class DataManager:
                     cursor.execute('SELECT name FROM savings_accounts')
                 elif asset_type == 'loan':
                     cursor.execute('SELECT name FROM loans')
+                elif asset_type == 'possession':
+                    # Possessions: aggregate purchase prices and current values
+                    cursor.execute('''SELECT purchase_date, purchase_price, current_value
+                                     FROM possessions WHERE purchase_date IS NOT NULL''')
+                    rows = cursor.fetchall()
+                    if not rows:
+                        return pd.DataFrame()
+                    from datetime import datetime
+                    today = datetime.now().strftime('%Y-%m-%d')
+                    # Group by date for purchase prices and sum current values for today
+                    purchase_data = {}
+                    total_current = 0
+                    for purchase_date, purchase_price, current_value in rows:
+                        if purchase_date not in purchase_data:
+                            purchase_data[purchase_date] = 0
+                        purchase_data[purchase_date] += purchase_price
+                        total_current += current_value
+                    data = [{'record_date': date, 'total_value': value}
+                            for date, value in purchase_data.items()]
+                    data.append({'record_date': today, 'total_value': total_current})
+                    df = pd.DataFrame(data).sort_values('record_date')
+                    return df
                 else:
                     return pd.DataFrame()
 
@@ -1405,6 +1442,8 @@ class DataManager:
                     cursor.execute('SELECT id, name FROM savings_accounts ORDER BY name')
                 elif asset_type == 'loan':
                     cursor.execute('SELECT id, name FROM loans ORDER BY name')
+                elif asset_type == 'possession':
+                    cursor.execute('SELECT id, name FROM possessions ORDER BY name')
                 else:
                     return []
                 return [{'id': row[0], 'name': row[1]} for row in cursor.fetchall()]

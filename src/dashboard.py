@@ -60,6 +60,7 @@ from timeline_tab import TimelineTab
 from home_tab import HomeTab
 from asset_tab import AssetTab
 from budget_tab import BudgetTab
+from forecast_tab import ForecastTab
 
 class FinanceDashboard:
     """Main dashboard application class"""
@@ -130,6 +131,7 @@ class FinanceDashboard:
         self.timeline_tab = TimelineTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
        # self.analysis_tab = AnalysisTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.asset_tab = AssetTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
+        self.forecast_tab = ForecastTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.input_tab = InputTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.import_tab = ImportTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
 
@@ -166,3 +168,8 @@ class FinanceDashboard:
             self.asset_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing asset_tab: {e}")
+
+        try:
+            self.forecast_tab.refresh_data()
+        except Exception as e:
+            self.logger.error(f"Error refreshing forecast_tab: {e}")
