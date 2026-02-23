@@ -33,6 +33,11 @@ class ImportTab:
         self.csv_preview_data = []
         self.unidentified_rows = []
         self.show_needs_review_only = tk.BooleanVar(value=False)
+
+        # Backup file preview mode
+        self.is_backup_preview = False
+        self.backup_sections = None
+        self.backup_filepath = None
         
         # Create the interface
         self.create_instructions()
@@ -505,6 +510,155 @@ class ImportTab:
 
         return dialog, update_progress
 
+    def _show_backup_assets_popup(self, sections):
+        """Show a popup with details of all assets in the backup file"""
+        dialog = tk.Toplevel(self.frame)
+        dialog.title("Backup File Contents - Assets")
+        dialog.geometry("700x500")
+        dialog.transient(self.frame)
+        center_dialog(dialog, self.frame)
+
+        # Create notebook for tabs
+        notebook = ttk.Notebook(dialog)
+        notebook.pack(fill='both', expand=True, padx=10, pady=10)
+
+        def create_asset_tab(parent, title, items, columns, value_key):
+            """Helper to create an asset tab with a treeview"""
+            frame = ttk.Frame(parent)
+            parent.add(frame, text=f"{title} ({len(items)})")
+
+            if not items:
+                ttk.Label(frame, text=f"No {title.lower()} in backup file",
+                         font=("Arial", 10)).pack(pady=20)
+                return
+
+            # Create treeview
+            tree = ttk.Treeview(frame, columns=columns, show='headings', height=15)
+
+            # Configure columns
+            for col in columns:
+                tree.heading(col, text=col.replace('_', ' ').title())
+                width = 150 if col == 'name' else 100
+                tree.column(col, width=width, anchor='center' if col != 'name' else 'w')
+
+            # Add scrollbar
+            scrollbar = ttk.Scrollbar(frame, orient='vertical', command=tree.yview)
+            tree.configure(yscrollcommand=scrollbar.set)
+
+            # Insert items
+            for item in items:
+                values = []
+                for col in columns:
+                    val = item.get(col, '')
+                    if col in ['current_value', 'balance', 'remaining_balance', 'initial_investment',
+                              'original_amount', 'purchase_price', 'monthly_payment', 'monthly_contribution']:
+                        try:
+                            val = f"${float(val or 0):,.2f}"
+                        except:
+                            val = '$0.00'
+                    elif col in ['return_rate', 'interest_rate']:
+                        try:
+                            val = f"{float(val or 0):.2f}%"
+                        except:
+                            val = '0.00%'
+                    values.append(val)
+                tree.insert('', 'end', values=values)
+
+            tree.pack(side='left', fill='both', expand=True)
+            scrollbar.pack(side='right', fill='y')
+
+            # Calculate total
+            total = sum(float(item.get(value_key, 0) or 0) for item in items)
+            ttk.Label(frame, text=f"Total: ${total:,.2f}",
+                     font=("Arial", 10, "bold")).pack(pady=5)
+
+        # Create tabs for each asset type
+        create_asset_tab(notebook, "Investments", sections.get('INVESTMENTS', []),
+                        ['name', 'type', 'current_value', 'return_rate', 'monthly_contribution'],
+                        'current_value')
+
+        create_asset_tab(notebook, "Savings Accounts", sections.get('SAVINGS_ACCOUNTS', []),
+                        ['name', 'bank', 'balance', 'interest_rate', 'monthly_contribution'],
+                        'balance')
+
+        create_asset_tab(notebook, "Loans", sections.get('LOANS', []),
+                        ['name', 'type', 'remaining_balance', 'interest_rate', 'monthly_payment'],
+                        'remaining_balance')
+
+        create_asset_tab(notebook, "Possessions", sections.get('POSSESSIONS', []),
+                        ['name', 'category', 'current_value', 'purchase_price'],
+                        'current_value')
+
+        # Summary at bottom
+        summary_frame = ttk.Frame(dialog)
+        summary_frame.pack(fill='x', padx=10, pady=5)
+
+        inv_total = sum(float(i.get('current_value', 0) or 0) for i in sections.get('INVESTMENTS', []))
+        sav_total = sum(float(s.get('balance', 0) or 0) for s in sections.get('SAVINGS_ACCOUNTS', []))
+        loan_total = sum(float(l.get('remaining_balance', 0) or 0) for l in sections.get('LOANS', []))
+        poss_total = sum(float(p.get('current_value', 0) or 0) for p in sections.get('POSSESSIONS', []))
+        net_worth = inv_total + sav_total + poss_total - loan_total
+
+        ttk.Label(summary_frame, text=f"Net Worth: ${net_worth:,.2f}",
+                 font=("Arial", 11, "bold")).pack(side='left')
+
+        ttk.Button(summary_frame, text="Close", command=dialog.destroy).pack(side='right')
+
+    def _preview_backup_file(self, filepath):
+        """Preview a backup file by showing assets popup and transactions in tree"""
+        sections = self._parse_backup_file(filepath)
+
+        # Store for later import
+        self.is_backup_preview = True
+        self.backup_sections = sections
+        self.backup_filepath = filepath
+
+        # Show assets popup
+        self._show_backup_assets_popup(sections)
+
+        # Populate tree with transactions
+        date_parser = DateParser()
+        self.csv_preview_data = []
+
+        all_tx_sections = ['TRANSACTIONS', 'TRANSACTIONS_INVESTMENTS',
+                          'TRANSACTIONS_SAVINGS', 'TRANSACTIONS_LOANS']
+
+        for section_name in all_tx_sections:
+            for tx in sections.get(section_name, []):
+                try:
+                    parsed_date = date_parser.parse_date(tx.get('date', ''))
+                    amount = float(tx.get('amount', 0))
+                    if amount > 0:
+                        row = {
+                            'date': parsed_date,
+                            'type': tx.get('type', ''),
+                            'category': tx.get('category', ''),
+                            'subcategory': tx.get('subcategory', ''),
+                            'amount': str(amount),
+                            'description': tx.get('description', ''),
+                            'status': 'OK',
+                            'tag': 'identified',
+                            'needs_review': False
+                        }
+                        self.csv_preview_data.append(row)
+                except Exception as e:
+                    self.logger.error(f"Error parsing transaction: {e}")
+
+        # Update tree display
+        self._refresh_preview_display()
+
+        # Count assets for status
+        inv_count = len(sections.get('INVESTMENTS', []))
+        sav_count = len(sections.get('SAVINGS_ACCOUNTS', []))
+        loan_count = len(sections.get('LOANS', []))
+        poss_count = len(sections.get('POSSESSIONS', []))
+        tx_count = len(self.csv_preview_data)
+
+        self.import_status_var.set(
+            f"Backup Preview: {inv_count} investments, {sav_count} savings, "
+            f"{loan_count} loans, {poss_count} possessions, {tx_count} transactions"
+        )
+
     def _import_backup_file(self, filepath):
         """Import a full backup file"""
         sections = self._parse_backup_file(filepath)
@@ -791,42 +945,13 @@ class ImportTab:
 
         # Check if this is a backup file
         if self._is_backup_file(csv_file):
-            if ask_yes_no(self.frame, "Backup File Detected",
-                "This appears to be a full backup file with assets and transactions.\n\n"
-                "Do you want to import all data (investments, savings, loans, possessions, and transactions)?"):
-                try:
-                    results = self._import_backup_file(csv_file)
-
-                    # Build result message
-                    msg = "Import Complete:\n\n"
-                    msg += f"Investments: {results['investments']}\n"
-                    msg += f"Savings Accounts: {results['savings']}\n"
-                    msg += f"Loans: {results['loans']}\n"
-                    msg += f"Possessions: {results['possessions']}\n"
-                    msg += f"Transactions: {results['transactions']}\n"
-
-                    total_skipped = results['skipped'] + results.get('transactions_skipped', 0)
-                    if total_skipped > 0:
-                        msg += f"\nSkipped (duplicates): {total_skipped}\n"
-                        if results.get('transactions_skipped', 0) > 0:
-                            msg += f"  - Transactions: {results['transactions_skipped']}\n"
-                        if results['skipped'] > 0:
-                            msg += f"  - Assets: {results['skipped']}\n"
-
-                    if results['errors']:
-                        msg += f"\nErrors ({len(results['errors'])}):\n"
-                        msg += "\n".join(results['errors'][:5])
-                        if len(results['errors']) > 5:
-                            msg += f"\n... and {len(results['errors']) - 5} more"
-
-                    show_info(self.frame, "Backup Import Complete", msg)
-                    self.refresh_callback()
-                    return
-                except Exception as e:
-                    show_error(self.frame, "Import Error", f"Failed to import backup: {str(e)}")
-                    return
-            else:
-                return  # User cancelled
+            try:
+                # Preview the backup file (show assets popup and transactions in tree)
+                self._preview_backup_file(csv_file)
+                return
+            except Exception as e:
+                show_error(self.frame, "Preview Error", f"Failed to preview backup: {str(e)}")
+                return
 
         try:
             # Clear existing preview
@@ -1003,6 +1128,10 @@ class ImportTab:
             self.csv_preview_data = []
             self.unidentified_rows = []
             self.import_status_var.set("Preview cleared")
+            # Reset backup preview mode
+            self.is_backup_preview = False
+            self.backup_sections = None
+            self.backup_filepath = None
         else:
             for item in self.preview_tree.get_children():
                 values = self.preview_tree.item(item, 'values')
@@ -1046,6 +1175,63 @@ class ImportTab:
         if not self.csv_preview_data:
             show_warning(self.frame, "Warning", "No data to import. Please preview a CSV file first.")
             return
+
+        # Handle backup file import
+        if self.is_backup_preview and self.backup_filepath:
+            inv_count = len(self.backup_sections.get('INVESTMENTS', []))
+            sav_count = len(self.backup_sections.get('SAVINGS_ACCOUNTS', []))
+            loan_count = len(self.backup_sections.get('LOANS', []))
+            poss_count = len(self.backup_sections.get('POSSESSIONS', []))
+            tx_count = len(self.csv_preview_data)
+
+            confirm_msg = (f"Import backup data?\n\n"
+                          f"Investments: {inv_count}\n"
+                          f"Savings Accounts: {sav_count}\n"
+                          f"Loans: {loan_count}\n"
+                          f"Possessions: {poss_count}\n"
+                          f"Transactions: {tx_count}")
+
+            if not ask_yes_no(self.frame, "Confirm Backup Import", confirm_msg):
+                return
+
+            try:
+                results = self._import_backup_file(self.backup_filepath)
+
+                # Build result message
+                msg = "Import Complete:\n\n"
+                msg += f"Investments: {results['investments']}\n"
+                msg += f"Savings Accounts: {results['savings']}\n"
+                msg += f"Loans: {results['loans']}\n"
+                msg += f"Possessions: {results['possessions']}\n"
+                msg += f"Transactions: {results['transactions']}\n"
+
+                total_skipped = results['skipped'] + results.get('transactions_skipped', 0)
+                if total_skipped > 0:
+                    msg += f"\nSkipped (duplicates): {total_skipped}\n"
+                    if results.get('transactions_skipped', 0) > 0:
+                        msg += f"  - Transactions: {results['transactions_skipped']}\n"
+                    if results['skipped'] > 0:
+                        msg += f"  - Assets: {results['skipped']}\n"
+
+                if results['errors']:
+                    msg += f"\nErrors ({len(results['errors'])}):\n"
+                    msg += "\n".join(results['errors'][:5])
+                    if len(results['errors']) > 5:
+                        msg += f"\n... and {len(results['errors']) - 5} more"
+
+                show_info(self.frame, "Backup Import Complete", msg)
+
+                # Reset backup preview mode
+                self.is_backup_preview = False
+                self.backup_sections = None
+                self.backup_filepath = None
+                self.clear_preview()
+                self.refresh_callback()
+                return
+
+            except Exception as e:
+                show_error(self.frame, "Import Error", f"Failed to import backup: {str(e)}")
+                return
 
         # Count transactions needing review
         needs_review = sum(1 for row in self.csv_preview_data if row['needs_review'])
