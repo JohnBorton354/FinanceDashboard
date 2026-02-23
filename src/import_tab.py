@@ -481,12 +481,37 @@ class ImportTab:
         dialog.wait_window()
         return result['choice']
 
+    def _create_progress_dialog(self, title, total_items):
+        """Create a progress dialog and return (dialog, progress_var, label_var, update_func)"""
+        dialog = tk.Toplevel(self.frame)
+        dialog.title(title)
+        dialog.geometry("400x120")
+        dialog.transient(self.frame)
+        dialog.grab_set()
+        center_dialog(dialog, self.frame)
+        dialog.resizable(False, False)
+
+        label_var = tk.StringVar(value="Preparing...")
+        ttk.Label(dialog, textvariable=label_var, font=("Arial", 10)).pack(pady=(15, 10))
+
+        progress_var = tk.DoubleVar(value=0)
+        progress_bar = ttk.Progressbar(dialog, variable=progress_var, maximum=total_items, length=350)
+        progress_bar.pack(padx=20, pady=10)
+
+        def update_progress(current, message):
+            progress_var.set(current)
+            label_var.set(message)
+            dialog.update()
+
+        return dialog, update_progress
+
     def _import_backup_file(self, filepath):
         """Import a full backup file"""
         sections = self._parse_backup_file(filepath)
 
         results = {
             'transactions': 0,
+            'transactions_skipped': 0,
             'investments': 0,
             'savings': 0,
             'loans': 0,
@@ -494,6 +519,21 @@ class ImportTab:
             'skipped': 0,
             'errors': []
         }
+
+        # Calculate total items for progress bar
+        all_tx_sections = ['TRANSACTIONS', 'TRANSACTIONS_INVESTMENTS',
+                          'TRANSACTIONS_SAVINGS', 'TRANSACTIONS_LOANS']
+        total_items = (
+            len(sections.get('INVESTMENTS', [])) +
+            len(sections.get('SAVINGS_ACCOUNTS', [])) +
+            len(sections.get('LOANS', [])) +
+            len(sections.get('POSSESSIONS', [])) +
+            sum(len(sections.get(s, [])) for s in all_tx_sections)
+        )
+
+        # Create progress dialog
+        progress_dialog, update_progress = self._create_progress_dialog("Importing Backup", total_items)
+        current_progress = 0
 
         def find_duplicate(df, name):
             """Find a duplicate by name in a DataFrame, returns the row or None"""
@@ -508,8 +548,10 @@ class ImportTab:
 
         # Import Investments first (before transactions that may reference them)
         for inv in sections.get('INVESTMENTS', []):
+            current_progress += 1
+            name = str(inv.get('name', '')).strip()
+            update_progress(current_progress, f"Importing investment: {name}")
             try:
-                name = str(inv.get('name', '')).strip()
                 new_value = float(inv.get('current_value', 0) or 0)
 
                 # Check for duplicate - refresh data each time to catch all duplicates
@@ -553,8 +595,10 @@ class ImportTab:
 
         # Import Savings Accounts
         for sav in sections.get('SAVINGS_ACCOUNTS', []):
+            current_progress += 1
+            name = str(sav.get('name', '')).strip()
+            update_progress(current_progress, f"Importing savings account: {name}")
             try:
-                name = str(sav.get('name', '')).strip()
                 new_value = float(sav.get('balance', 0) or 0)
 
                 # Check for duplicate - refresh data each time
@@ -597,8 +641,10 @@ class ImportTab:
 
         # Import Loans
         for loan in sections.get('LOANS', []):
+            current_progress += 1
+            name = str(loan.get('name', '')).strip()
+            update_progress(current_progress, f"Importing loan: {name}")
             try:
-                name = str(loan.get('name', '')).strip()
                 new_value = float(loan.get('remaining_balance', 0) or 0)
 
                 # Check for duplicate - refresh data each time
@@ -633,8 +679,10 @@ class ImportTab:
 
         # Import Possessions
         for poss in sections.get('POSSESSIONS', []):
+            current_progress += 1
+            name = str(poss.get('name', '')).strip()
+            update_progress(current_progress, f"Importing possession: {name}")
             try:
-                name = str(poss.get('name', '')).strip()
                 new_value = float(poss.get('current_value', 0) or 0)
 
                 # Check for duplicate - refresh data each time
@@ -669,29 +717,62 @@ class ImportTab:
         date_parser = DateParser()
         transactions_to_import = []
 
+        # Get existing transactions for duplicate detection
+        update_progress(current_progress, "Loading existing transactions...")
+        existing_transactions = self.data_manager.get_transactions_df()
+
+        def is_duplicate_transaction(tx_date, tx_type, tx_category, tx_subcategory, tx_amount, tx_description):
+            """Check if a transaction with exact same values already exists"""
+            if existing_transactions is None or existing_transactions.empty:
+                return False
+            # Compare all fields
+            matches = existing_transactions[
+                (existing_transactions['date'].astype(str) == tx_date) &
+                (existing_transactions['type'].astype(str).str.strip() == str(tx_type).strip()) &
+                (existing_transactions['category'].astype(str).str.strip() == str(tx_category).strip()) &
+                (existing_transactions['subcategory'].astype(str).str.strip() == str(tx_subcategory).strip()) &
+                (abs(existing_transactions['amount'] - tx_amount) < 0.01) &
+                (existing_transactions['description'].astype(str).str.strip() == str(tx_description).strip())
+            ]
+            return not matches.empty
+
         # Get transactions from all transaction sections
-        all_tx_sections = ['TRANSACTIONS', 'TRANSACTIONS_INVESTMENTS',
-                          'TRANSACTIONS_SAVINGS', 'TRANSACTIONS_LOANS']
         for section_name in all_tx_sections:
             for tx in sections.get(section_name, []):
+                current_progress += 1
+                update_progress(current_progress, f"Processing transaction {current_progress}/{total_items}...")
                 try:
                     parsed_date = date_parser.parse_date(tx.get('date', ''))
                     amount = float(tx.get('amount', 0))
+                    tx_type = tx.get('type', '')
+                    tx_category = tx.get('category', '')
+                    tx_subcategory = tx.get('subcategory', '')
+                    tx_description = tx.get('description', '')
+
                     if amount > 0:
+                        # Check for duplicate
+                        if is_duplicate_transaction(parsed_date, tx_type, tx_category, tx_subcategory, amount, tx_description):
+                            results['transactions_skipped'] += 1
+                            continue
+
                         transactions_to_import.append({
                             'date': parsed_date,
-                            'type': tx.get('type', ''),
-                            'category': tx.get('category', ''),
-                            'subcategory': tx.get('subcategory', ''),
+                            'type': tx_type,
+                            'category': tx_category,
+                            'subcategory': tx_subcategory,
                             'amount': amount,
-                            'description': tx.get('description', '')
+                            'description': tx_description
                         })
                 except Exception as e:
                     results['errors'].append(f"Transaction: {str(e)}")
 
         if transactions_to_import:
+            update_progress(total_items, f"Saving {len(transactions_to_import)} transactions...")
             if self.data_manager.import_transactions(transactions_to_import):
                 results['transactions'] = len(transactions_to_import)
+
+        # Close progress dialog
+        progress_dialog.destroy()
 
         return results
 
@@ -724,8 +805,13 @@ class ImportTab:
                     msg += f"Possessions: {results['possessions']}\n"
                     msg += f"Transactions: {results['transactions']}\n"
 
-                    if results['skipped'] > 0:
-                        msg += f"\nSkipped (duplicates): {results['skipped']}\n"
+                    total_skipped = results['skipped'] + results.get('transactions_skipped', 0)
+                    if total_skipped > 0:
+                        msg += f"\nSkipped (duplicates): {total_skipped}\n"
+                        if results.get('transactions_skipped', 0) > 0:
+                            msg += f"  - Transactions: {results['transactions_skipped']}\n"
+                        if results['skipped'] > 0:
+                            msg += f"  - Assets: {results['skipped']}\n"
 
                     if results['errors']:
                         msg += f"\nErrors ({len(results['errors'])}):\n"
