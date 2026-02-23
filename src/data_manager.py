@@ -182,6 +182,9 @@ class DataManager:
             # Add date columns to asset/liability tables if they don't exist
             self._add_date_columns_to_assets(conn)
 
+            # Add monthly_contribution columns for forecast planning
+            self._add_monthly_contribution_columns(conn)
+
     def _populate_default_transaction_types(self, conn):
         self.logger.debug("Entered")
         """Populate transaction_types table with all possible combinations"""
@@ -300,6 +303,29 @@ class DataManager:
         try:
             cursor.execute('ALTER TABLE loans ADD COLUMN origination_date DATE')
             self.logger.info("Added origination_date column to loans table")
+        except sqlite3.OperationalError:
+            # Column already exists
+            pass
+
+        conn.commit()
+
+    def _add_monthly_contribution_columns(self, conn):
+        """Add monthly_contribution columns for forecast planning"""
+        self.logger.debug("Entered")
+        cursor = conn.cursor()
+
+        # Add monthly_contribution to investments
+        try:
+            cursor.execute('ALTER TABLE investments ADD COLUMN monthly_contribution REAL DEFAULT 0')
+            self.logger.info("Added monthly_contribution column to investments table")
+        except sqlite3.OperationalError:
+            # Column already exists
+            pass
+
+        # Add monthly_contribution to savings_accounts
+        try:
+            cursor.execute('ALTER TABLE savings_accounts ADD COLUMN monthly_contribution REAL DEFAULT 0')
+            self.logger.info("Added monthly_contribution column to savings_accounts table")
         except sqlite3.OperationalError:
             # Column already exists
             pass
@@ -1019,7 +1045,8 @@ class DataManager:
 
     def update_investment(self, investment_id: int, name: str = None, type: str = None,
                          initial_investment: float = None, current_value: float = None,
-                         return_rate: float = None, acquisition_date: str = None, notes: str = None) -> bool:
+                         return_rate: float = None, acquisition_date: str = None,
+                         notes: str = None, monthly_contribution: float = None) -> bool:
         self.logger.debug("Entered")
         """Update an existing investment"""
         try:
@@ -1040,14 +1067,16 @@ class DataManager:
                 new_return_rate = return_rate if return_rate is not None else current['return_rate']
                 new_acquisition_date = acquisition_date if acquisition_date is not None else current['acquisition_date']
                 new_notes = notes if notes is not None else current['notes']
+                new_monthly_contribution = monthly_contribution if monthly_contribution is not None else (current['monthly_contribution'] or 0)
 
                 cursor.execute('''
                     UPDATE investments
                     SET name = ?, type = ?, initial_investment = ?, current_value = ?,
-                        return_rate = ?, acquisition_date = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+                        return_rate = ?, acquisition_date = ?, notes = ?, monthly_contribution = ?,
+                        updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                 ''', (new_name, new_type, new_initial, new_current_value,
-                      new_return_rate, new_acquisition_date, new_notes, investment_id))
+                      new_return_rate, new_acquisition_date, new_notes, new_monthly_contribution, investment_id))
 
                 return cursor.rowcount > 0
         except Exception as e:
@@ -1114,8 +1143,9 @@ class DataManager:
 
     def update_savings_account(self, account_id: int, name: str = None, bank: str = None,
                               balance: float = None, interest_rate: float = None,
-                              account_type: str = None, opened_date: str = None, notes: str = None) -> bool:
-        
+                              account_type: str = None, opened_date: str = None,
+                              notes: str = None, monthly_contribution: float = None) -> bool:
+
         self.logger.debug("Entered")
         """Update an existing savings account"""
         try:
@@ -1136,14 +1166,16 @@ class DataManager:
                 new_account_type = account_type if account_type is not None else current['account_type']
                 new_opened_date = opened_date if opened_date is not None else current['opened_date']
                 new_notes = notes if notes is not None else current['notes']
+                new_monthly_contribution = monthly_contribution if monthly_contribution is not None else (current['monthly_contribution'] or 0)
 
                 cursor.execute('''
                     UPDATE savings_accounts
                     SET name = ?, bank = ?, balance = ?, interest_rate = ?,
-                        account_type = ?, opened_date = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+                        account_type = ?, opened_date = ?, notes = ?, monthly_contribution = ?,
+                        updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                 ''', (new_name, new_bank, new_balance, new_interest_rate,
-                      new_account_type, new_opened_date, new_notes, account_id))
+                      new_account_type, new_opened_date, new_notes, new_monthly_contribution, account_id))
 
                 return cursor.rowcount > 0
         except Exception as e:
