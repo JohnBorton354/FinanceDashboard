@@ -358,6 +358,22 @@ class HomeTab:
         self.canvas = FigureCanvasTkAgg(self.fig, chart_frame)
         self.canvas.get_tk_widget().pack(fill="both", expand=True)
 
+        # Tooltip annotation (hidden by default)
+        self.tooltip_annot = self.ax_networth.annotate(
+            "", xy=(0, 0), xytext=(15, 15),
+            textcoords="offset points",
+            bbox=dict(boxstyle="round,pad=0.5", facecolor="#2b2b2b", edgecolor="gray", alpha=0.9),
+            fontsize=9, color="white",
+            visible=False
+        )
+
+        # Store chart data for tooltip
+        self.chart_dates = []
+        self.chart_values = []
+
+        # Connect motion event for tooltip
+        self.canvas.mpl_connect('motion_notify_event', self._on_chart_hover)
+
         # KPI cards frame
         kpi_frame = ttk.Frame(main_frame)
         kpi_frame.pack(fill="x", pady=10)
@@ -523,6 +539,17 @@ class HomeTab:
         # --- Chart based on selection ---
         self.ax_networth.clear()
         self.ax_networth.set_facecolor("#1e1e1e")
+        self.chart_dates = []
+        self.chart_values = []
+
+        # Recreate tooltip annotation (clear() removes all artists)
+        self.tooltip_annot = self.ax_networth.annotate(
+            "", xy=(0, 0), xytext=(15, 15),
+            textcoords="offset points",
+            bbox=dict(boxstyle="round,pad=0.5", facecolor="#2b2b2b", edgecolor="gray", alpha=0.9),
+            fontsize=9, color="white",
+            visible=False
+        )
 
         chart_type = self.chart_type_var.get()
 
@@ -665,11 +692,13 @@ class HomeTab:
         # Show message in chart area
         self.ax_networth.clear()
         self.ax_networth.set_facecolor("#1e1e1e")
+        self.chart_dates = []
+        self.chart_values = []
         self.ax_networth.text(
-            0.5, 0.5, 
-            message, 
-            ha='center', 
-            va='center', 
+            0.5, 0.5,
+            message,
+            ha='center',
+            va='center',
             color='white',
             fontsize=12,
             transform=self.ax_networth.transAxes
@@ -678,7 +707,7 @@ class HomeTab:
         self.ax_networth.set_yticks([])
         for spine in self.ax_networth.spines.values():
             spine.set_color("white")
-        
+
         self.canvas.draw()
         
         # Clear transactions table
@@ -690,6 +719,8 @@ class HomeTab:
         """Clear all chart data"""
         self.ax_networth.clear()
         self.ax_networth.set_facecolor("#1e1e1e")
+        self.chart_dates = []
+        self.chart_values = []
         for spine in self.ax_networth.spines.values():
             spine.set_color("white")
         self.canvas.draw()
@@ -777,13 +808,66 @@ class HomeTab:
             combined_df['net_worth'] = (combined_df['cumulative_assets'] -
                                        combined_df['cumulative_liabilities'])
 
-            # Filter display range only (net worth is already calculated from all data)
-            if filter_start_date is not None:
-                combined_df = combined_df[combined_df['date'] >= filter_start_date]
-            if filter_end_date is not None:
-                combined_df = combined_df[combined_df['date'] <= filter_end_date]
+            # Store full data for interpolation before filtering
+            full_df = combined_df.copy()
 
-            if combined_df.empty:
+            # Filter display range only (net worth is already calculated from all data)
+            # But add interpolated boundary points for continuous display
+            display_df = combined_df.copy()
+
+            if filter_start_date is not None:
+                # Find the last value before filter start for interpolation
+                before_start = full_df[full_df['date'] < filter_start_date]
+                if not before_start.empty:
+                    # Add interpolated point at filter start date
+                    start_value = before_start.iloc[-1]['net_worth']
+                    start_row = pd.DataFrame([{
+                        'date': filter_start_date,
+                        'asset': 0, 'liability': 0,
+                        'cumulative_assets': before_start.iloc[-1]['cumulative_assets'],
+                        'cumulative_liabilities': before_start.iloc[-1]['cumulative_liabilities'],
+                        'net_worth': start_value
+                    }])
+                    display_df = pd.concat([start_row, display_df[display_df['date'] >= filter_start_date]])
+                else:
+                    display_df = display_df[display_df['date'] >= filter_start_date]
+
+            if filter_end_date is not None:
+                # Find the last value before or at filter end for interpolation
+                at_or_before_end = full_df[full_df['date'] <= filter_end_date]
+                after_end = display_df[display_df['date'] > filter_end_date]
+                if not at_or_before_end.empty and not after_end.empty:
+                    # Add interpolated point at filter end date
+                    end_value = at_or_before_end.iloc[-1]['net_worth']
+                    end_row = pd.DataFrame([{
+                        'date': filter_end_date,
+                        'asset': 0, 'liability': 0,
+                        'cumulative_assets': at_or_before_end.iloc[-1]['cumulative_assets'],
+                        'cumulative_liabilities': at_or_before_end.iloc[-1]['cumulative_liabilities'],
+                        'net_worth': end_value
+                    }])
+                    display_df = pd.concat([display_df[display_df['date'] <= filter_end_date], end_row])
+                else:
+                    display_df = display_df[display_df['date'] <= filter_end_date]
+
+            display_df = display_df.sort_values('date').drop_duplicates(subset=['date'], keep='last')
+
+            if display_df.empty:
+                # If still empty but we have data, show interpolated value
+                if filter_start_date is not None and not full_df.empty:
+                    before_start = full_df[full_df['date'] <= filter_start_date]
+                    if not before_start.empty:
+                        # Show a single point with the last known value
+                        last_value = before_start.iloc[-1]['net_worth']
+                        self.chart_dates = [filter_start_date]
+                        self.chart_values = [last_value]
+                        self.ax_networth.axhline(y=last_value, color='cyan', linewidth=2, alpha=0.9)
+                        self.ax_networth.text(
+                            0.5, 0.5, f"Net Worth: ${last_value:,.2f}\n(No changes in selected range)",
+                            ha='center', va='center', fontsize=12, color='wheat',
+                            transform=self.ax_networth.transAxes
+                        )
+                        return
                 self.ax_networth.text(
                     0.5, 0.5, "No data in selected date range",
                     ha='center', va='center', fontsize=12, color='wheat',
@@ -791,11 +875,15 @@ class HomeTab:
                 )
                 return
 
+            # Store chart data for tooltip
+            self.chart_dates = display_df['date'].tolist()
+            self.chart_values = display_df['net_worth'].tolist()
+
             # Plot net worth over time
-            line_color = "cyan" if combined_df["net_worth"].iloc[-1] >= 0 else "red"
+            line_color = "cyan" if display_df["net_worth"].iloc[-1] >= 0 else "red"
             self.ax_networth.plot(
-                combined_df["date"],
-                combined_df["net_worth"],
+                display_df["date"],
+                display_df["net_worth"],
                 color=line_color,
                 linewidth=2,
                 alpha=0.9
@@ -803,15 +891,15 @@ class HomeTab:
 
             # Add fill under curve
             self.ax_networth.fill_between(
-                combined_df["date"],
-                combined_df["net_worth"],
+                display_df["date"],
+                display_df["net_worth"],
                 0,
                 alpha=0.2,
                 color=line_color
             )
 
             # Add zero line reference
-            if combined_df["net_worth"].min() < 0 or combined_df["net_worth"].max() > 0:
+            if display_df["net_worth"].min() < 0 or display_df["net_worth"].max() > 0:
                 self.ax_networth.axhline(
                     y=0,
                     color='white',
@@ -821,6 +909,8 @@ class HomeTab:
                 )
         else:
             # No assets or liabilities data
+            self.chart_dates = []
+            self.chart_values = []
             self.ax_networth.text(
                 0.5, 0.5, "No assets or liabilities to display",
                 ha='center', va='center', fontsize=12, color='wheat',
@@ -842,6 +932,8 @@ class HomeTab:
         tx_df = df[df['type'].isin(['Income', 'Expense'])].copy()
 
         if tx_df.empty:
+            self.chart_dates = []
+            self.chart_values = []
             self.ax_networth.text(
                 0.5, 0.5, "No income or expense transactions to display",
                 ha='center', va='center', fontsize=12, color='wheat',
@@ -854,6 +946,8 @@ class HomeTab:
         all_tx = all_transactions[all_transactions['type'].isin(['Income', 'Expense'])].copy()
 
         if all_tx.empty:
+            self.chart_dates = []
+            self.chart_values = []
             return
 
         # Group by date and calculate net (income - expense) for each day
@@ -874,7 +968,13 @@ class HomeTab:
         daily_filtered = daily[daily['date'] >= filter_start_date]
 
         if daily_filtered.empty:
+            self.chart_dates = []
+            self.chart_values = []
             return
+
+        # Store chart data for tooltip
+        self.chart_dates = daily_filtered['date'].tolist()
+        self.chart_values = daily_filtered['cumulative'].tolist()
 
         # Plot cumulative cash flow
         line_color = "green" if daily_filtered["cumulative"].iloc[-1] >= 0 else "red"
@@ -913,3 +1013,54 @@ class HomeTab:
             color="white",
             pad=10
         )
+
+    def _on_chart_hover(self, event):
+        """Handle mouse hover over chart to show tooltip with value"""
+        if event.inaxes != self.ax_networth or not self.chart_dates or not self.chart_values:
+            self.tooltip_annot.set_visible(False)
+            self.canvas.draw_idle()
+            return
+
+        # Find the nearest date point to the mouse position
+        try:
+            import matplotlib.dates as mdates
+
+            # Find closest date in chart data
+            min_dist = float('inf')
+            closest_idx = 0
+            for i, date in enumerate(self.chart_dates):
+                # Convert to matplotlib date number for comparison
+                if hasattr(date, 'timestamp'):
+                    date_num = mdates.date2num(date)
+                else:
+                    date_num = mdates.date2num(pd.to_datetime(date))
+                dist = abs(date_num - event.xdata)
+                if dist < min_dist:
+                    min_dist = dist
+                    closest_idx = i
+
+            # Only show tooltip if mouse is reasonably close to data
+            if min_dist < 5:  # Within ~5 days
+                date = self.chart_dates[closest_idx]
+                value = self.chart_values[closest_idx]
+
+                # Format date
+                if hasattr(date, 'strftime'):
+                    date_str = date.strftime('%Y-%m-%d')
+                else:
+                    date_str = str(date)[:10]
+
+                # Format value
+                value_str = f"${value:,.2f}"
+
+                # Update annotation
+                self.tooltip_annot.xy = (mdates.date2num(pd.to_datetime(date)), value)
+                self.tooltip_annot.set_text(f"{date_str}\n{value_str}")
+                self.tooltip_annot.set_visible(True)
+            else:
+                self.tooltip_annot.set_visible(False)
+
+            self.canvas.draw_idle()
+        except Exception:
+            self.tooltip_annot.set_visible(False)
+            self.canvas.draw_idle()
