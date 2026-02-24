@@ -96,6 +96,12 @@ class ForecastTab:
         ttk.Label(inflation_frame, text="%").pack(side='left')
         inflation_entry.bind('<KeyRelease>', lambda e: self._update_forecast())
 
+        # Scale contributions with inflation checkbox
+        self.scale_contributions_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(settings_frame, text="Scale contributions with inflation",
+                       variable=self.scale_contributions_var,
+                       command=self._update_forecast).pack(anchor='w', pady=2)
+
         # Assets/Liabilities configuration
         assets_frame = ttk.LabelFrame(left_panel, text="Monthly Contributions", padding=5)
         assets_frame.pack(fill='both', expand=True, padx=5, pady=5)
@@ -518,6 +524,9 @@ class ForecastTab:
         # Factor > 1 means future nominal dollars are worth less
         inflation_multipliers = np.array([(1 + monthly_inflation) ** i for i in range(months + 1)])
 
+        # Check if contributions should scale with inflation
+        scale_contributions = self.scale_contributions_var.get()
+
         # Calculate projections for each asset using REAL (inflation-adjusted) rates
         # All values are in "today's dollars" throughout
         projections = {}
@@ -525,9 +534,9 @@ class ForecastTab:
 
         for asset in self.asset_data:
             try:
-                monthly_contrib = float(asset['contribution_var'].get() or 0)
+                monthly_contrib_base = float(asset['contribution_var'].get() or 0)
             except ValueError:
-                monthly_contrib = 0
+                monthly_contrib_base = 0
 
             # Get nominal rate from rate_var if available, otherwise use stored rate
             try:
@@ -551,10 +560,20 @@ class ForecastTab:
             adjusted_values[0] = asset['current_value']  # Current value is already in today's dollars
 
             for i in range(1, months + 1):
-                # Monthly contribution is in today's dollars (assumed to grow with inflation)
+                # Calculate contribution for this month
+                # If scaling with inflation: contribution grows with inflation, so in today's dollars
+                # it's the same each month. If NOT scaling: fixed nominal contribution, which means
+                # in today's dollars it decreases over time
+                if scale_contributions:
+                    # Contribution scales with inflation - same purchasing power each month
+                    monthly_contrib = monthly_contrib_base
+                else:
+                    # Fixed nominal contribution - divide by inflation to get today's dollars
+                    monthly_contrib = monthly_contrib_base / inflation_multipliers[i]
+
                 if asset['type'] == 'loan':
                     # Loans: reduce by payment, increase by real interest
-                    real_interest = abs(adjusted_values[i-1]) * monthly_real_rate
+                    real_interest = adjusted_values[i-1] * monthly_real_rate
                     adjusted_values[i] = adjusted_values[i-1] + real_interest + monthly_contrib
                     # Cap at 0 (paid off)
                     if adjusted_values[i] > 0:
@@ -577,7 +596,8 @@ class ForecastTab:
 
         # Calculate retirement withdrawals if enabled
         # All calculations in inflation-adjusted (today's $) terms
-        withdrawal_projection = np.zeros(months + 1)
+        withdrawal_projection = np.zeros(months + 1)  # Nominal withdrawals
+        withdrawal_real = np.zeros(months + 1)  # Real withdrawals (today's dollars)
         net_worth_adjusted = total_projection_adjusted.copy()
         end_month = months  # Track where to end the chart
 
@@ -650,6 +670,8 @@ class ForecastTab:
                     net_worth_adjusted[i] = total_assets
                     # Store the actual withdrawal made this month (in today's dollars)
                     actual_withdrawal_real = real_withdrawal - remaining_withdrawal
+                    # Store real withdrawal (today's dollars) for consistent plotting
+                    withdrawal_real[i] = actual_withdrawal_real
                     # Store nominal withdrawal (inflation-adjusted for this month)
                     withdrawal_projection[i] = actual_withdrawal_real * inflation_multipliers[i]
 
@@ -673,6 +695,7 @@ class ForecastTab:
                 inflation_multipliers = inflation_multipliers[:end_month + 1]
                 total_projection_adjusted = total_projection_adjusted[:end_month + 1]
                 withdrawal_projection = withdrawal_projection[:end_month + 1]
+                withdrawal_real = withdrawal_real[:end_month + 1]
                 net_worth_adjusted = net_worth_adjusted[:end_month + 1]
                 # Trim projections
                 for name in projections:
@@ -684,6 +707,7 @@ class ForecastTab:
         self.asset_projections = projections
         self.inflation_multipliers = inflation_multipliers
         self.withdrawal_projection = withdrawal_projection
+        self.withdrawal_real = withdrawal_real
         self.retirement_enabled = retirement_enabled
         self.months_to_retirement = months_to_retirement
         self.end_month = end_month
@@ -811,11 +835,13 @@ class ForecastTab:
             self.ax.annotate('Retirement', (retirement_date, self.ax.get_ylim()[1] * 0.9),
                            fontsize=8, color='yellow', ha='center')
 
-            # Plot cumulative withdrawals (already in today's dollars)
-            cumulative_withdrawals = np.cumsum(withdrawal_projection)
-            if np.max(cumulative_withdrawals) > 0:
-                self.ax.plot(dates, cumulative_withdrawals, color='orange', linewidth=1.5,
-                           linestyle='-.', label='Cumulative Withdrawals', alpha=0.8)
+            # Plot cumulative withdrawals in today's dollars (consistent with chart)
+            # withdrawal_real is in today's dollars, so cumulative is also in today's dollars
+            cumulative_withdrawals_real = np.cumsum(withdrawal_real)
+            self.cumulative_withdrawals_real = cumulative_withdrawals_real  # Store for tooltip
+            if np.max(cumulative_withdrawals_real) > 0:
+                self.ax.plot(dates, cumulative_withdrawals_real, color='orange', linewidth=1.5,
+                           linestyle='-.', label="Cumulative Withdrawals (Today's $)", alpha=0.8)
         else:
             net_line, = self.ax.plot(dates, total_projection_adjusted, 'white', linewidth=2,
                                      label='Net Worth', linestyle='--')
@@ -889,15 +915,25 @@ class ForecastTab:
         current_net = sum(a['current_value'] for a in self.asset_data)
         if retirement_enabled and months_to_retirement < months:
             projected_net = net_worth_adjusted[-1]  # Already in today's dollars
-            total_withdrawn = np.sum(withdrawal_projection)  # Already in today's dollars
+            total_withdrawn = np.sum(withdrawal_real)  # In today's dollars
         else:
             projected_net = total_projection_adjusted[-1]  # Already in today's dollars
             total_withdrawn = 0
 
-        total_contrib = sum(
-            float(a['contribution_var'].get() or 0) * months
-            for a in self.asset_data
-        )
+        # Calculate total contributions in today's dollars
+        if scale_contributions:
+            # Contributions maintain purchasing power - simple sum
+            total_contrib = sum(
+                float(a['contribution_var'].get() or 0) * months
+                for a in self.asset_data
+            )
+        else:
+            # Fixed nominal contributions - sum their real values
+            total_contrib = sum(
+                sum(float(a['contribution_var'].get() or 0) / inflation_multipliers[i]
+                    for i in range(1, months + 1))
+                for a in self.asset_data
+            )
         total_growth = projected_net - current_net - total_contrib + total_withdrawn
 
         self.summary_labels['current_net_worth'].config(
@@ -951,7 +987,7 @@ class ForecastTab:
 
                 # Build tooltip text with both real and adjusted values
                 lines = [f"{date.strftime('%b %Y')}"]
-                lines.append(f"Real Net Worth: ${net_worth_real:,.0f}")
+                lines.append(f"Nominal Net Worth: ${net_worth_real:,.0f}")
                 lines.append(f"Adjusted (Today's $): ${net_worth_adjusted:,.0f}")
 
                 # Add retirement info if enabled
@@ -959,12 +995,16 @@ class ForecastTab:
                     if hasattr(self, 'months_to_retirement') and closest_idx >= self.months_to_retirement:
                         lines.append("─" * 25)
                         lines.append("IN RETIREMENT")
-                        if hasattr(self, 'withdrawal_projection'):
-                            monthly_withdraw = self.withdrawal_projection[closest_idx]
-                            cumulative = np.sum(self.withdrawal_projection[:closest_idx+1])
-                            if monthly_withdraw > 0:
-                                lines.append(f"Monthly: ${monthly_withdraw:,.0f}")
-                            lines.append(f"Total Withdrawn: ${cumulative:,.0f}")
+                        if hasattr(self, 'withdrawal_real') and hasattr(self, 'withdrawal_projection'):
+                            monthly_withdraw_real = self.withdrawal_real[closest_idx]
+                            monthly_withdraw_nominal = self.withdrawal_projection[closest_idx]
+                            cumulative_real = np.sum(self.withdrawal_real[:closest_idx+1])
+                            cumulative_nominal = np.sum(self.withdrawal_projection[:closest_idx+1])
+                            if monthly_withdraw_real > 0:
+                                lines.append(f"Monthly (Today's $): ${monthly_withdraw_real:,.0f}")
+                                lines.append(f"Monthly (Nominal): ${monthly_withdraw_nominal:,.0f}")
+                            lines.append(f"Total Withdrawn (Today's $): ${cumulative_real:,.0f}")
+                            lines.append(f"Total Withdrawn (Nominal): ${cumulative_nominal:,.0f}")
 
                 lines.append("─" * 25)
 
