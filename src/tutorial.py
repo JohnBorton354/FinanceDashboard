@@ -241,6 +241,27 @@ class DummyDataManager:
         if poss_id:
             self.created_possession_ids.append(poss_id)
 
+        # Create sample budgets (monthly)
+        budgets = [
+            {"category": "Food", "amount": 600},
+            {"category": "Housing", "amount": 1600},
+            {"category": "Utilities", "amount": 350},
+            {"category": "Transportation", "amount": 200},
+            {"category": "Entertainment", "amount": 150},
+            {"category": "Shopping", "amount": 200},
+            {"category": "Health", "amount": 100},
+            {"category": "Insurance", "amount": 200},
+        ]
+        for budget in budgets:
+            try:
+                self.data_manager.set_budget(
+                    category=budget["category"],
+                    amount=budget["amount"],
+                    period_type='monthly'
+                )
+            except Exception:
+                pass
+
     def clear_dummy_data(self):
         """Remove all dummy data created during the tutorial."""
         # Delete transactions
@@ -556,19 +577,6 @@ class Tutorial:
                 tab_index=6,
                 action="show_csv_preview",
                 button_text="View CSV Format"
-            ),
-            TutorialStep(
-                "You're Ready to Start!",
-                "Congratulations! You've completed the tutorial.\n\n"
-                "Quick tips for getting started:\n"
-                "1. Add your real bank accounts in the Assets tab\n"
-                "2. Enter your actual transactions in the Input tab\n"
-                "3. Set realistic budgets in the Budget tab\n"
-                "4. Check the Forecast tab to plan your financial future\n\n"
-                "The demo data will be cleared when you click 'Finish'.\n"
-                "You'll start fresh with your own data!",
-                tab_index=0,
-                button_text="Finish"
             )
         ]
 
@@ -958,7 +966,7 @@ class Tutorial:
     def _next_step(self):
         """Move to the next step."""
         self.current_step += 1
-        if self.current_step >= len(self.steps):
+        if self.current_step > len(self.steps):
             self._finish_tutorial()
         else:
             self._show_step()
@@ -985,6 +993,8 @@ class Tutorial:
                 self.dialog.destroy()
             except tk.TclError:
                 pass
+
+        self.notebook.select(0)
 
         # Create completion dialog (non-modal)
         completion = tk.Toplevel(self.root)
