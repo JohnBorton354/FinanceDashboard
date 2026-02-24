@@ -1884,3 +1884,15 @@ class DataManager:
         except Exception as e:
             self.logger.error(f"Error deleting budget: {e}")
             return False
+
+    def clear_all_budgets(self) -> bool:
+        self.logger.debug("Entered")
+        """Delete all budgets (used for tutorial cleanup)"""
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('DELETE FROM budgets')
+                return True
+        except Exception as e:
+            self.logger.error(f"Error clearing all budgets: {e}")
+            return False

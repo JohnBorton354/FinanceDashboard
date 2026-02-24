@@ -142,7 +142,7 @@ class FinanceDashboard:
         self.sidebook.select(0)
 
         # Run tutorial for first-time users (only in frozen exe mode with no data)
-        run_tutorial_if_needed(root, self.sidebook, self.data_manager)
+        run_tutorial_if_needed(root, self.sidebook, self.data_manager, dashboard=self)
     
     def refresh_all_tabs(self):
         self.logger.debug("Entered")
