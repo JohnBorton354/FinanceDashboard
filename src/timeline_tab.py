@@ -102,23 +102,24 @@ class TimelineTab:
         self.logger.debug("Entered")
         """Update the period selector options based on view mode and type filter"""
         df = self.transaction_manager.get_transactions_df()
-
+        mode = self.timeline_mode_var.get()
         if df.empty:
             self.timeline_period_var.set("No data")
             return
 
         # Apply type filter to determine available periods
         type_filter = self.timeline_type_var.get()
+        print(type_filter)
         if type_filter != "All":
             df = df[df['type'] == type_filter].copy()
             if df.empty:
+                print("AGAGAGAG")
                 menu = self.timeline_period_menu["menu"]
                 menu.delete(0, "end")
                 self.timeline_period_var.set("No data")
                 self._clear_timeline()
                 return
 
-        mode = self.timeline_mode_var.get()
         self.period_display_to_value = {}
 
         # Get available periods from data

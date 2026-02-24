@@ -159,7 +159,8 @@ class HomeTab:
             "• All investments\n"
             "• All savings accounts\n"
             "• All loans\n"
-            "• All possessions\n\n"
+            "• All possessions\n"
+            "• All budgets\n\n"
             "This cannot be undone. Continue?"):
             return
 

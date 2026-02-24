@@ -595,8 +595,31 @@ class Tutorial:
         self.current_step = 0
         self._update_dialog_content()
 
+    def _get_responsive_size(self, preferred_width, preferred_height, max_width_pct=0.9, max_height_pct=0.85):
+        """Calculate responsive dialog size based on screen dimensions.
+
+        Args:
+            preferred_width: Ideal width for the dialog
+            preferred_height: Ideal height for the dialog
+            max_width_pct: Maximum percentage of screen width to use
+            max_height_pct: Maximum percentage of screen height to use
+
+        Returns:
+            Tuple of (width, height) that fits the screen
+        """
+        screen_width = self.root.winfo_screenwidth()
+        screen_height = self.root.winfo_screenheight()
+
+        max_width = int(screen_width * max_width_pct)
+        max_height = int(screen_height * max_height_pct)
+
+        width = min(preferred_width, max_width)
+        height = min(preferred_height, max_height)
+
+        return width, height
+
     def _center_dialog(self, dialog, width, height):
-        """Center dialog on screen."""
+        """Center dialog on screen with responsive sizing."""
         dialog.update_idletasks()
         screen_width = self.root.winfo_screenwidth()
         screen_height = self.root.winfo_screenheight()
@@ -612,11 +635,12 @@ class Tutorial:
         # Keep on top but allow interaction with main window (non-modal)
         self.dialog.attributes('-topmost', True)
 
-        # Set size and center on screen
-        dialog_width = 520
-        dialog_height = 380
+        # Set responsive size and center on screen
+        preferred_width, preferred_height = 520, 380
+        dialog_width, dialog_height = self._get_responsive_size(preferred_width, preferred_height)
         self._center_dialog(self.dialog, dialog_width, dialog_height)
-        self.dialog.resizable(False, False)
+        self.dialog.minsize(320, 280)  # Minimum usable size
+        self.dialog.resizable(True, True)  # Allow user to resize
 
         # Main frame with padding
         main_frame = ttk.Frame(self.dialog, padding=20)
@@ -686,6 +710,17 @@ class Tutorial:
                 # Refresh the tab
                 if self.dashboard:
                     self.dashboard.refresh_all_tabs()
+
+                    # Tab-specific configurations
+                    if step.tab_index == 2:  # Timeline tab - set to Yearly view
+                        if hasattr(self.dashboard, 'timeline_tab'):
+                            self.dashboard.timeline_tab.timeline_mode_var.set("Yearly")
+                            self.dashboard.timeline_tab._update_timeline_period_selector()
+
+                    elif step.tab_index == 5:  # Input tab - set filter defaults
+                        if hasattr(self.dashboard, 'input_tab'):
+                            self.dashboard.input_tab._set_filter_defaults()
+                            self.dashboard.input_tab.apply_filters()
             except tk.TclError:
                 pass
 
@@ -764,10 +799,11 @@ class Tutorial:
         preview.title("CSV Format Preview")
         preview.attributes('-topmost', True)
 
-        # Size and center
-        width = 700
-        height = 550
+        # Responsive size and center
+        preferred_width, preferred_height = 700, 550
+        width, height = self._get_responsive_size(preferred_width, preferred_height)
         self._center_dialog(preview, width, height)
+        preview.minsize(400, 350)  # Minimum usable size
         preview.resizable(True, True)
 
         # Main frame
@@ -1001,11 +1037,12 @@ class Tutorial:
         completion.title("Tutorial Complete")
         completion.attributes('-topmost', True)
 
-        # Size and center
-        width = 480
-        height = 280
+        # Responsive size and center
+        preferred_width, preferred_height = 480, 280
+        width, height = self._get_responsive_size(preferred_width, preferred_height)
         self._center_dialog(completion, width, height)
-        completion.resizable(False, False)
+        completion.minsize(320, 220)  # Minimum usable size
+        completion.resizable(True, True)
 
         # Content
         frame = ttk.Frame(completion, padding=20)

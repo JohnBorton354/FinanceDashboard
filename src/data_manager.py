@@ -460,6 +460,7 @@ class DataManager:
                 cursor.execute('DELETE FROM savings_accounts')
                 cursor.execute('DELETE FROM loans')
                 cursor.execute('DELETE FROM possessions')
+                cursor.execute('DELETE FROM budgets')
             return True
         except Exception as e:
             self.logger.error(f"Error deleting all data: {e}")
