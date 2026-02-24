@@ -262,6 +262,49 @@ class DummyDataManager:
             except Exception:
                 pass
 
+        # Create contribution/payment history for assets
+        # Investment contributions (401k - monthly $500 contributions for past 6 months)
+        for months_ago in range(1, 7):
+            contrib_date = (today - timedelta(days=months_ago * 30)).strftime("%Y-%m-%d")
+            tx_id = self.data_manager.add_transaction(
+                description="401(k) Retirement",
+                amount=500,
+                type="Contribution",
+                category="401(k) Retirement",
+                date=contrib_date,
+                notes="Monthly 401(k) contribution"
+            )
+            if tx_id:
+                self.created_transaction_ids.append(tx_id)
+
+        # Savings deposits (Emergency Fund - monthly $200 deposits for past 6 months)
+        for months_ago in range(1, 7):
+            deposit_date = (today - timedelta(days=months_ago * 30 + 2)).strftime("%Y-%m-%d")
+            tx_id = self.data_manager.add_transaction(
+                description="Emergency Fund",
+                amount=200,
+                type="Contribution",
+                category="Emergency Fund",
+                date=deposit_date,
+                notes="Monthly savings deposit"
+            )
+            if tx_id:
+                self.created_transaction_ids.append(tx_id)
+
+        # Loan payments (Car Loan - monthly $450 payments for past 6 months)
+        for months_ago in range(1, 7):
+            payment_date = (today - timedelta(days=months_ago * 30 + 5)).strftime("%Y-%m-%d")
+            tx_id = self.data_manager.add_transaction(
+                description="Car Loan",
+                amount=450,
+                type="Contribution",
+                category="Car Loan",
+                date=payment_date,
+                notes="Monthly car loan payment"
+            )
+            if tx_id:
+                self.created_transaction_ids.append(tx_id)
+
     def clear_dummy_data(self):
         """Remove all dummy data created during the tutorial."""
         # Delete transactions
@@ -327,14 +370,18 @@ class DummyDataManager:
 
         try:
             with open(filepath, 'w', newline='', encoding='utf-8') as file:
-                # Transactions
-                file.write("# SECTION: TRANSACTIONS\n")
+                # Get all transactions
                 tx_df = self.data_manager.get_transactions_df()
+                contrib_fields = ['date', 'amount', 'notes']
+
+                # Transactions (Income/Expense only)
+                file.write("# SECTION: TRANSACTIONS\n")
                 if tx_df is not None and not tx_df.empty:
                     tx_fields = ['date', 'description', 'amount', 'type', 'category']
                     writer = csv.DictWriter(file, fieldnames=tx_fields)
                     writer.writeheader()
-                    for _, tx in tx_df.iterrows():
+                    regular_tx = tx_df[tx_df['type'].isin(['Income', 'Expense'])]
+                    for _, tx in regular_tx.iterrows():
                         writer.writerow({k: tx.get(k, '') for k in tx_fields})
 
                 # Investments
@@ -348,6 +395,23 @@ class DummyDataManager:
                     for _, inv in inv_df.iterrows():
                         writer.writerow({k: inv.get(k, '') for k in inv_fields})
 
+                    # Investment contribution history
+                    file.write("\n# INVESTMENT_CONTRIBUTIONS\n")
+                    writer = csv.DictWriter(file, fieldnames=['asset_name'] + contrib_fields)
+                    writer.writeheader()
+                    if tx_df is not None and not tx_df.empty:
+                        for _, inv in inv_df.iterrows():
+                            inv_name = inv.get('name', '')
+                            inv_contribs = tx_df[(tx_df['type'] == 'Contribution') &
+                                                 (tx_df['category'] == inv_name)]
+                            for _, contrib in inv_contribs.iterrows():
+                                writer.writerow({
+                                    'asset_name': inv_name,
+                                    'date': contrib.get('date', ''),
+                                    'amount': contrib.get('amount', ''),
+                                    'notes': contrib.get('notes', '')
+                                })
+
                 # Savings
                 file.write("\n# SECTION: SAVINGS_ACCOUNTS\n")
                 sav_df = self.data_manager.get_savings_accounts_df()
@@ -358,6 +422,23 @@ class DummyDataManager:
                     writer.writeheader()
                     for _, sav in sav_df.iterrows():
                         writer.writerow({k: sav.get(k, '') for k in sav_fields})
+
+                    # Savings deposit history
+                    file.write("\n# SAVINGS_DEPOSITS\n")
+                    writer = csv.DictWriter(file, fieldnames=['asset_name'] + contrib_fields)
+                    writer.writeheader()
+                    if tx_df is not None and not tx_df.empty:
+                        for _, sav in sav_df.iterrows():
+                            sav_name = sav.get('name', '')
+                            sav_deposits = tx_df[(tx_df['type'] == 'Contribution') &
+                                                 (tx_df['category'] == sav_name)]
+                            for _, deposit in sav_deposits.iterrows():
+                                writer.writerow({
+                                    'asset_name': sav_name,
+                                    'date': deposit.get('date', ''),
+                                    'amount': deposit.get('amount', ''),
+                                    'notes': deposit.get('notes', '')
+                                })
 
                 # Loans
                 file.write("\n# SECTION: LOANS\n")
@@ -370,6 +451,23 @@ class DummyDataManager:
                     writer.writeheader()
                     for _, loan in loan_df.iterrows():
                         writer.writerow({k: loan.get(k, '') for k in loan_fields})
+
+                    # Loan payment history
+                    file.write("\n# LOAN_PAYMENTS\n")
+                    writer = csv.DictWriter(file, fieldnames=['asset_name'] + contrib_fields)
+                    writer.writeheader()
+                    if tx_df is not None and not tx_df.empty:
+                        for _, loan in loan_df.iterrows():
+                            loan_name = loan.get('name', '')
+                            loan_payments = tx_df[(tx_df['type'] == 'Contribution') &
+                                                  (tx_df['category'] == loan_name)]
+                            for _, payment in loan_payments.iterrows():
+                                writer.writerow({
+                                    'asset_name': loan_name,
+                                    'date': payment.get('date', ''),
+                                    'amount': payment.get('amount', ''),
+                                    'notes': payment.get('notes', '')
+                                })
 
                 # Possessions
                 file.write("\n# SECTION: POSSESSIONS\n")
