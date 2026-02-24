@@ -48,16 +48,20 @@ def save_settings(settings: dict):
         pass
 
 
-def should_show_tutorial(data_manager) -> bool:
+def should_show_tutorial(data_manager, force_check: bool = False) -> bool:
     """Check if tutorial should be shown.
 
     Returns True if:
-    - Running as frozen executable
+    - Running as frozen executable (or force_check is True)
     - User hasn't disabled the tutorial
     - Database has no data (first time user)
+
+    Args:
+        data_manager: The DataManager instance
+        force_check: If True, skip the frozen executable check (for testing)
     """
-    # Only show in frozen (exe) mode
-    if not getattr(sys, 'frozen', False):
+    # Only show in frozen (exe) mode, unless force_check is True
+    if not force_check and not getattr(sys, 'frozen', False):
         return False
 
     # Check if user has disabled the tutorial
@@ -66,6 +70,7 @@ def should_show_tutorial(data_manager) -> bool:
         return False
 
     # Check if database has any data
+    # If database is new or there's an error, show the tutorial
     try:
         transactions = data_manager.get_transactions_df()
         investments = data_manager.get_investments_df()
@@ -83,7 +88,8 @@ def should_show_tutorial(data_manager) -> bool:
 
         return not has_data
     except Exception:
-        return False
+        # If there's an error (e.g., database not ready), show tutorial
+        return True
 
 
 class DummyDataManager:
@@ -101,32 +107,70 @@ class DummyDataManager:
         """Create sample data for the tutorial demonstration."""
         today = datetime.now()
 
-        # Create sample transactions (last 3 months)
+        # Create sample transactions (last 3 months with realistic variety)
         transactions = [
-            # Income
+            # Current month - Income
             {"description": "Monthly Salary", "amount": 5000, "type": "Income",
              "category": "Salary", "days_ago": 5},
-            {"description": "Monthly Salary", "amount": 5000, "type": "Income",
-             "category": "Salary", "days_ago": 35},
-            {"description": "Freelance Work", "amount": 800, "type": "Income",
-             "category": "Side Income", "days_ago": 15},
-            # Expenses
+            {"description": "Freelance Web Design", "amount": 800, "type": "Income",
+             "category": "Side Income", "days_ago": 8},
+            # Current month - Expenses
             {"description": "Rent Payment", "amount": 1500, "type": "Expense",
-             "category": "Housing", "days_ago": 3},
-            {"description": "Grocery Shopping", "amount": 320, "type": "Expense",
+             "category": "Housing", "days_ago": 1},
+            {"description": "Grocery Store - Weekly", "amount": 145.50, "type": "Expense",
              "category": "Food", "days_ago": 2},
-            {"description": "Electric Bill", "amount": 120, "type": "Expense",
+            {"description": "Gas Station", "amount": 52.00, "type": "Expense",
+             "category": "Transportation", "days_ago": 3},
+            {"description": "Coffee Shop", "amount": 12.50, "type": "Expense",
+             "category": "Food", "days_ago": 4},
+            {"description": "Electric Bill", "amount": 125.00, "type": "Expense",
              "category": "Utilities", "days_ago": 7},
-            {"description": "Gas Station", "amount": 55, "type": "Expense",
-             "category": "Transportation", "days_ago": 4},
             {"description": "Netflix Subscription", "amount": 15.99, "type": "Expense",
              "category": "Entertainment", "days_ago": 10},
-            {"description": "Restaurant Dinner", "amount": 85, "type": "Expense",
-             "category": "Food", "days_ago": 6},
+            {"description": "Gym Membership", "amount": 45.00, "type": "Expense",
+             "category": "Health", "days_ago": 12},
+            {"description": "Restaurant - Date Night", "amount": 95.00, "type": "Expense",
+             "category": "Food", "days_ago": 14},
+
+            # Last month - Income
+            {"description": "Monthly Salary", "amount": 5000, "type": "Income",
+             "category": "Salary", "days_ago": 35},
+            {"description": "Dividend Payment", "amount": 125.00, "type": "Income",
+             "category": "Investment", "days_ago": 38},
+            # Last month - Expenses
+            {"description": "Rent Payment", "amount": 1500, "type": "Expense",
+             "category": "Housing", "days_ago": 32},
+            {"description": "Grocery Store - Weekly", "amount": 162.30, "type": "Expense",
+             "category": "Food", "days_ago": 33},
             {"description": "Internet Bill", "amount": 79.99, "type": "Expense",
-             "category": "Utilities", "days_ago": 12},
-            {"description": "Clothing Purchase", "amount": 150, "type": "Expense",
-             "category": "Shopping", "days_ago": 20},
+             "category": "Utilities", "days_ago": 36},
+            {"description": "Gas Station", "amount": 48.50, "type": "Expense",
+             "category": "Transportation", "days_ago": 40},
+            {"description": "Phone Bill", "amount": 85.00, "type": "Expense",
+             "category": "Utilities", "days_ago": 42},
+            {"description": "Clothing - New Shoes", "amount": 120.00, "type": "Expense",
+             "category": "Shopping", "days_ago": 45},
+            {"description": "Doctor Visit Copay", "amount": 30.00, "type": "Expense",
+             "category": "Health", "days_ago": 48},
+
+            # Two months ago - Income
+            {"description": "Monthly Salary", "amount": 5000, "type": "Income",
+             "category": "Salary", "days_ago": 65},
+            {"description": "Tax Refund", "amount": 1200, "type": "Income",
+             "category": "Other Income", "days_ago": 70},
+            # Two months ago - Expenses
+            {"description": "Rent Payment", "amount": 1500, "type": "Expense",
+             "category": "Housing", "days_ago": 62},
+            {"description": "Grocery Store - Weekly", "amount": 138.75, "type": "Expense",
+             "category": "Food", "days_ago": 63},
+            {"description": "Car Insurance - Quarterly", "amount": 450.00, "type": "Expense",
+             "category": "Insurance", "days_ago": 68},
+            {"description": "Electric Bill", "amount": 110.00, "type": "Expense",
+             "category": "Utilities", "days_ago": 72},
+            {"description": "Amazon Purchase", "amount": 67.50, "type": "Expense",
+             "category": "Shopping", "days_ago": 75},
+            {"description": "Spotify Premium", "amount": 10.99, "type": "Expense",
+             "category": "Entertainment", "days_ago": 78},
         ]
 
         for tx in transactions:
@@ -149,11 +193,12 @@ class DummyDataManager:
             current_value=18500,
             return_rate=7.5,
             acquisition_date=(today - timedelta(days=365)).strftime("%Y-%m-%d"),
-            notes="Demo retirement account",
-            monthly_contribution=500
+            notes="Demo retirement account"
         )
         if inv_id:
             self.created_investment_ids.append(inv_id)
+            # Update with monthly contribution
+            self.data_manager.update_investment(inv_id, monthly_contribution=500)
 
         # Create sample savings account
         sav_id = self.data_manager.add_savings_account(
@@ -163,11 +208,12 @@ class DummyDataManager:
             interest_rate=4.5,
             account_type="High-Yield Savings",
             opened_date=(today - timedelta(days=180)).strftime("%Y-%m-%d"),
-            notes="Demo emergency fund",
-            monthly_contribution=200
+            notes="Demo emergency fund"
         )
         if sav_id:
             self.created_savings_ids.append(sav_id)
+            # Update with monthly contribution
+            self.data_manager.update_savings_account(sav_id, monthly_contribution=200)
 
         # Create sample loan
         loan_id = self.data_manager.add_loan(
@@ -296,28 +342,18 @@ class Tutorial:
                 tab_index=0
             ),
             TutorialStep(
-                "Budget Tab - Set Your First Budget",
+                "Budget Tab - Track Your Spending",
                 "The Budget tab helps you manage your monthly spending.\n\n"
-                "Let's set up a budget now! When you click 'Set Budget', "
-                "the budget configuration dialog will open.\n\n"
-                "Try entering some budget amounts for different categories. "
-                "For example:\n"
+                "To set a budget, click the 'Set Budget' button at the top.\n"
+                "You can set limits for each category like:\n"
                 "- Food: $500\n"
                 "- Entertainment: $200\n"
                 "- Transportation: $300\n\n"
-                "After you save your budget, the tutorial will continue.",
-                tab_index=1,
-                action="open_budget_dialog",
-                button_text="Set Budget"
-            ),
-            TutorialStep(
-                "Budget Tracking",
-                "Excellent! Your budget is now set up.\n\n"
-                "Notice how the Budget tab shows:\n"
-                "- Color-coded months (green = on track, yellow = warning, red = over budget)\n"
+                "The tab shows:\n"
+                "- Color-coded months (green = on track, yellow = warning, red = over)\n"
                 "- Budget vs Actual comparison table\n"
                 "- Visual chart of your spending\n\n"
-                "You can switch between Monthly and Yearly views using the buttons at the top.",
+                "Switch between Monthly and Yearly views using the buttons at the top.",
                 tab_index=1
             ),
             TutorialStep(
@@ -368,8 +404,11 @@ class Tutorial:
                 "- Restore from backup files\n"
                 "- Map columns to the correct fields\n"
                 "- Handle duplicates automatically\n\n"
-                "Great for migrating from other apps or spreadsheets!",
-                tab_index=6
+                "Click 'View CSV Format' to see how your exported data looks "
+                "and find a template.csv you can fill out.",
+                tab_index=6,
+                action="show_csv_preview",
+                button_text="View CSV Format"
             ),
             TutorialStep(
                 "You're Ready to Start!",
@@ -545,8 +584,142 @@ class Tutorial:
             else:
                 # If no budget tab available, just continue
                 self._next_step()
+        elif step.action == "show_csv_preview":
+            # Show CSV format preview dialog
+            self._show_csv_preview_dialog()
         else:
             self._next_step()
+
+    def _show_csv_preview_dialog(self):
+        """Show a dialog with CSV format preview and template info."""
+        # Close tutorial dialog temporarily
+        if self.dialog:
+            self.dialog.destroy()
+            self.dialog = None
+
+        # Create CSV preview dialog
+        preview = tk.Toplevel(self.root)
+        preview.title("CSV Format Preview")
+        preview.transient(self.root)
+        preview.attributes('-topmost', True)
+
+        # Size and center
+        width = 700
+        height = 550
+        self._center_dialog(preview, width, height)
+        preview.resizable(True, True)
+        preview.grab_set()
+
+        # Main frame
+        main_frame = ttk.Frame(preview, padding=15)
+        main_frame.pack(fill='both', expand=True)
+
+        # Title
+        ttk.Label(main_frame, text="CSV Export/Import Format",
+                 font=("Segoe UI", 12, "bold")).pack(anchor='w', pady=(0, 10))
+
+        # Notebook for different sections
+        notebook = ttk.Notebook(main_frame)
+        notebook.pack(fill='both', expand=True, pady=(0, 10))
+
+        # Generate CSV preview from dummy data
+        csv_sections = self._generate_csv_preview()
+
+        for section_name, csv_content in csv_sections.items():
+            frame = ttk.Frame(notebook, padding=10)
+            notebook.add(frame, text=section_name)
+
+            # Text widget with scrollbar
+            text_frame = ttk.Frame(frame)
+            text_frame.pack(fill='both', expand=True)
+
+            text = tk.Text(text_frame, wrap='none', font=("Consolas", 9),
+                          bg='#1e1e1e', fg='#d4d4d4', height=15)
+            text.pack(side='left', fill='both', expand=True)
+
+            scrollbar_y = ttk.Scrollbar(text_frame, orient='vertical', command=text.yview)
+            scrollbar_y.pack(side='right', fill='y')
+            text.config(yscrollcommand=scrollbar_y.set)
+
+            scrollbar_x = ttk.Scrollbar(frame, orient='horizontal', command=text.xview)
+            scrollbar_x.pack(fill='x')
+            text.config(xscrollcommand=scrollbar_x.set)
+
+            text.insert('1.0', csv_content)
+            text.config(state='disabled')
+
+        # Info label
+        info_frame = ttk.Frame(main_frame)
+        info_frame.pack(fill='x', pady=(10, 0))
+
+        ttk.Label(info_frame,
+                 text="A template.csv file is included in the application folder.\n"
+                      "You can fill it out and import it to quickly add your data.",
+                 font=("Segoe UI", 9), foreground="#a8dadc").pack(anchor='w')
+
+        # Close button
+        def on_close():
+            preview.destroy()
+            self._next_step()
+
+        ttk.Button(main_frame, text="Continue Tutorial",
+                  command=on_close).pack(pady=(10, 0))
+
+        preview.protocol("WM_DELETE_WINDOW", on_close)
+        preview.focus_set()
+
+    def _generate_csv_preview(self):
+        """Generate CSV preview strings from the dummy data."""
+        sections = {}
+
+        # Transactions section
+        transactions_csv = "# SECTION: TRANSACTIONS\n"
+        transactions_csv += "date,description,amount,type,category\n"
+        tx_df = self.data_manager.get_transactions_df()
+        if tx_df is not None and not tx_df.empty:
+            for _, tx in tx_df.head(5).iterrows():
+                transactions_csv += f"{tx.get('date', '')},{tx.get('description', '')},{tx.get('amount', 0)},{tx.get('type', '')},{tx.get('category', '')}\n"
+            if len(tx_df) > 5:
+                transactions_csv += f"... ({len(tx_df) - 5} more rows)\n"
+        sections['Transactions'] = transactions_csv
+
+        # Investments section
+        investments_csv = "# SECTION: INVESTMENTS\n"
+        investments_csv += "name,type,initial_investment,current_value,return_rate,monthly_contribution,acquisition_date,notes\n"
+        inv_df = self.data_manager.get_investments_df()
+        if inv_df is not None and not inv_df.empty:
+            for _, inv in inv_df.iterrows():
+                investments_csv += f"{inv.get('name', '')},{inv.get('type', '')},{inv.get('initial_investment', 0)},{inv.get('current_value', 0)},{inv.get('return_rate', 0)},{inv.get('monthly_contribution', 0)},{inv.get('acquisition_date', '')},{inv.get('notes', '')}\n"
+        sections['Investments'] = investments_csv
+
+        # Savings section
+        savings_csv = "# SECTION: SAVINGS_ACCOUNTS\n"
+        savings_csv += "name,bank,balance,interest_rate,monthly_contribution,account_type,opened_date,notes\n"
+        sav_df = self.data_manager.get_savings_accounts_df()
+        if sav_df is not None and not sav_df.empty:
+            for _, sav in sav_df.iterrows():
+                savings_csv += f"{sav.get('name', '')},{sav.get('bank', '')},{sav.get('balance', 0)},{sav.get('interest_rate', 0)},{sav.get('monthly_contribution', 0)},{sav.get('account_type', '')},{sav.get('opened_date', '')},{sav.get('notes', '')}\n"
+        sections['Savings'] = savings_csv
+
+        # Loans section
+        loans_csv = "# SECTION: LOANS\n"
+        loans_csv += "name,type,original_amount,remaining_balance,interest_rate,monthly_payment,monthly_contribution,origination_date,notes\n"
+        loan_df = self.data_manager.get_loans_df()
+        if loan_df is not None and not loan_df.empty:
+            for _, loan in loan_df.iterrows():
+                loans_csv += f"{loan.get('name', '')},{loan.get('type', '')},{loan.get('original_amount', 0)},{loan.get('remaining_balance', 0)},{loan.get('interest_rate', 0)},{loan.get('monthly_payment', 0)},{loan.get('monthly_contribution', 0)},{loan.get('origination_date', '')},{loan.get('notes', '')}\n"
+        sections['Loans'] = loans_csv
+
+        # Possessions section
+        possessions_csv = "# SECTION: POSSESSIONS\n"
+        possessions_csv += "name,category,purchase_date,purchase_price,current_value,notes\n"
+        poss_df = self.data_manager.get_possessions_df()
+        if poss_df is not None and not poss_df.empty:
+            for _, poss in poss_df.iterrows():
+                possessions_csv += f"{poss.get('name', '')},{poss.get('category', '')},{poss.get('purchase_date', '')},{poss.get('purchase_price', 0)},{poss.get('current_value', 0)},{poss.get('notes', '')}\n"
+        sections['Possessions'] = possessions_csv
+
+        return sections
 
     def _wait_for_budget_dialog(self):
         """Wait for the budget dialog to close before continuing."""
@@ -666,7 +839,8 @@ class Tutorial:
 
 
 def run_tutorial_if_needed(root: tk.Tk, notebook: ttk.Notebook,
-                          data_manager, dashboard=None, on_complete: Callable = None):
+                          data_manager, dashboard=None, on_complete: Callable = None,
+                          force_check: bool = False):
     """Run the tutorial if conditions are met.
 
     Args:
@@ -675,8 +849,13 @@ def run_tutorial_if_needed(root: tk.Tk, notebook: ttk.Notebook,
         data_manager: The DataManager instance
         dashboard: The FinanceDashboard instance (for tab access)
         on_complete: Optional callback when tutorial is finished
+        force_check: If True, run tutorial even in development mode (for testing)
     """
-    if should_show_tutorial(data_manager):
+    # Check for environment variable to force tutorial (for testing)
+    if os.environ.get('FINANCE_DASHBOARD_TUTORIAL', '').lower() == 'true':
+        force_check = True
+
+    if should_show_tutorial(data_manager, force_check=force_check):
         # Delay slightly to ensure UI is fully rendered
         root.after(500, lambda: Tutorial(root, notebook, data_manager, dashboard, on_complete).start())
         return True
