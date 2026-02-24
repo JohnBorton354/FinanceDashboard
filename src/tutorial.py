@@ -291,6 +291,144 @@ class DummyDataManager:
         self.created_loan_ids = []
         self.created_possession_ids = []
 
+    def export_dummy_data(self) -> str:
+        """Export the current dummy data to a CSV file and return the path."""
+        from tkinter import filedialog
+        import csv
+
+        # Get save location
+        if getattr(sys, 'frozen', False):
+            initial_dir = os.path.dirname(sys.executable)
+        else:
+            initial_dir = os.getcwd()
+
+        filepath = os.path.join(initial_dir, "tutorial_sample_data.csv")
+
+        try:
+            with open(filepath, 'w', newline='', encoding='utf-8') as file:
+                # Transactions
+                file.write("# SECTION: TRANSACTIONS\n")
+                tx_df = self.data_manager.get_transactions_df()
+                if tx_df is not None and not tx_df.empty:
+                    tx_fields = ['date', 'description', 'amount', 'type', 'category']
+                    writer = csv.DictWriter(file, fieldnames=tx_fields)
+                    writer.writeheader()
+                    for _, tx in tx_df.iterrows():
+                        writer.writerow({k: tx.get(k, '') for k in tx_fields})
+
+                # Investments
+                file.write("\n# SECTION: INVESTMENTS\n")
+                inv_df = self.data_manager.get_investments_df()
+                if inv_df is not None and not inv_df.empty:
+                    inv_fields = ['name', 'type', 'initial_investment', 'current_value',
+                                 'return_rate', 'monthly_contribution', 'acquisition_date', 'notes']
+                    writer = csv.DictWriter(file, fieldnames=inv_fields)
+                    writer.writeheader()
+                    for _, inv in inv_df.iterrows():
+                        writer.writerow({k: inv.get(k, '') for k in inv_fields})
+
+                # Savings
+                file.write("\n# SECTION: SAVINGS_ACCOUNTS\n")
+                sav_df = self.data_manager.get_savings_accounts_df()
+                if sav_df is not None and not sav_df.empty:
+                    sav_fields = ['name', 'bank', 'balance', 'interest_rate',
+                                 'monthly_contribution', 'account_type', 'opened_date', 'notes']
+                    writer = csv.DictWriter(file, fieldnames=sav_fields)
+                    writer.writeheader()
+                    for _, sav in sav_df.iterrows():
+                        writer.writerow({k: sav.get(k, '') for k in sav_fields})
+
+                # Loans
+                file.write("\n# SECTION: LOANS\n")
+                loan_df = self.data_manager.get_loans_df()
+                if loan_df is not None and not loan_df.empty:
+                    loan_fields = ['name', 'type', 'original_amount', 'remaining_balance',
+                                  'interest_rate', 'monthly_payment', 'monthly_contribution',
+                                  'origination_date', 'notes']
+                    writer = csv.DictWriter(file, fieldnames=loan_fields)
+                    writer.writeheader()
+                    for _, loan in loan_df.iterrows():
+                        writer.writerow({k: loan.get(k, '') for k in loan_fields})
+
+                # Possessions
+                file.write("\n# SECTION: POSSESSIONS\n")
+                poss_df = self.data_manager.get_possessions_df()
+                if poss_df is not None and not poss_df.empty:
+                    poss_fields = ['name', 'category', 'purchase_date', 'purchase_price',
+                                  'current_value', 'notes']
+                    writer = csv.DictWriter(file, fieldnames=poss_fields)
+                    writer.writeheader()
+                    for _, poss in poss_df.iterrows():
+                        writer.writerow({k: poss.get(k, '') for k in poss_fields})
+
+            return filepath
+        except Exception:
+            return None
+
+    def hard_clear_all_data(self):
+        """Hard clear ALL data from the database (not just tracked dummy data)."""
+        try:
+            # Clear all transactions
+            tx_df = self.data_manager.get_transactions_df()
+            if tx_df is not None and not tx_df.empty:
+                for _, tx in tx_df.iterrows():
+                    try:
+                        self.data_manager.delete_transaction(tx['id'])
+                    except Exception:
+                        pass
+
+            # Clear all investments
+            inv_df = self.data_manager.get_investments_df()
+            if inv_df is not None and not inv_df.empty:
+                for _, inv in inv_df.iterrows():
+                    try:
+                        self.data_manager.delete_investment(inv['id'])
+                    except Exception:
+                        pass
+
+            # Clear all savings accounts
+            sav_df = self.data_manager.get_savings_accounts_df()
+            if sav_df is not None and not sav_df.empty:
+                for _, sav in sav_df.iterrows():
+                    try:
+                        self.data_manager.delete_savings_account(sav['id'])
+                    except Exception:
+                        pass
+
+            # Clear all loans
+            loan_df = self.data_manager.get_loans_df()
+            if loan_df is not None and not loan_df.empty:
+                for _, loan in loan_df.iterrows():
+                    try:
+                        self.data_manager.delete_loan(loan['id'])
+                    except Exception:
+                        pass
+
+            # Clear all possessions
+            poss_df = self.data_manager.get_possessions_df()
+            if poss_df is not None and not poss_df.empty:
+                for _, poss in poss_df.iterrows():
+                    try:
+                        self.data_manager.delete_possession(poss['id'])
+                    except Exception:
+                        pass
+
+            # Clear all budgets
+            try:
+                self.data_manager.clear_all_budgets()
+            except Exception:
+                pass
+
+            # Clear the tracking lists
+            self.created_transaction_ids = []
+            self.created_investment_ids = []
+            self.created_savings_ids = []
+            self.created_loan_ids = []
+            self.created_possession_ids = []
+
+        except Exception:
+            pass
+
 
 class TutorialStep:
     """Represents a single step in the tutorial."""
@@ -319,6 +457,14 @@ class Tutorial:
         self.dummy_data_manager = DummyDataManager(data_manager)
         self.budget_dialog_waiting = False
 
+        # UI elements for reusable dialog
+        self.progress_label = None
+        self.progress_bar = None
+        self.title_label = None
+        self.desc_text = None
+        self.back_btn = None
+        self.next_btn = None
+
         # Define tutorial steps
         self.steps: List[TutorialStep] = [
             TutorialStep(
@@ -327,6 +473,7 @@ class Tutorial:
                 "and help you get started.\n\n"
                 "We've created some sample data so you can see how everything works. "
                 "This demo data will be cleared when the tutorial ends.\n\n"
+                "Feel free to interact with the app while this tutorial is open!\n\n"
                 "Click 'Begin Tour' to start exploring!",
                 tab_index=0,
                 button_text="Begin Tour"
@@ -434,8 +581,11 @@ class Tutorial:
         if self.dashboard:
             self.dashboard.refresh_all_tabs()
 
+        # Create the dialog once
+        self._create_dialog()
+
         self.current_step = 0
-        self._show_step()
+        self._update_dialog_content()
 
     def _center_dialog(self, dialog, width, height):
         """Center dialog on screen."""
@@ -446,8 +596,75 @@ class Tutorial:
         y = (screen_height - height) // 2
         dialog.geometry(f"{width}x{height}+{x}+{y}")
 
-    def _show_step(self):
-        """Display the current tutorial step."""
+    def _create_dialog(self):
+        """Create the tutorial dialog once (reused for all steps)."""
+        self.dialog = tk.Toplevel(self.root)
+        self.dialog.title("Tutorial")
+
+        # Keep on top but allow interaction with main window (non-modal)
+        self.dialog.attributes('-topmost', True)
+
+        # Set size and center on screen
+        dialog_width = 520
+        dialog_height = 380
+        self._center_dialog(self.dialog, dialog_width, dialog_height)
+        self.dialog.resizable(False, False)
+
+        # Main frame with padding
+        main_frame = ttk.Frame(self.dialog, padding=20)
+        main_frame.pack(fill='both', expand=True)
+
+        # Progress indicator
+        progress_frame = ttk.Frame(main_frame)
+        progress_frame.pack(fill='x', pady=(0, 10))
+
+        self.progress_label = ttk.Label(progress_frame, text="", font=("Segoe UI", 9))
+        self.progress_label.pack(side='left')
+
+        # Progress bar
+        self.progress_bar = ttk.Progressbar(progress_frame, length=200, mode='determinate')
+        self.progress_bar.pack(side='right')
+
+        # Title
+        self.title_label = ttk.Label(main_frame, text="",
+                                    font=("Segoe UI", 14, "bold"),
+                                    foreground="#00d4ff")
+        self.title_label.pack(fill='x', pady=(0, 15))
+
+        # Description (scrollable if needed)
+        desc_frame = ttk.Frame(main_frame)
+        desc_frame.pack(fill='both', expand=True, pady=(0, 15))
+
+        self.desc_text = tk.Text(desc_frame, wrap='word', height=10, width=55,
+                                font=("Segoe UI", 10), relief='flat',
+                                bg='#2b3e50', fg='#e0e1dd',
+                                padx=10, pady=10)
+        self.desc_text.pack(fill='both', expand=True)
+
+        # Button frame
+        button_frame = ttk.Frame(main_frame)
+        button_frame.pack(fill='x', pady=(10, 0))
+
+        # Skip button (left side)
+        skip_btn = ttk.Button(button_frame, text="Skip Tutorial",
+                             command=self._skip_tutorial)
+        skip_btn.pack(side='left')
+
+        # Navigation buttons (right side)
+        self.nav_frame = ttk.Frame(button_frame)
+        self.nav_frame.pack(side='right')
+
+        # Back button
+        self.back_btn = ttk.Button(self.nav_frame, text="Back", command=self._prev_step)
+
+        # Next/Action button
+        self.next_btn = ttk.Button(self.nav_frame, text="Next")
+
+        # Handle window close
+        self.dialog.protocol("WM_DELETE_WINDOW", self._skip_tutorial)
+
+    def _update_dialog_content(self):
+        """Update the dialog content for the current step."""
         if self.current_step >= len(self.steps):
             self._finish_tutorial()
             return
@@ -467,100 +684,37 @@ class Tutorial:
         # Update the root to ensure tab is displayed
         self.root.update_idletasks()
 
-        # Create or update the tutorial dialog
-        self._show_dialog(step)
-
-    def _show_dialog(self, step: TutorialStep):
-        """Show the tutorial dialog for a step."""
-        # Destroy existing dialog
-        if self.dialog:
-            try:
-                self.dialog.destroy()
-            except tk.TclError:
-                pass
-
-        # Create new dialog
-        self.dialog = tk.Toplevel(self.root)
+        # Update progress
         self.dialog.title(f"Tutorial - Step {self.current_step + 1} of {len(self.steps)}")
-        self.dialog.transient(self.root)
+        self.progress_label.config(text=f"Step {self.current_step + 1} of {len(self.steps)}")
+        self.progress_bar.config(value=(self.current_step + 1) / len(self.steps) * 100)
 
-        # Make it modal and always on top
-        self.dialog.attributes('-topmost', True)
+        # Update title
+        self.title_label.config(text=step.title)
 
-        # Set size and center on screen
-        dialog_width = 520
-        dialog_height = 380
-        self._center_dialog(self.dialog, dialog_width, dialog_height)
-        self.dialog.resizable(False, False)
+        # Update description
+        self.desc_text.config(state='normal')
+        self.desc_text.delete('1.0', 'end')
+        self.desc_text.insert('1.0', step.description)
+        self.desc_text.config(state='disabled')
 
-        # Grab focus after positioning
-        self.dialog.grab_set()
+        # Update navigation buttons
+        # Clear and rebuild nav buttons
+        self.back_btn.pack_forget()
+        self.next_btn.pack_forget()
 
-        # Main frame with padding
-        main_frame = ttk.Frame(self.dialog, padding=20)
-        main_frame.pack(fill='both', expand=True)
-
-        # Progress indicator
-        progress_frame = ttk.Frame(main_frame)
-        progress_frame.pack(fill='x', pady=(0, 10))
-
-        progress_text = f"Step {self.current_step + 1} of {len(self.steps)}"
-        ttk.Label(progress_frame, text=progress_text,
-                 font=("Segoe UI", 9)).pack(side='left')
-
-        # Progress bar
-        progress = ttk.Progressbar(progress_frame, length=200, mode='determinate',
-                                  value=(self.current_step + 1) / len(self.steps) * 100)
-        progress.pack(side='right')
-
-        # Title
-        title_label = ttk.Label(main_frame, text=step.title,
-                               font=("Segoe UI", 14, "bold"),
-                               foreground="#00d4ff")
-        title_label.pack(fill='x', pady=(0, 15))
-
-        # Description (scrollable if needed)
-        desc_frame = ttk.Frame(main_frame)
-        desc_frame.pack(fill='both', expand=True, pady=(0, 15))
-
-        desc_text = tk.Text(desc_frame, wrap='word', height=10, width=55,
-                           font=("Segoe UI", 10), relief='flat',
-                           bg='#2b3e50', fg='#e0e1dd',
-                           padx=10, pady=10)
-        desc_text.insert('1.0', step.description)
-        desc_text.config(state='disabled')
-        desc_text.pack(fill='both', expand=True)
-
-        # Button frame
-        button_frame = ttk.Frame(main_frame)
-        button_frame.pack(fill='x', pady=(10, 0))
-
-        # Skip button (left side)
-        skip_btn = ttk.Button(button_frame, text="Skip Tutorial",
-                             command=self._skip_tutorial)
-        skip_btn.pack(side='left')
-
-        # Navigation buttons (right side)
-        nav_frame = ttk.Frame(button_frame)
-        nav_frame.pack(side='right')
-
-        # Back button (not on first step)
         if self.current_step > 0:
-            back_btn = ttk.Button(nav_frame, text="Back",
-                                 command=self._prev_step)
-            back_btn.pack(side='left', padx=(0, 5))
+            self.back_btn.pack(side='left', padx=(0, 5))
 
-        # Next/Action button
-        is_last = self.current_step == len(self.steps) - 1
-        next_btn = ttk.Button(nav_frame, text=step.button_text,
-                             command=lambda: self._handle_action(step))
-        next_btn.pack(side='left')
-
-        # Handle window close
-        self.dialog.protocol("WM_DELETE_WINDOW", self._skip_tutorial)
+        self.next_btn.config(text=step.button_text, command=lambda s=step: self._handle_action(s))
+        self.next_btn.pack(side='left')
 
         # Focus the dialog
         self.dialog.focus_set()
+
+    def _show_step(self):
+        """Display the current tutorial step (updates existing dialog)."""
+        self._update_dialog_content()
 
     def _handle_action(self, step: TutorialStep):
         """Handle step action button click."""
@@ -597,10 +751,9 @@ class Tutorial:
             self.dialog.destroy()
             self.dialog = None
 
-        # Create CSV preview dialog
+        # Create CSV preview dialog (non-modal)
         preview = tk.Toplevel(self.root)
         preview.title("CSV Format Preview")
-        preview.transient(self.root)
         preview.attributes('-topmost', True)
 
         # Size and center
@@ -608,7 +761,6 @@ class Tutorial:
         height = 550
         self._center_dialog(preview, width, height)
         preview.resizable(True, True)
-        preview.grab_set()
 
         # Main frame
         main_frame = ttk.Frame(preview, padding=15)
@@ -668,56 +820,109 @@ class Tutorial:
         preview.protocol("WM_DELETE_WINDOW", on_close)
         preview.focus_set()
 
+    def _format_aligned_table(self, headers: List[str], rows: List[List[str]]) -> str:
+        """Format a table with aligned columns."""
+        if not rows:
+            return "  |  ".join(headers) + "\n"
+
+        # Calculate max width for each column
+        all_rows = [headers] + rows
+        col_widths = []
+        for col_idx in range(len(headers)):
+            max_width = max(len(str(row[col_idx])) for row in all_rows if col_idx < len(row))
+            col_widths.append(max_width)
+
+        # Format each row
+        lines = []
+        for row in all_rows:
+            formatted_cols = []
+            for col_idx, value in enumerate(row):
+                if col_idx < len(col_widths):
+                    formatted_cols.append(str(value).ljust(col_widths[col_idx]))
+            lines.append("  |  ".join(formatted_cols))
+
+        return "\n".join(lines) + "\n"
+
     def _generate_csv_preview(self):
-        """Generate CSV preview strings from the dummy data."""
+        """Generate CSV preview strings from the dummy data with aligned columns."""
         sections = {}
 
         # Transactions section
-        transactions_csv = "# SECTION: TRANSACTIONS\n"
-        transactions_csv += "date,description,amount,type,category\n"
         tx_df = self.data_manager.get_transactions_df()
+        tx_headers = ['date', 'description', 'amount', 'type', 'category']
+        tx_rows = []
         if tx_df is not None and not tx_df.empty:
-            for _, tx in tx_df.head(5).iterrows():
-                transactions_csv += f"{tx.get('date', '')},{tx.get('description', '')},{tx.get('amount', 0)},{tx.get('type', '')},{tx.get('category', '')}\n"
-            if len(tx_df) > 5:
-                transactions_csv += f"... ({len(tx_df) - 5} more rows)\n"
-        sections['Transactions'] = transactions_csv
+            for _, tx in tx_df.head(8).iterrows():
+                tx_rows.append([
+                    str(tx.get('date', '')),
+                    str(tx.get('description', ''))[:25],  # Truncate long descriptions
+                    f"${tx.get('amount', 0):,.2f}",
+                    str(tx.get('type', '')),
+                    str(tx.get('category', ''))
+                ])
+            remaining = len(tx_df) - 8
+            if remaining > 0:
+                tx_rows.append([f"... ({remaining} more rows)", "", "", "", ""])
+        sections['Transactions'] = "# SECTION: TRANSACTIONS\n" + self._format_aligned_table(tx_headers, tx_rows)
 
         # Investments section
-        investments_csv = "# SECTION: INVESTMENTS\n"
-        investments_csv += "name,type,initial_investment,current_value,return_rate,monthly_contribution,acquisition_date,notes\n"
         inv_df = self.data_manager.get_investments_df()
+        inv_headers = ['name', 'type', 'current_value', 'return_rate', 'monthly_contrib']
+        inv_rows = []
         if inv_df is not None and not inv_df.empty:
             for _, inv in inv_df.iterrows():
-                investments_csv += f"{inv.get('name', '')},{inv.get('type', '')},{inv.get('initial_investment', 0)},{inv.get('current_value', 0)},{inv.get('return_rate', 0)},{inv.get('monthly_contribution', 0)},{inv.get('acquisition_date', '')},{inv.get('notes', '')}\n"
-        sections['Investments'] = investments_csv
+                inv_rows.append([
+                    str(inv.get('name', '')),
+                    str(inv.get('type', '')),
+                    f"${inv.get('current_value', 0):,.0f}",
+                    f"{inv.get('return_rate', 0):.1f}%",
+                    f"${inv.get('monthly_contribution', 0):,.0f}"
+                ])
+        sections['Investments'] = "# SECTION: INVESTMENTS\n" + self._format_aligned_table(inv_headers, inv_rows)
 
         # Savings section
-        savings_csv = "# SECTION: SAVINGS_ACCOUNTS\n"
-        savings_csv += "name,bank,balance,interest_rate,monthly_contribution,account_type,opened_date,notes\n"
         sav_df = self.data_manager.get_savings_accounts_df()
+        sav_headers = ['name', 'bank', 'balance', 'interest_rate', 'monthly_contrib']
+        sav_rows = []
         if sav_df is not None and not sav_df.empty:
             for _, sav in sav_df.iterrows():
-                savings_csv += f"{sav.get('name', '')},{sav.get('bank', '')},{sav.get('balance', 0)},{sav.get('interest_rate', 0)},{sav.get('monthly_contribution', 0)},{sav.get('account_type', '')},{sav.get('opened_date', '')},{sav.get('notes', '')}\n"
-        sections['Savings'] = savings_csv
+                sav_rows.append([
+                    str(sav.get('name', '')),
+                    str(sav.get('bank', '')),
+                    f"${sav.get('balance', 0):,.0f}",
+                    f"{sav.get('interest_rate', 0):.1f}%",
+                    f"${sav.get('monthly_contribution', 0):,.0f}"
+                ])
+        sections['Savings'] = "# SECTION: SAVINGS_ACCOUNTS\n" + self._format_aligned_table(sav_headers, sav_rows)
 
         # Loans section
-        loans_csv = "# SECTION: LOANS\n"
-        loans_csv += "name,type,original_amount,remaining_balance,interest_rate,monthly_payment,monthly_contribution,origination_date,notes\n"
         loan_df = self.data_manager.get_loans_df()
+        loan_headers = ['name', 'type', 'remaining', 'interest', 'payment']
+        loan_rows = []
         if loan_df is not None and not loan_df.empty:
             for _, loan in loan_df.iterrows():
-                loans_csv += f"{loan.get('name', '')},{loan.get('type', '')},{loan.get('original_amount', 0)},{loan.get('remaining_balance', 0)},{loan.get('interest_rate', 0)},{loan.get('monthly_payment', 0)},{loan.get('monthly_contribution', 0)},{loan.get('origination_date', '')},{loan.get('notes', '')}\n"
-        sections['Loans'] = loans_csv
+                loan_rows.append([
+                    str(loan.get('name', '')),
+                    str(loan.get('type', '')),
+                    f"${loan.get('remaining_balance', 0):,.0f}",
+                    f"{loan.get('interest_rate', 0):.1f}%",
+                    f"${loan.get('monthly_payment', 0):,.0f}"
+                ])
+        sections['Loans'] = "# SECTION: LOANS\n" + self._format_aligned_table(loan_headers, loan_rows)
 
         # Possessions section
-        possessions_csv = "# SECTION: POSSESSIONS\n"
-        possessions_csv += "name,category,purchase_date,purchase_price,current_value,notes\n"
         poss_df = self.data_manager.get_possessions_df()
+        poss_headers = ['name', 'category', 'purchase_price', 'current_value']
+        poss_rows = []
         if poss_df is not None and not poss_df.empty:
             for _, poss in poss_df.iterrows():
-                possessions_csv += f"{poss.get('name', '')},{poss.get('category', '')},{poss.get('purchase_date', '')},{poss.get('purchase_price', 0)},{poss.get('current_value', 0)},{poss.get('notes', '')}\n"
-        sections['Possessions'] = possessions_csv
+                poss_rows.append([
+                    str(poss.get('name', '')),
+                    str(poss.get('category', '')),
+                    f"${poss.get('purchase_price', 0):,.0f}",
+                    f"${poss.get('current_value', 0):,.0f}"
+                ])
+        sections['Possessions'] = "# SECTION: POSSESSIONS\n" + self._format_aligned_table(poss_headers, poss_rows)
 
         return sections
 
@@ -781,39 +986,53 @@ class Tutorial:
             except tk.TclError:
                 pass
 
-        # Create completion dialog
+        # Create completion dialog (non-modal)
         completion = tk.Toplevel(self.root)
         completion.title("Tutorial Complete")
-        completion.transient(self.root)
         completion.attributes('-topmost', True)
 
         # Size and center
-        width = 420
-        height = 220
+        width = 480
+        height = 280
         self._center_dialog(completion, width, height)
         completion.resizable(False, False)
-        completion.grab_set()
 
         # Content
         frame = ttk.Frame(completion, padding=20)
         frame.pack(fill='both', expand=True)
 
         if skipped:
-            message = "Tutorial skipped.\n\nThe demo data has been cleared.\nYou can explore the application on your own."
+            message = "Tutorial skipped.\n\nAll demo data will be cleared.\nYou can explore the application on your own."
         else:
-            message = "Tutorial complete!\n\nThe demo data has been cleared.\nYou're ready to start managing your finances."
+            message = "Tutorial complete!\n\nAll demo data will be cleared.\nYou're ready to start managing your finances."
 
         ttk.Label(frame, text=message, font=("Segoe UI", 11),
-                 justify='center').pack(pady=(0, 20))
+                 justify='center').pack(pady=(0, 15))
+
+        # Export sample data checkbox
+        export_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(frame, text="Export sample data to CSV (for reference)",
+                       variable=export_var).pack(pady=(0, 5))
 
         # Don't show again checkbox
         dont_show_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(frame, text="Don't show this tutorial again",
-                       variable=dont_show_var).pack(pady=(0, 20))
+                       variable=dont_show_var).pack(pady=(0, 15))
+
+        # Status label for export
+        status_label = ttk.Label(frame, text="", font=("Segoe UI", 9), foreground="#a8dadc")
+        status_label.pack(pady=(0, 10))
 
         def on_close():
-            # Clear dummy data
-            self.dummy_data_manager.clear_dummy_data()
+            # Export data if checkbox is checked
+            if export_var.get():
+                export_path = self.dummy_data_manager.export_dummy_data()
+                if export_path:
+                    status_label.config(text=f"Exported to: {os.path.basename(export_path)}")
+                    completion.update()
+
+            # Hard clear ALL data from database
+            self.dummy_data_manager.hard_clear_all_data()
 
             # Refresh all tabs
             if self.dashboard:
