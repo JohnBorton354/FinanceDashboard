@@ -637,17 +637,14 @@ class InputTab:
         self.logger.debug("Entered")
         """Add a new transaction"""
         try:
-            # Get date from DateEntry
-            date_str = self.date_entry.entry.get()
+            # Get date from DateEntry using get_date() which returns a date object
+            date_obj = self.date_entry.get_date()
+            date_str = date_obj.strftime('%Y-%m-%d')
 
             # Validate inputs
             if not all([date_str, self.type_var.get(), self.category_var.get(), self.amount_var.get()]):
                 show_error(self.frame, "Error", "Please fill in all required fields")
                 return
-
-            # Validate date format
-            datetime_object = datetime.strptime(date_str, '%m/%d/%Y')
-            date_str = datetime_object.strftime('%Y-%m-%d')
 
             # Validate amount
             amount = float(self.amount_var.get())

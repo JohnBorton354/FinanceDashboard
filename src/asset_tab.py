@@ -119,8 +119,11 @@ class AssetTab:
         self.possessions_tree.pack(side='left', fill='both', expand=True)
         scrollbar.pack(side='right', fill='y')
 
+        # Double-click to update value
+        self.possessions_tree.bind('<Double-1>', lambda e: self._add_value_entry('possession'))
+
         # Bottom pane: Chart section
-        chart_frame = ttk.LabelFrame(paned, text="Value History", padding=5)
+        chart_frame = ttk.LabelFrame(paned, text="Value History (Double-click item to update value)", padding=5)
         paned.add(chart_frame, weight=1)
 
         # Chart controls
@@ -197,8 +200,11 @@ class AssetTab:
         self.investments_tree.pack(side='left', fill='both', expand=True)
         scrollbar.pack(side='right', fill='y')
 
+        # Double-click to add contribution
+        self.investments_tree.bind('<Double-1>', lambda e: self._add_value_entry('investment'))
+
         # Bottom pane: Chart section
-        chart_frame = ttk.LabelFrame(paned, text="Value History", padding=5)
+        chart_frame = ttk.LabelFrame(paned, text="Value History (Double-click item to add contribution)", padding=5)
         paned.add(chart_frame, weight=1)
 
         # Chart controls
@@ -275,8 +281,11 @@ class AssetTab:
         self.savings_tree.pack(side='left', fill='both', expand=True)
         scrollbar.pack(side='right', fill='y')
 
+        # Double-click to add deposit
+        self.savings_tree.bind('<Double-1>', lambda e: self._add_value_entry('savings'))
+
         # Bottom pane: Chart section
-        chart_frame = ttk.LabelFrame(paned, text="Balance History", padding=5)
+        chart_frame = ttk.LabelFrame(paned, text="Balance History (Double-click item to add deposit)", padding=5)
         paned.add(chart_frame, weight=1)
 
         # Chart controls
@@ -356,8 +365,11 @@ class AssetTab:
         self.loans_tree.pack(side='left', fill='both', expand=True)
         scrollbar.pack(side='right', fill='y')
 
+        # Double-click to add payment
+        self.loans_tree.bind('<Double-1>', lambda e: self._add_value_entry('loan'))
+
         # Bottom pane: Chart section
-        chart_frame = ttk.LabelFrame(paned, text="Payoff Progress", padding=5)
+        chart_frame = ttk.LabelFrame(paned, text="Payoff Progress (Double-click item to add payment)", padding=5)
         paned.add(chart_frame, weight=1)
 
         # Chart controls
@@ -641,7 +653,7 @@ Return on Investment: {roi:.2f}%"""
             result = self.data_manager.add_possession(
                 name=name_entry.get(),
                 category=category_var.get(),
-                purchase_date=date_entry.entry.get(),
+                purchase_date=date_entry.get_date().strftime("%Y-%m-%d"),
                 purchase_price=float(purchase_entry.get() or 0),
                 current_value=float(value_entry.get() or 0),
                 notes=notes_text.get(1.0, tk.END).strip()
@@ -704,7 +716,7 @@ Return on Investment: {roi:.2f}%"""
                 initial_investment=float(initial_entry.get() or 0),
                 current_value=float(value_entry.get() or 0),
                 return_rate=float(rate_entry.get() or 0),
-                acquisition_date=date_entry.entry.get(),
+                acquisition_date=date_entry.get_date().strftime("%Y-%m-%d"),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
 
@@ -765,7 +777,7 @@ Return on Investment: {roi:.2f}%"""
                 balance=float(balance_entry.get() or 0),
                 interest_rate=float(rate_entry.get() or 0),
                 account_type=type_var.get(),
-                opened_date=date_entry.entry.get(),
+                opened_date=date_entry.get_date().strftime("%Y-%m-%d"),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
 
@@ -836,7 +848,7 @@ Return on Investment: {roi:.2f}%"""
                 remaining_balance=remaining_balance,
                 interest_rate=float(rate_entry.get() or 0),
                 monthly_payment=float(payment_entry.get() or 0),
-                origination_date=date_entry.entry.get(),
+                origination_date=date_entry.get_date().strftime("%Y-%m-%d"),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
 
@@ -922,6 +934,165 @@ Return on Investment: {roi:.2f}%"""
         else:
             show_error(self.frame, "Error", "Failed to delete item")
 
+    def _add_value_entry(self, asset_type):
+        """Add a contribution/payment/value update entry for the selected asset."""
+        self.logger.debug(f"Adding value entry for {asset_type}")
+
+        # Map asset types to their treeviews and labels
+        type_config = {
+            'possession': {
+                'tree': self.possessions_tree,
+                'title': 'Update Value',
+                'label': 'New Current Value ($):',
+                'action': 'update_value'
+            },
+            'investment': {
+                'tree': self.investments_tree,
+                'title': 'Add Contribution',
+                'label': 'Contribution Amount ($):',
+                'action': 'add_contribution'
+            },
+            'savings': {
+                'tree': self.savings_tree,
+                'title': 'Add Deposit',
+                'label': 'Deposit Amount ($):',
+                'action': 'add_contribution'
+            },
+            'loan': {
+                'tree': self.loans_tree,
+                'title': 'Add Payment',
+                'label': 'Payment Amount ($):',
+                'action': 'add_contribution'
+            }
+        }
+
+        config = type_config.get(asset_type)
+        if not config:
+            return
+
+        tree = config['tree']
+        selection = tree.selection()
+        if not selection:
+            return
+
+        # Get asset info
+        item = tree.item(selection[0])
+        item_id = item['tags'][0] if item['tags'] else None
+        asset_name = item['values'][0] if item['values'] else 'Unknown'
+
+        if not item_id:
+            show_error(self.frame, "Error", "Could not retrieve item ID")
+            return
+
+        # Create dialog
+        dialog = tk.Toplevel(self.frame)
+        dialog.title(f"{config['title']} - {asset_name}")
+        dialog.transient(self.frame.winfo_toplevel())
+        dialog.grab_set()
+
+        # Center dialog
+        dialog.update_idletasks()
+        width, height = 350, 200
+        x = (dialog.winfo_screenwidth() - width) // 2
+        y = (dialog.winfo_screenheight() - height) // 2
+        dialog.geometry(f"{width}x{height}+{x}+{y}")
+        dialog.resizable(False, False)
+
+        frame = ttk.Frame(dialog, padding=20)
+        frame.pack(fill='both', expand=True)
+
+        # Date field
+        ttk.Label(frame, text="Date:").grid(row=0, column=0, sticky='w', pady=5)
+        date_entry = DateEntry(frame, width=15)
+        date_entry.grid(row=0, column=1, sticky='w', pady=5, padx=5)
+
+        # Amount field
+        ttk.Label(frame, text=config['label']).grid(row=1, column=0, sticky='w', pady=5)
+        amount_var = tk.StringVar()
+        amount_entry = ttk.Entry(frame, textvariable=amount_var, width=15)
+        amount_entry.grid(row=1, column=1, sticky='w', pady=5, padx=5)
+
+        # Notes field
+        ttk.Label(frame, text="Notes (optional):").grid(row=2, column=0, sticky='w', pady=5)
+        notes_var = tk.StringVar()
+        notes_entry = ttk.Entry(frame, textvariable=notes_var, width=25)
+        notes_entry.grid(row=2, column=1, sticky='w', pady=5, padx=5)
+
+        def save():
+            try:
+                amount = float(amount_var.get())
+                if amount <= 0:
+                    show_error(dialog, "Error", "Amount must be greater than 0")
+                    return
+            except ValueError:
+                show_error(dialog, "Error", "Please enter a valid amount")
+                return
+
+            # Get date using get_date() which returns a date object
+            date_obj = date_entry.get_date()
+            date_formatted = date_obj.strftime("%Y-%m-%d")
+
+            notes = notes_var.get().strip() or None
+
+            if config['action'] == 'update_value':
+                # For possessions, directly update the current_value
+                success = self.data_manager.update_possession(int(item_id), current_value=amount)
+                if success:
+                    dialog.destroy()
+                    self.refresh_callback()
+                else:
+                    show_error(dialog, "Error", "Failed to update value")
+            else:
+                # For investments/savings/loans, add a contribution transaction
+                success = self.data_manager.add_transaction(
+                    date=date_formatted,
+                    amount=amount,
+                    description=asset_name,
+                    type='Contribution',
+                    category=asset_name,
+                    notes=notes
+                )
+                if success:
+                    # Also update the current value of the asset
+                    if asset_type == 'investment':
+                        # Get current value and add contribution
+                        inv_df = self.data_manager.get_investments_df()
+                        if inv_df is not None and not inv_df.empty:
+                            inv = inv_df[inv_df['id'] == int(item_id)]
+                            if not inv.empty:
+                                new_value = float(inv.iloc[0]['current_value']) + amount
+                                self.data_manager.update_investment(int(item_id), current_value=new_value)
+                    elif asset_type == 'savings':
+                        # Get current balance and add deposit
+                        sav_df = self.data_manager.get_savings_accounts_df()
+                        if sav_df is not None and not sav_df.empty:
+                            sav = sav_df[sav_df['id'] == int(item_id)]
+                            if not sav.empty:
+                                new_balance = float(sav.iloc[0]['balance']) + amount
+                                self.data_manager.update_savings_account(int(item_id), balance=new_balance)
+                    elif asset_type == 'loan':
+                        # Get remaining balance and subtract payment
+                        loan_df = self.data_manager.get_loans_df()
+                        if loan_df is not None and not loan_df.empty:
+                            loan = loan_df[loan_df['id'] == int(item_id)]
+                            if not loan.empty:
+                                new_balance = max(0, float(loan.iloc[0]['remaining_balance']) - amount)
+                                self.data_manager.update_loan(int(item_id), remaining_balance=new_balance)
+
+                    dialog.destroy()
+                    self.refresh_callback()
+                else:
+                    show_error(dialog, "Error", "Failed to add entry")
+
+        # Buttons
+        btn_frame = ttk.Frame(frame)
+        btn_frame.grid(row=3, column=0, columnspan=2, pady=15)
+
+        ttk.Button(btn_frame, text="Save", command=save).pack(side='left', padx=5)
+        ttk.Button(btn_frame, text="Cancel", command=dialog.destroy).pack(side='left', padx=5)
+
+        amount_entry.focus_set()
+
     def _edit_possession(self, possession_id):
         self.logger.debug("Entered")
         """Edit possession dialog"""
@@ -981,7 +1152,7 @@ Return on Investment: {roi:.2f}%"""
                 possession_id=possession_id,
                 name=name_entry.get(),
                 category=category_var.get(),
-                purchase_date=date_entry.entry.get(),
+                purchase_date=date_entry.get_date().strftime("%Y-%m-%d"),
                 purchase_price=float(purchase_entry.get() or 0),
                 current_value=float(value_entry.get() or 0),
                 notes=notes_text.get(1.0, tk.END).strip()
@@ -1067,7 +1238,7 @@ Return on Investment: {roi:.2f}%"""
                 initial_investment=float(initial_entry.get() or 0),
                 current_value=float(value_entry.get() or 0),
                 return_rate=float(rate_entry.get() or 0),
-                acquisition_date=date_entry.entry.get(),
+                acquisition_date=date_entry.get_date().strftime("%Y-%m-%d"),
                 monthly_contribution=float(contrib_entry.get() or 0),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
@@ -1152,7 +1323,7 @@ Return on Investment: {roi:.2f}%"""
                 balance=float(balance_entry.get() or 0),
                 interest_rate=float(rate_entry.get() or 0),
                 account_type=type_var.get(),
-                opened_date=date_entry.entry.get(),
+                opened_date=date_entry.get_date().strftime("%Y-%m-%d"),
                 monthly_contribution=float(contrib_entry.get() or 0),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
@@ -1244,7 +1415,7 @@ Return on Investment: {roi:.2f}%"""
                 interest_rate=float(rate_entry.get() or 0),
                 monthly_payment=float(payment_entry.get() or 0),
                 monthly_contribution=float(contrib_entry.get() or 0),
-                origination_date=date_entry.entry.get(),
+                origination_date=date_entry.get_date().strftime("%Y-%m-%d"),
                 notes=notes_text.get(1.0, tk.END).strip()
             )
 
