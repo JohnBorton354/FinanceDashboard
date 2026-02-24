@@ -61,6 +61,7 @@ from home_tab import HomeTab
 from asset_tab import AssetTab
 from budget_tab import BudgetTab
 from forecast_tab import ForecastTab
+from tutorial import run_tutorial_if_needed
 
 class FinanceDashboard:
     """Main dashboard application class"""
@@ -139,6 +140,9 @@ class FinanceDashboard:
         # Initial refresh of all tabs
         self.refresh_all_tabs()
         self.sidebook.select(0)
+
+        # Run tutorial for first-time users (only in frozen exe mode with no data)
+        run_tutorial_if_needed(root, self.sidebook, self.data_manager)
     
     def refresh_all_tabs(self):
         self.logger.debug("Entered")
