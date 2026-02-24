@@ -1,0 +1,21 @@
+# Personal Finance Dashboard - Build Requirements
+# Only runtime dependencies needed for the executable
+
+# Core dependencies
+pandas>=1.5.0
+numpy>=1.21.0
+
+# GUI and visualization
+matplotlib>=3.5.0
+seaborn>=0.11.0
+ttkbootstrap>=1.10.0
+
+# Data processing
+python-dateutil>=2.8.0
+
+# Optional for enhanced functionality
+openpyxl>=3.0.0
+xlsxwriter>=3.0.0
+
+# Build tools
+pyinstaller>=6.0.0

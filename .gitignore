@@ -1,0 +1,34 @@
+# Build artifacts
+build/
+dist/
+build_venv/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+*.egg
+
+# Virtual environments
+venv/
+env/
+.venv/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Database and config (user data)
+Database/
+Config/
+Logs/
+
+# Temporary files
+*.tmp
+*.bak
+*.log
