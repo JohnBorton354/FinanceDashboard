@@ -17,13 +17,15 @@ from utils import show_info, show_error, ask_yes_no
 
 
 class HomeTab:
-    def __init__(self, notebook, transaction_manager, refresh_callback: Callable):
+    def __init__(self, notebook, transaction_manager, refresh_callback: Callable,
+                 tutorial_callback: Callable = None):
         self.notebook = notebook
         self.transaction_manager = transaction_manager
         self.refresh_callback = refresh_callback
+        self.tutorial_callback = tutorial_callback
         self.logger = Logger.get_instance()
         self.logger.debug("Entered")
-        
+
         # Main frame
         self.frame = ttk.Frame(self.notebook)
         self.notebook.add(self.frame, text="Home")
@@ -364,12 +366,14 @@ class HomeTab:
             textcoords="offset points",
             bbox=dict(boxstyle="round,pad=0.5", facecolor="#2b2b2b", edgecolor="gray", alpha=0.9),
             fontsize=9, color="white",
-            visible=False
+            visible=False,
+            zorder=100  # Ensure tooltip is on top
         )
 
-        # Store chart data for tooltip
+        # Store chart data for tooltip (includes breakdown info)
         self.chart_dates = []
         self.chart_values = []
+        self.chart_breakdown = []  # Detailed breakdown for each data point
 
         # Connect motion event for tooltip
         self.canvas.mpl_connect('motion_notify_event', self._on_chart_hover)
@@ -479,6 +483,14 @@ class HomeTab:
         # Mark as not configured for tags
         self._tx_table_configured = False
 
+        # Bottom bar with Show Tutorial button (right-aligned)
+        bottom_bar = ttk.Frame(main_frame)
+        bottom_bar.pack(fill="x", pady=(10, 0))
+
+        if self.tutorial_callback:
+            ttk.Button(bottom_bar, text="Show Tutorial",
+                      command=self.tutorial_callback).pack(side="right")
+
     # ---------------- DASHBOARD UPDATE ---------------- #
     def update_dashboard(self):
         self.logger.debug("Entered")
@@ -541,6 +553,7 @@ class HomeTab:
         self.ax_networth.set_facecolor("#1e1e1e")
         self.chart_dates = []
         self.chart_values = []
+        self.chart_breakdown = []
 
         # Recreate tooltip annotation (clear() removes all artists)
         self.tooltip_annot = self.ax_networth.annotate(
@@ -548,7 +561,8 @@ class HomeTab:
             textcoords="offset points",
             bbox=dict(boxstyle="round,pad=0.5", facecolor="#2b2b2b", edgecolor="gray", alpha=0.9),
             fontsize=9, color="white",
-            visible=False
+            visible=False,
+            zorder=100  # Ensure tooltip is on top
         )
 
         chart_type = self.chart_type_var.get()
@@ -694,6 +708,7 @@ class HomeTab:
         self.ax_networth.set_facecolor("#1e1e1e")
         self.chart_dates = []
         self.chart_values = []
+        self.chart_breakdown = []
         self.ax_networth.text(
             0.5, 0.5,
             message,
@@ -721,6 +736,7 @@ class HomeTab:
         self.ax_networth.set_facecolor("#1e1e1e")
         self.chart_dates = []
         self.chart_values = []
+        self.chart_breakdown = []
         for spine in self.ax_networth.spines.values():
             spine.set_color("white")
         self.canvas.draw()
@@ -750,23 +766,29 @@ class HomeTab:
         # Get ALL transactions to find contributions that change asset/liability values
         all_transactions = self.transaction_manager.get_transactions_df()
 
-        # Create a combined timeline
+        # Create a combined timeline with breakdown by asset type
         combined_data = []
 
         # Add initial asset/liability values at origination dates
         for _, row in assets_liabilities_df.iterrows():
+            category = row.get('category', 'other')
+            data_entry = {
+                'date': row['date'],
+                'investment': 0,
+                'savings': 0,
+                'possession': 0,
+                'loan': 0
+            }
             if row['type'] == 'asset':
-                combined_data.append({
-                    'date': row['date'],
-                    'asset': row['amount'],
-                    'liability': 0
-                })
+                if category == 'investment':
+                    data_entry['investment'] = row['amount']
+                elif category == 'savings':
+                    data_entry['savings'] = row['amount']
+                elif category == 'possession':
+                    data_entry['possession'] = row['amount']
             else:  # liability
-                combined_data.append({
-                    'date': row['date'],
-                    'asset': 0,
-                    'liability': row['amount']
-                })
+                data_entry['loan'] = row['amount']
+            combined_data.append(data_entry)
 
         # Add contribution transactions that change asset/liability values
         if not all_transactions.empty:
@@ -774,21 +796,32 @@ class HomeTab:
             # Exclude Prior Payments (they're already reflected in origination values)
             contributions = contributions[contributions['subcategory'] != 'Prior Payment']
 
+            # Get asset names to determine contribution types
+            investments_df = self.transaction_manager.get_investments_df()
+            savings_df = self.transaction_manager.get_savings_accounts_df()
+            loans_df = self.transaction_manager.get_loans_df()
+
+            investment_names = set(investments_df['name'].tolist()) if not investments_df.empty else set()
+            savings_names = set(savings_df['name'].tolist()) if not savings_df.empty else set()
+            loan_names = set(loans_df['name'].tolist()) if not loans_df.empty else set()
+
             for _, row in contributions.iterrows():
-                if row['category'] == 'Loan':
-                    # Loan payments reduce liabilities (negative liability change)
-                    combined_data.append({
-                        'date': row['date'],
-                        'asset': 0,
-                        'liability': -row['amount']
-                    })
-                else:
-                    # Investment/savings contributions increase assets
-                    combined_data.append({
-                        'date': row['date'],
-                        'asset': row['amount'],
-                        'liability': 0
-                    })
+                data_entry = {
+                    'date': row['date'],
+                    'investment': 0,
+                    'savings': 0,
+                    'possession': 0,
+                    'loan': 0
+                }
+                category = row['category']
+                if category in loan_names:
+                    # Loan payments reduce liabilities (negative)
+                    data_entry['loan'] = -row['amount']
+                elif category in investment_names:
+                    data_entry['investment'] = row['amount']
+                elif category in savings_names:
+                    data_entry['savings'] = row['amount']
+                combined_data.append(data_entry)
 
         if combined_data:
             # Create combined DataFrame and sort by date
@@ -796,13 +829,23 @@ class HomeTab:
 
             # Group by date to get net totals for each day
             combined_df = combined_df.groupby('date').agg({
-                'asset': 'sum',
-                'liability': 'sum'
+                'investment': 'sum',
+                'savings': 'sum',
+                'possession': 'sum',
+                'loan': 'sum'
             }).reset_index()
 
-            # Calculate cumulative values from ALL historical data
-            combined_df['cumulative_assets'] = combined_df['asset'].cumsum()
-            combined_df['cumulative_liabilities'] = combined_df['liability'].cumsum()
+            # Calculate cumulative values from ALL historical data for each type
+            combined_df['cum_investment'] = combined_df['investment'].cumsum()
+            combined_df['cum_savings'] = combined_df['savings'].cumsum()
+            combined_df['cum_possession'] = combined_df['possession'].cumsum()
+            combined_df['cum_loan'] = combined_df['loan'].cumsum()
+
+            # Calculate total assets and liabilities
+            combined_df['cumulative_assets'] = (combined_df['cum_investment'] +
+                                                combined_df['cum_savings'] +
+                                                combined_df['cum_possession'])
+            combined_df['cumulative_liabilities'] = combined_df['cum_loan']
 
             # Net worth = Assets - Liabilities
             combined_df['net_worth'] = (combined_df['cumulative_assets'] -
@@ -820,13 +863,17 @@ class HomeTab:
                 before_start = full_df[full_df['date'] < filter_start_date]
                 if not before_start.empty:
                     # Add interpolated point at filter start date
-                    start_value = before_start.iloc[-1]['net_worth']
+                    last_row = before_start.iloc[-1]
                     start_row = pd.DataFrame([{
                         'date': filter_start_date,
-                        'asset': 0, 'liability': 0,
-                        'cumulative_assets': before_start.iloc[-1]['cumulative_assets'],
-                        'cumulative_liabilities': before_start.iloc[-1]['cumulative_liabilities'],
-                        'net_worth': start_value
+                        'investment': 0, 'savings': 0, 'possession': 0, 'loan': 0,
+                        'cum_investment': last_row['cum_investment'],
+                        'cum_savings': last_row['cum_savings'],
+                        'cum_possession': last_row['cum_possession'],
+                        'cum_loan': last_row['cum_loan'],
+                        'cumulative_assets': last_row['cumulative_assets'],
+                        'cumulative_liabilities': last_row['cumulative_liabilities'],
+                        'net_worth': last_row['net_worth']
                     }])
                     display_df = pd.concat([start_row, display_df[display_df['date'] >= filter_start_date]])
                 else:
@@ -838,13 +885,17 @@ class HomeTab:
                 after_end = display_df[display_df['date'] > filter_end_date]
                 if not at_or_before_end.empty and not after_end.empty:
                     # Add interpolated point at filter end date
-                    end_value = at_or_before_end.iloc[-1]['net_worth']
+                    last_row = at_or_before_end.iloc[-1]
                     end_row = pd.DataFrame([{
                         'date': filter_end_date,
-                        'asset': 0, 'liability': 0,
-                        'cumulative_assets': at_or_before_end.iloc[-1]['cumulative_assets'],
-                        'cumulative_liabilities': at_or_before_end.iloc[-1]['cumulative_liabilities'],
-                        'net_worth': end_value
+                        'investment': 0, 'savings': 0, 'possession': 0, 'loan': 0,
+                        'cum_investment': last_row['cum_investment'],
+                        'cum_savings': last_row['cum_savings'],
+                        'cum_possession': last_row['cum_possession'],
+                        'cum_loan': last_row['cum_loan'],
+                        'cumulative_assets': last_row['cumulative_assets'],
+                        'cumulative_liabilities': last_row['cumulative_liabilities'],
+                        'net_worth': last_row['net_worth']
                     }])
                     display_df = pd.concat([display_df[display_df['date'] <= filter_end_date], end_row])
                 else:
@@ -858,9 +909,17 @@ class HomeTab:
                     before_start = full_df[full_df['date'] <= filter_start_date]
                     if not before_start.empty:
                         # Show a single point with the last known value
-                        last_value = before_start.iloc[-1]['net_worth']
+                        last_row = before_start.iloc[-1]
+                        last_value = last_row['net_worth']
                         self.chart_dates = [filter_start_date]
                         self.chart_values = [last_value]
+                        self.chart_breakdown = [{
+                            'investment': last_row['cum_investment'],
+                            'savings': last_row['cum_savings'],
+                            'possession': last_row['cum_possession'],
+                            'loan': last_row['cum_loan'],
+                            'net_worth': last_value
+                        }]
                         self.ax_networth.axhline(y=last_value, color='cyan', linewidth=2, alpha=0.9)
                         self.ax_networth.text(
                             0.5, 0.5, f"Net Worth: ${last_value:,.2f}\n(No changes in selected range)",
@@ -868,6 +927,7 @@ class HomeTab:
                             transform=self.ax_networth.transAxes
                         )
                         return
+                self.chart_breakdown = []
                 self.ax_networth.text(
                     0.5, 0.5, "No data in selected date range",
                     ha='center', va='center', fontsize=12, color='wheat',
@@ -875,9 +935,19 @@ class HomeTab:
                 )
                 return
 
-            # Store chart data for tooltip
+            # Store chart data for tooltip with breakdown
             self.chart_dates = display_df['date'].tolist()
             self.chart_values = display_df['net_worth'].tolist()
+            self.chart_breakdown = [
+                {
+                    'investment': row['cum_investment'],
+                    'savings': row['cum_savings'],
+                    'possession': row['cum_possession'],
+                    'loan': row['cum_loan'],
+                    'net_worth': row['net_worth']
+                }
+                for _, row in display_df.iterrows()
+            ]
 
             # Plot net worth over time
             line_color = "cyan" if display_df["net_worth"].iloc[-1] >= 0 else "red"
@@ -911,6 +981,7 @@ class HomeTab:
             # No assets or liabilities data
             self.chart_dates = []
             self.chart_values = []
+            self.chart_breakdown = []
             self.ax_networth.text(
                 0.5, 0.5, "No assets or liabilities to display",
                 ha='center', va='center', fontsize=12, color='wheat',
@@ -934,6 +1005,7 @@ class HomeTab:
         if tx_df.empty:
             self.chart_dates = []
             self.chart_values = []
+            self.chart_breakdown = []
             self.ax_networth.text(
                 0.5, 0.5, "No income or expense transactions to display",
                 ha='center', va='center', fontsize=12, color='wheat',
@@ -948,20 +1020,32 @@ class HomeTab:
         if all_tx.empty:
             self.chart_dates = []
             self.chart_values = []
+            self.chart_breakdown = []
             return
 
-        # Group by date and calculate net (income - expense) for each day
-        all_tx['net'] = all_tx.apply(
-            lambda x: x['amount'] if x['type'] == 'Income' else -x['amount'],
+        # Calculate income and expense amounts separately
+        all_tx['income_amt'] = all_tx.apply(
+            lambda x: x['amount'] if x['type'] == 'Income' else 0,
             axis=1
         )
+        all_tx['expense_amt'] = all_tx.apply(
+            lambda x: x['amount'] if x['type'] == 'Expense' else 0,
+            axis=1
+        )
+        all_tx['net'] = all_tx['income_amt'] - all_tx['expense_amt']
 
         # Group by date
-        daily = all_tx.groupby('date')['net'].sum().reset_index()
+        daily = all_tx.groupby('date').agg({
+            'income_amt': 'sum',
+            'expense_amt': 'sum',
+            'net': 'sum'
+        }).reset_index()
         daily = daily.sort_values('date')
 
-        # Calculate cumulative sum
+        # Calculate cumulative sums
         daily['cumulative'] = daily['net'].cumsum()
+        daily['cumulative_income'] = daily['income_amt'].cumsum()
+        daily['cumulative_expense'] = daily['expense_amt'].cumsum()
 
         # Filter to only show data within the filtered range
         filter_start_date = tx_df['date'].min()
@@ -970,11 +1054,20 @@ class HomeTab:
         if daily_filtered.empty:
             self.chart_dates = []
             self.chart_values = []
+            self.chart_breakdown = []
             return
 
-        # Store chart data for tooltip
+        # Store chart data for tooltip with breakdown
         self.chart_dates = daily_filtered['date'].tolist()
         self.chart_values = daily_filtered['cumulative'].tolist()
+        self.chart_breakdown = [
+            {
+                'income': row['cumulative_income'],
+                'expense': row['cumulative_expense'],
+                'net': row['cumulative']
+            }
+            for _, row in daily_filtered.iterrows()
+        ]
 
         # Plot cumulative cash flow
         line_color = "green" if daily_filtered["cumulative"].iloc[-1] >= 0 else "red"
@@ -1015,7 +1108,7 @@ class HomeTab:
         )
 
     def _on_chart_hover(self, event):
-        """Handle mouse hover over chart to show tooltip with value"""
+        """Handle mouse hover over chart to show tooltip with detailed breakdown"""
         if event.inaxes != self.ax_networth or not self.chart_dates or not self.chart_values:
             self.tooltip_annot.set_visible(False)
             self.canvas.draw_idle()
@@ -1050,17 +1143,43 @@ class HomeTab:
                 else:
                     date_str = str(date)[:10]
 
-                # Format value
-                value_str = f"${value:,.2f}"
+                # Build tooltip text based on chart type
+                chart_type = self.chart_type_var.get()
+
+                if chart_type == "Transactions" and self.chart_breakdown and closest_idx < len(self.chart_breakdown):
+                    # Transactions tooltip: show net, income, expenses
+                    breakdown = self.chart_breakdown[closest_idx]
+                    tooltip_text = (
+                        f"{date_str}\n"
+                        f"Net Cash Flow: ${breakdown['net']:,.2f}\n"
+                        f"Total Income: ${breakdown['income']:,.2f}\n"
+                        f"Total Expenses: ${breakdown['expense']:,.2f}"
+                    )
+                elif chart_type == "Net Worth" and self.chart_breakdown and closest_idx < len(self.chart_breakdown):
+                    # Net worth tooltip: show breakdown by asset type
+                    breakdown = self.chart_breakdown[closest_idx]
+                    tooltip_text = (
+                        f"{date_str}\n"
+                        f"Net Worth: ${breakdown['net_worth']:,.2f}\n"
+                        f"─────────────\n"
+                        f"Investments: ${breakdown['investment']:,.2f}\n"
+                        f"Savings: ${breakdown['savings']:,.2f}\n"
+                        f"Possessions: ${breakdown['possession']:,.2f}\n"
+                        f"Loans: -${breakdown['loan']:,.2f}"
+                    )
+                else:
+                    # Fallback: just show value
+                    tooltip_text = f"{date_str}\n${value:,.2f}"
 
                 # Update annotation
                 self.tooltip_annot.xy = (mdates.date2num(pd.to_datetime(date)), value)
-                self.tooltip_annot.set_text(f"{date_str}\n{value_str}")
+                self.tooltip_annot.set_text(tooltip_text)
                 self.tooltip_annot.set_visible(True)
             else:
                 self.tooltip_annot.set_visible(False)
 
             self.canvas.draw_idle()
-        except Exception:
+        except Exception as e:
+            self.logger.error(f"Error in chart hover: {e}")
             self.tooltip_annot.set_visible(False)
             self.canvas.draw_idle()

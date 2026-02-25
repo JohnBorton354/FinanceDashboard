@@ -565,12 +565,13 @@ class Tutorial:
     """Main tutorial controller."""
 
     def __init__(self, root: tk.Tk, notebook: ttk.Notebook, data_manager,
-                 dashboard=None, on_complete: Callable = None):
+                 dashboard=None, on_complete: Callable = None, use_dummy_data: bool = True):
         self.root = root
         self.notebook = notebook
         self.data_manager = data_manager
         self.dashboard = dashboard
         self.on_complete = on_complete
+        self.use_dummy_data = use_dummy_data
         self.current_step = 0
         self.dialog = None
         self.dummy_data_manager = DummyDataManager(data_manager)
@@ -680,12 +681,13 @@ class Tutorial:
 
     def start(self):
         """Start the tutorial."""
-        # Create dummy data first
-        self.dummy_data_manager.create_dummy_data()
+        # Create dummy data first (only if enabled)
+        if self.use_dummy_data:
+            self.dummy_data_manager.create_dummy_data()
 
-        # Refresh all tabs to show the dummy data
-        if self.dashboard:
-            self.dashboard.refresh_all_tabs()
+            # Refresh all tabs to show the dummy data
+            if self.dashboard:
+                self.dashboard.refresh_all_tabs()
 
         # Create the dialog once
         self._create_dialog()
@@ -1146,48 +1148,75 @@ class Tutorial:
         frame = ttk.Frame(completion, padding=20)
         frame.pack(fill='both', expand=True)
 
-        if skipped:
-            message = "Tutorial skipped.\n\nAll demo data will be cleared.\nYou can explore the application on your own."
+        # Different messages based on whether dummy data was used
+        if self.use_dummy_data:
+            if skipped:
+                message = "Tutorial skipped.\n\nAll demo data will be cleared.\nYou can explore the application on your own."
+            else:
+                message = "Tutorial complete!\n\nAll demo data will be cleared.\nYou're ready to start managing your finances."
         else:
-            message = "Tutorial complete!\n\nAll demo data will be cleared.\nYou're ready to start managing your finances."
+            if skipped:
+                message = "Tutorial skipped.\n\nYou can explore the application on your own."
+            else:
+                message = "Tutorial complete!\n\nYou're now familiar with all the features.\nHappy budgeting!"
 
         ttk.Label(frame, text=message, font=("Segoe UI", 11),
                  justify='center').pack(pady=(0, 15))
 
-        # Export sample data checkbox
-        export_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(frame, text="Export sample data to CSV (for reference)",
-                       variable=export_var).pack(pady=(0, 5))
+        # Export and open file options only if using dummy data
+        export_var = tk.BooleanVar(value=False)
+        open_file_var = tk.BooleanVar(value=False)
 
-        # Don't show again checkbox
-        dont_show_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(frame, text="Don't show this tutorial again",
-                       variable=dont_show_var).pack(pady=(0, 15))
+        if self.use_dummy_data:
+            export_var.set(True)
+            ttk.Checkbutton(frame, text="Export sample data to CSV (for reference)",
+                           variable=export_var).pack(pady=(0, 5))
+
+            ttk.Checkbutton(frame, text="Open exported file in default editor",
+                           variable=open_file_var).pack(pady=(0, 5))
+
+        # Don't show again checkbox (only show if dummy data was used - first time tutorial)
+        dont_show_var = tk.BooleanVar(value=False)
+        if self.use_dummy_data:
+            dont_show_var.set(True)
+            ttk.Checkbutton(frame, text="Don't show this tutorial again",
+                           variable=dont_show_var).pack(pady=(0, 15))
 
         # Status label for export
         status_label = ttk.Label(frame, text="", font=("Segoe UI", 9), foreground="#a8dadc")
         status_label.pack(pady=(0, 10))
 
         def on_close():
-            # Export data if checkbox is checked
-            if export_var.get():
-                export_path = self.dummy_data_manager.export_dummy_data()
-                if export_path:
-                    status_label.config(text=f"Exported to: {os.path.basename(export_path)}")
-                    completion.update()
+            export_path = None
 
-            # Hard clear ALL data from database
-            self.dummy_data_manager.hard_clear_all_data()
+            # Only handle dummy data cleanup if it was used
+            if self.use_dummy_data:
+                # Export data if checkbox is checked
+                if export_var.get():
+                    export_path = self.dummy_data_manager.export_dummy_data()
+                    if export_path:
+                        status_label.config(text=f"Exported to: {os.path.basename(export_path)}")
+                        completion.update()
 
-            # Refresh all tabs
-            if self.dashboard:
-                self.dashboard.refresh_all_tabs()
+                # Hard clear ALL data from database
+                self.dummy_data_manager.hard_clear_all_data()
 
-            # Save preference
-            if dont_show_var.get():
-                settings = load_settings()
-                settings['tutorial_completed'] = True
-                save_settings(settings)
+                # Open exported file in default editor if requested
+                if open_file_var.get() and export_path and os.path.exists(export_path):
+                    try:
+                        os.startfile(export_path)
+                    except Exception:
+                        pass  # Silently fail if unable to open
+
+                # Refresh all tabs
+                if self.dashboard:
+                    self.dashboard.refresh_all_tabs()
+
+                # Save preference
+                if dont_show_var.get():
+                    settings = load_settings()
+                    settings['tutorial_completed'] = True
+                    save_settings(settings)
 
             completion.destroy()
 
@@ -1195,7 +1224,7 @@ class Tutorial:
             if self.on_complete:
                 self.on_complete()
 
-        ttk.Button(frame, text="Get Started",
+        ttk.Button(frame, text="Done" if not self.use_dummy_data else "Get Started",
                   command=on_close).pack()
 
         completion.protocol("WM_DELETE_WINDOW", on_close)
@@ -1224,3 +1253,34 @@ def run_tutorial_if_needed(root: tk.Tk, notebook: ttk.Notebook,
         root.after(500, lambda: Tutorial(root, notebook, data_manager, dashboard, on_complete).start())
         return True
     return False
+
+
+def show_tutorial(root: tk.Tk, notebook: ttk.Notebook, data_manager,
+                  dashboard=None, on_complete: Callable = None):
+    """Show the tutorial on demand (without dummy data if database has data).
+
+    Args:
+        root: The main Tkinter root window
+        notebook: The main notebook widget containing tabs
+        data_manager: The DataManager instance
+        dashboard: The FinanceDashboard instance (for tab access)
+        on_complete: Optional callback when tutorial is finished
+    """
+    # Check if there's existing data in the database
+    has_data = False
+    try:
+        tx_df = data_manager.get_transactions_df()
+        inv_df = data_manager.get_investments_df()
+        sav_df = data_manager.get_savings_accounts_df()
+        loans_df = data_manager.get_loans_df()
+        poss_df = data_manager.get_possessions_df()
+
+        has_data = (not tx_df.empty or not inv_df.empty or not sav_df.empty or
+                   not loans_df.empty or not poss_df.empty)
+    except Exception:
+        pass
+
+    # If there's existing data, run tutorial without dummy data
+    use_dummy_data = not has_data
+
+    Tutorial(root, notebook, data_manager, dashboard, on_complete, use_dummy_data).start()

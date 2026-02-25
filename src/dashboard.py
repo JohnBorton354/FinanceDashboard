@@ -61,7 +61,7 @@ from home_tab import HomeTab
 from asset_tab import AssetTab
 from budget_tab import BudgetTab
 from forecast_tab import ForecastTab
-from tutorial import run_tutorial_if_needed
+from tutorial import run_tutorial_if_needed, show_tutorial
 
 class FinanceDashboard:
     """Main dashboard application class"""
@@ -126,7 +126,8 @@ class FinanceDashboard:
                 foreground="#a8dadc")
         
         # Initialize tabs
-        self.home_tab = HomeTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
+        self.home_tab = HomeTab(self.sidebook, self.data_manager, self.refresh_all_tabs,
+                                tutorial_callback=self._show_tutorial)
        # self.visualization_tab = VisualizationTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.budget_tab = BudgetTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.timeline_tab = TimelineTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
@@ -144,7 +145,11 @@ class FinanceDashboard:
         # Run tutorial for first-time users (only in frozen exe mode with no data)
         # Set force_check=True to test tutorial in development mode
         run_tutorial_if_needed(root, self.sidebook, self.data_manager, dashboard=self, force_check=True)
-    
+
+    def _show_tutorial(self):
+        """Show the tutorial on demand."""
+        show_tutorial(self.root, self.sidebook, self.data_manager, dashboard=self)
+
     def refresh_all_tabs(self):
         self.logger.debug("Entered")
         """Refresh all tabs with updated data"""
