@@ -452,36 +452,50 @@ class HomeTab:
         )
         self.avg_expense_label.pack(side="left", expand=True, padx=5)
 
-        # Recent transactions section
-        tx_frame = ttk.LabelFrame(main_frame, text="Recent Transactions", padding=10)
-        tx_frame.pack(fill="both", expand=True, pady=(10, 0))
+        # Budget Status section
+        budget_frame = ttk.LabelFrame(main_frame, text="Budget Status", padding=10)
+        budget_frame.pack(fill="x", pady=(10, 0))
 
-        # Create treeview for transactions
-        columns = ("date", "type", "category", "subcategory", "amount")
-        self.tx_table = ttk.Treeview(tx_frame, columns=columns, show="headings", height=8)
+        # Top row: Annual (left) and Monthly (right)
+        top_budget_frame = ttk.Frame(budget_frame)
+        top_budget_frame.pack(fill="x", pady=(0, 10))
 
-        # Configure columns
-        self.tx_table.heading("date", text="Date")
-        self.tx_table.heading("type", text="Type")
-        self.tx_table.heading("category", text="Category")
-        self.tx_table.heading("subcategory", text="Subcategory")
-        self.tx_table.heading("amount", text="Amount")
+        # Annual budget (left side)
+        year_frame = ttk.Frame(top_budget_frame)
+        year_frame.pack(side="left", expand=True, fill="x")
 
-        self.tx_table.column("date", width=100, anchor="center")
-        self.tx_table.column("type", width=80, anchor="center")
-        self.tx_table.column("category", width=150, anchor="center")
-        self.tx_table.column("subcategory", width=120, anchor="center")
-        self.tx_table.column("amount", width=100, anchor="center")
+        self.year_label = ttk.Label(year_frame, text="Annual:", font=("Arial", 11, "bold"))
+        self.year_label.pack(side="left", padx=(0, 10))
 
-        # Scrollbar
-        scrollbar = ttk.Scrollbar(tx_frame, orient="vertical", command=self.tx_table.yview)
-        self.tx_table.configure(yscrollcommand=scrollbar.set)
+        self.year_status_label = ttk.Label(year_frame, text="No budget set", font=("Arial", 11))
+        self.year_status_label.pack(side="left", padx=(0, 10))
 
-        self.tx_table.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y")
+        self.year_progress = ttk.Progressbar(year_frame, length=150, mode='determinate')
+        self.year_progress.pack(side="left", padx=(0, 10))
 
-        # Mark as not configured for tags
-        self._tx_table_configured = False
+        self.year_details_label = ttk.Label(year_frame, text="", font=("Arial", 10))
+        self.year_details_label.pack(side="left")
+
+        # Current month (right side)
+        current_month_frame = ttk.Frame(top_budget_frame)
+        current_month_frame.pack(side="right", expand=True, fill="x")
+
+        self.current_month_label = ttk.Label(current_month_frame, text="This Month:", font=("Arial", 11, "bold"))
+        self.current_month_label.pack(side="left", padx=(0, 10))
+
+        self.current_month_status = ttk.Label(current_month_frame, text="No budget set", font=("Arial", 11))
+        self.current_month_status.pack(side="left", padx=(0, 10))
+
+        self.current_month_progress = ttk.Progressbar(current_month_frame, length=150, mode='determinate')
+        self.current_month_progress.pack(side="left", padx=(0, 10))
+
+        self.current_month_details = ttk.Label(current_month_frame, text="", font=("Arial", 10))
+        self.current_month_details.pack(side="left")
+
+        # Categories at risk section
+        self.categories_risk_label = ttk.Label(budget_frame, text="", font=("Arial", 10),
+                                               wraplength=800, justify="left")
+        self.categories_risk_label.pack(fill="x", pady=(5, 0))
 
         # Bottom bar with Show Tutorial button (right-aligned)
         bottom_bar = ttk.Frame(main_frame)
@@ -609,42 +623,173 @@ class HomeTab:
         self.fig.tight_layout()
         self.canvas.draw()
 
-        # --- Recent Transactions ---
-        self._update_recent_transactions(df)
+        # --- Budget Status ---
+        self._update_budget_status()
 
-    def _update_recent_transactions(self, df):
+    def _update_budget_status(self):
+        """Update the budget status section with current year and month status"""
         self.logger.debug("Entered")
 
-        """Update the recent transactions table"""
-        # Clear existing rows
-        for row in self.tx_table.get_children():
-            self.tx_table.delete(row)
+        from datetime import datetime
+        import calendar
 
-        # Get recent transactions
-        recent = df.sort_values("date", ascending=False).head(25)
-        
-        # Insert rows with alternating colors for better readability
-        for idx, (_, row) in enumerate(recent.iterrows()):
-            # Color code by type
-            tag = "income" if row["type"] == "Income" else "expense"
-            
-            self.tx_table.insert(
-                "", "end",
-                values=(
-                    row["date"].strftime("%Y-%m-%d"),
-                    row["type"],
-                    row["category"],
-                    row["subcategory"],
-                    f"${row['amount']:,.2f}",
-                ),
-                tags=(tag,)
+        now = datetime.now()
+        current_year = now.year
+        current_month = now.month
+
+        # Get budgets
+        monthly_budgets = self.transaction_manager.get_budgets('monthly')
+        yearly_budgets = self.transaction_manager.get_budgets('yearly')
+
+        monthly_budget_dict = {b['category']: b['amount'] for b in monthly_budgets}
+        yearly_budget_dict = {b['category']: b['amount'] for b in yearly_budgets}
+
+        # Get all transactions
+        df = self.transaction_manager.get_transactions_df()
+
+        # Calculate budget status for current year
+        self._update_period_status(
+            df, str(current_year), 'yearly',
+            monthly_budget_dict, yearly_budget_dict,
+            self.year_label, self.year_status_label,
+            self.year_progress, self.year_details_label,
+            f"{current_year}:"
+        )
+
+        # Calculate budget status for current month
+        current_period = f"{current_year}-{current_month:02d}"
+        month_name = calendar.month_abbr[current_month]
+        self._update_period_status(
+            df, current_period, 'monthly',
+            monthly_budget_dict, yearly_budget_dict,
+            self.current_month_label, self.current_month_status,
+            self.current_month_progress, self.current_month_details,
+            f"{month_name}:"
+        )
+
+        # Update categories at risk
+        self._update_categories_at_risk(df, current_period, monthly_budget_dict, yearly_budget_dict)
+
+    def _update_categories_at_risk(self, df, current_period, monthly_budget_dict, yearly_budget_dict):
+        """Update the categories at risk display"""
+        ANNUAL_ONLY_CATEGORIES = {'Insurance', 'Property Tax', 'HOA', 'Subscriptions'}
+
+        if not monthly_budget_dict and not yearly_budget_dict:
+            self.categories_risk_label.config(text="")
+            return
+
+        # Build effective monthly budgets
+        effective_budgets = {}
+        for category, amount in monthly_budget_dict.items():
+            if category not in ANNUAL_ONLY_CATEGORIES:
+                effective_budgets[category] = amount
+        for category, amount in yearly_budget_dict.items():
+            if category in ANNUAL_ONLY_CATEGORIES:
+                effective_budgets[category] = amount / 12
+
+        if df.empty:
+            self.categories_risk_label.config(text="")
+            return
+
+        # Filter to current month expenses
+        df_filtered = df[df['date'].dt.to_period('M') == pd.Period(current_period)]
+        df_expenses = df_filtered[df_filtered['type'] == 'Expense']
+        spending = df_expenses.groupby('category')['amount'].sum().to_dict()
+
+        # Find categories at risk (>80%) or over budget (>100%)
+        over_budget = []
+        at_risk = []
+
+        for category, budget in effective_budgets.items():
+            if budget > 0:
+                spent = spending.get(category, 0)
+                percentage = (spent / budget) * 100
+                if percentage > 100:
+                    over_budget.append(f"{category}: ${spent:,.0f}/${budget:,.0f} ({percentage:.0f}%)")
+                elif percentage > 80:
+                    at_risk.append(f"{category}: ${spent:,.0f}/${budget:,.0f} ({percentage:.0f}%)")
+
+        # Build display text
+        parts = []
+        if over_budget:
+            parts.append(f"Over Budget: {', '.join(over_budget)}")
+        if at_risk:
+            parts.append(f"Near Limit: {', '.join(at_risk)}")
+
+        if parts:
+            self.categories_risk_label.config(
+                text=" | ".join(parts),
+                foreground="#ff6666" if over_budget else "#ffaa00"
             )
-        
-        # Configure row colors if not already done
-        if not self._tx_table_configured:
-            self.tx_table.tag_configure("income", background="#09290b")
-            self.tx_table.tag_configure("expense", background="#27060b")
-            self._tx_table_configured = True
+        else:
+            self.categories_risk_label.config(text="All categories on track", foreground="#44ff44")
+
+    def _update_period_status(self, df, period, period_type, monthly_budget_dict,
+                              yearly_budget_dict, label, status_label, progress, details_label, label_text):
+        """Update status labels for a specific period"""
+        # Annual-only categories (typically paid yearly)
+        ANNUAL_ONLY_CATEGORIES = {'Insurance', 'Property Tax', 'HOA', 'Subscriptions'}
+
+        label.config(text=label_text)
+
+        # Build effective budgets
+        total_budget = 0
+        if period_type == 'monthly':
+            for category, amount in monthly_budget_dict.items():
+                if category not in ANNUAL_ONLY_CATEGORIES:
+                    total_budget += amount
+            for category, amount in yearly_budget_dict.items():
+                if category in ANNUAL_ONLY_CATEGORIES:
+                    total_budget += amount / 12
+        else:  # yearly
+            for category, amount in monthly_budget_dict.items():
+                if category not in ANNUAL_ONLY_CATEGORIES:
+                    total_budget += amount * 12
+            for category, amount in yearly_budget_dict.items():
+                if category in ANNUAL_ONLY_CATEGORIES:
+                    total_budget += amount
+
+        if total_budget == 0:
+            status_label.config(text="No budget set", foreground="gray")
+            progress['value'] = 0
+            details_label.config(text="")
+            return
+
+        # Filter transactions by period
+        if df.empty:
+            total_spent = 0
+        else:
+            if period_type == 'monthly':
+                df_filtered = df[df['date'].dt.to_period('M') == pd.Period(period)]
+            else:  # yearly
+                df_filtered = df[df['date'].dt.year == int(period)]
+
+            # Filter expenses only
+            df_expenses = df_filtered[df_filtered['type'] == 'Expense']
+            total_spent = df_expenses['amount'].sum()
+
+        # Calculate percentage
+        percentage = (total_spent / total_budget) * 100 if total_budget > 0 else 0
+
+        # Update progress bar (cap at 100 for display)
+        progress['value'] = min(percentage, 100)
+
+        # Determine status and color
+        if percentage > 100:
+            status_text = "Over Budget"
+            color = "#ff4444"
+        elif percentage > 80:
+            status_text = "Warning"
+            color = "#ffaa00"
+        else:
+            status_text = "On Track"
+            color = "#44ff44"
+
+        status_label.config(text=status_text, foreground=color)
+        details_label.config(
+            text=f"${total_spent:,.0f} / ${total_budget:,.0f} ({percentage:.0f}%)",
+            foreground="white"
+        )
 
     def _apply_filter(self, df):
         self.logger.debug("Entered")
@@ -724,10 +869,9 @@ class HomeTab:
             spine.set_color("white")
 
         self.canvas.draw()
-        
-        # Clear transactions table
-        for row in self.tx_table.get_children():
-            self.tx_table.delete(row)
+
+        # Update budget status
+        self._update_budget_status()
 
     def _clear_charts(self):
         self.logger.debug("Entered")
