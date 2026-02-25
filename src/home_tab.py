@@ -14,6 +14,8 @@ from datetime import datetime
 from typing import Callable
 from Logger import *
 from utils import show_info, show_error, ask_yes_no
+from constants import (INCOME_CATEGORIES, EXPENSE_CATEGORIES, CONTRIBUTION_CATEGORIES,
+                       INCOME_SUBCATEGORIES, EXPENSE_SUBCATEGORIES, CONTRIBUTION_SUBCATEGORIES)
 
 
 class HomeTab:
@@ -206,6 +208,19 @@ class HomeTab:
             with open(filename, 'w', newline='', encoding='utf-8') as file:
                 tx_fields = ['date', 'type', 'category', 'subcategory', 'amount', 'description']
 
+                def format_date(val):
+                    """Format date to YYYY-MM-DD without time"""
+                    if pd.notna(val):
+                        try:
+                            return pd.to_datetime(val).strftime('%Y-%m-%d')
+                        except Exception:
+                            return val
+                    return val
+
+                def format_tx_row(tx, fields):
+                    """Format a transaction row with proper date formatting"""
+                    return {k: (format_date(tx[k]) if k == 'date' else tx[k]) for k in fields}
+
                 # --- INVESTMENTS SECTION (with related transactions) ---
                 file.write("# SECTION: INVESTMENTS\n")
                 if not investments_df.empty:
@@ -234,7 +249,7 @@ class HomeTab:
                         writer = csv.DictWriter(file, fieldnames=tx_fields)
                         writer.writeheader()
                         for _, tx in inv_txs.sort_values(by='date').iterrows():
-                            writer.writerow({k: tx[k] for k in tx_fields})
+                            writer.writerow(format_tx_row(tx, tx_fields))
 
                 # --- SAVINGS ACCOUNTS SECTION (with related transactions) ---
                 file.write("\n# SECTION: SAVINGS_ACCOUNTS\n")
@@ -264,7 +279,7 @@ class HomeTab:
                         writer = csv.DictWriter(file, fieldnames=tx_fields)
                         writer.writeheader()
                         for _, tx in sav_txs.sort_values(by='date').iterrows():
-                            writer.writerow({k: tx[k] for k in tx_fields})
+                            writer.writerow(format_tx_row(tx, tx_fields))
 
                 # --- LOANS SECTION (with related transactions) ---
                 file.write("\n# SECTION: LOANS\n")
@@ -295,7 +310,7 @@ class HomeTab:
                         writer = csv.DictWriter(file, fieldnames=tx_fields)
                         writer.writeheader()
                         for _, tx in loan_txs.sort_values(by='date').iterrows():
-                            writer.writerow({k: tx[k] for k in tx_fields})
+                            writer.writerow(format_tx_row(tx, tx_fields))
 
                 # --- POSSESSIONS SECTION ---
                 file.write("\n# SECTION: POSSESSIONS\n")
@@ -323,7 +338,27 @@ class HomeTab:
 
                     sorted_transactions = other_txs.sort_values(by='date')
                     for _, tx in sorted_transactions.iterrows():
-                        writer.writerow({k: tx[k] for k in tx_fields})
+                        writer.writerow(format_tx_row(tx, tx_fields))
+
+                # --- CATEGORIES REFERENCE SECTION (ignored on import) ---
+                file.write("\n# REFERENCE: CATEGORIES\n")
+                file.write("# This section lists allowed categories and subcategories for reference.\n")
+                file.write("# It is ignored when importing data.\n\n")
+
+                file.write("# INCOME CATEGORIES:\n")
+                for cat in INCOME_CATEGORIES:
+                    subcats = INCOME_SUBCATEGORIES.get(cat, [])
+                    file.write(f"#   {cat}: {', '.join(subcats)}\n")
+
+                file.write("\n# EXPENSE CATEGORIES:\n")
+                for cat in EXPENSE_CATEGORIES:
+                    subcats = EXPENSE_SUBCATEGORIES.get(cat, [])
+                    file.write(f"#   {cat}: {', '.join(subcats)}\n")
+
+                file.write("\n# CONTRIBUTION CATEGORIES (for Savings/Investment/Loan deposits):\n")
+                for cat in CONTRIBUTION_CATEGORIES:
+                    subcats = CONTRIBUTION_SUBCATEGORIES.get(cat, [])
+                    file.write(f"#   {cat}: {', '.join(subcats)}\n")
 
             # Summary message
             contrib_count = len(contribution_txs) if contribution_txs is not None and not contribution_txs.empty else 0

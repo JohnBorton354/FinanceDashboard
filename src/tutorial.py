@@ -10,6 +10,9 @@ import os
 import sys
 from datetime import datetime, timedelta
 from typing import Callable, List, Optional
+import pandas as pd
+from constants import (INCOME_CATEGORIES, EXPENSE_CATEGORIES, CONTRIBUTION_CATEGORIES,
+                       INCOME_SUBCATEGORIES, EXPENSE_SUBCATEGORIES, CONTRIBUTION_SUBCATEGORIES)
 
 
 def get_config_path() -> str:
@@ -374,6 +377,19 @@ class DummyDataManager:
                 tx_df = self.data_manager.get_transactions_df()
                 contrib_fields = ['date', 'amount', 'notes']
 
+                def format_date(val):
+                    """Format date to YYYY-MM-DD without time"""
+                    if pd.notna(val):
+                        try:
+                            return pd.to_datetime(val).strftime('%Y-%m-%d')
+                        except Exception:
+                            return val
+                    return val
+
+                def format_row(row, fields):
+                    """Format a row with proper date formatting"""
+                    return {k: (format_date(row.get(k, '')) if k == 'date' else row.get(k, '')) for k in fields}
+
                 # Transactions (Income/Expense only)
                 file.write("# SECTION: TRANSACTIONS\n")
                 if tx_df is not None and not tx_df.empty:
@@ -382,7 +398,7 @@ class DummyDataManager:
                     writer.writeheader()
                     regular_tx = tx_df[tx_df['type'].isin(['Income', 'Expense'])]
                     for _, tx in regular_tx.iterrows():
-                        writer.writerow({k: tx.get(k, '') for k in tx_fields})
+                        writer.writerow(format_row(tx, tx_fields))
 
                 # Investments
                 file.write("\n# SECTION: INVESTMENTS\n")
@@ -407,7 +423,7 @@ class DummyDataManager:
                             for _, contrib in inv_contribs.iterrows():
                                 writer.writerow({
                                     'asset_name': inv_name,
-                                    'date': contrib.get('date', ''),
+                                    'date': format_date(contrib.get('date', '')),
                                     'amount': contrib.get('amount', ''),
                                     'notes': contrib.get('notes', '')
                                 })
@@ -435,7 +451,7 @@ class DummyDataManager:
                             for _, deposit in sav_deposits.iterrows():
                                 writer.writerow({
                                     'asset_name': sav_name,
-                                    'date': deposit.get('date', ''),
+                                    'date': format_date(deposit.get('date', '')),
                                     'amount': deposit.get('amount', ''),
                                     'notes': deposit.get('notes', '')
                                 })
@@ -464,7 +480,7 @@ class DummyDataManager:
                             for _, payment in loan_payments.iterrows():
                                 writer.writerow({
                                     'asset_name': loan_name,
-                                    'date': payment.get('date', ''),
+                                    'date': format_date(payment.get('date', '')),
                                     'amount': payment.get('amount', ''),
                                     'notes': payment.get('notes', '')
                                 })
@@ -479,6 +495,26 @@ class DummyDataManager:
                     writer.writeheader()
                     for _, poss in poss_df.iterrows():
                         writer.writerow({k: poss.get(k, '') for k in poss_fields})
+
+                # --- CATEGORIES REFERENCE SECTION (ignored on import) ---
+                file.write("\n# REFERENCE: CATEGORIES\n")
+                file.write("# This section lists allowed categories and subcategories for reference.\n")
+                file.write("# It is ignored when importing data.\n\n")
+
+                file.write("# INCOME CATEGORIES:\n")
+                for cat in INCOME_CATEGORIES:
+                    subcats = INCOME_SUBCATEGORIES.get(cat, [])
+                    file.write(f"#   {cat}: {', '.join(subcats)}\n")
+
+                file.write("\n# EXPENSE CATEGORIES:\n")
+                for cat in EXPENSE_CATEGORIES:
+                    subcats = EXPENSE_SUBCATEGORIES.get(cat, [])
+                    file.write(f"#   {cat}: {', '.join(subcats)}\n")
+
+                file.write("\n# CONTRIBUTION CATEGORIES (for Savings/Investment/Loan deposits):\n")
+                for cat in CONTRIBUTION_CATEGORIES:
+                    subcats = CONTRIBUTION_SUBCATEGORIES.get(cat, [])
+                    file.write(f"#   {cat}: {', '.join(subcats)}\n")
 
             return filepath
         except Exception:
