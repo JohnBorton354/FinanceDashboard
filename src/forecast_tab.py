@@ -479,6 +479,14 @@ class ForecastTab:
 
     def _update_forecast(self):
         """Calculate and update the forecast chart"""
+        # Remove old hover annotation if it exists (it's a figure text, not an axes artist)
+        if self.hover_annotation is not None:
+            try:
+                self.hover_annotation.remove()
+            except (ValueError, AttributeError):
+                pass
+        self.hover_annotation = None
+
         self.ax.clear()
         self.ax.set_facecolor("#1e1e1e")
 
@@ -893,17 +901,12 @@ class ForecastTab:
             self.forecast_values_real = total_projection_adjusted * inflation_multipliers  # Convert to nominal
 
         # Create hover annotation (hidden initially)
-        if self.hover_annotation is not None:
-            try:
-                self.hover_annotation.remove()
-            except (ValueError, AttributeError):
-                pass  # Already removed by ax.clear()
-        self.hover_annotation = self.ax.annotate(
-            "", xy=(0, 0), xytext=(20, 20),
-            textcoords="offset points",
+        # Use figure pixels for positioning so tooltip follows cursor exactly
+        self.hover_annotation = self.fig.text(
+            0, 0, "",
+            fontsize=8, family='monospace', color='white',
             bbox=dict(boxstyle="round,pad=0.5", facecolor='#2e2e2e', edgecolor='wheat', alpha=0.95),
-            color='white', fontsize=8, family='monospace',
-            visible=False
+            visible=False, zorder=100
         )
 
         # Disconnect old event handler if exists
@@ -1022,18 +1025,19 @@ class ForecastTab:
 
                 tooltip_text = "\n".join(lines)
 
-                # Get figure width to determine offset direction
+                # Get figure dimensions
                 fig = self.ax.get_figure()
-                fig_width = fig.get_size_inches()[0] * fig.dpi
+                fig_width, fig_height = fig.get_size_inches() * fig.dpi
 
-                # Calculate offset to keep tooltip inside figure
-                x_pixel = event.x
-                x_offset = 20 if x_pixel < fig_width * 0.7 else -180
+                # Calculate position in figure fraction coordinates (0-1)
+                x_frac = event.x / fig_width
+                y_frac = event.y / fig_height
 
-                # Position tooltip at cursor location using figure pixels
-                self.hover_annotation.xy = (event.x, event.y)
-                self.hover_annotation.xycoords = 'figure pixels'
-                self.hover_annotation.xyann = (x_offset, 0)
+                # Offset to keep tooltip inside figure
+                x_offset = 0.02 if x_frac < 0.7 else -0.25
+
+                # Position tooltip at cursor location
+                self.hover_annotation.set_position((x_frac + x_offset, y_frac))
                 self.hover_annotation.set_text(tooltip_text)
                 self.hover_annotation.set_visible(True)
                 self.canvas.draw_idle()
