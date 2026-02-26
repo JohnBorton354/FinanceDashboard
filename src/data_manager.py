@@ -14,7 +14,6 @@ Asset Management:
 """
 
 import sqlite3
-import os
 import pandas as pd
 from datetime import datetime, timedelta
 from typing import List, Dict, Optional, Tuple
@@ -1358,6 +1357,131 @@ class DataManager:
             self.logger.error(f"Error getting loan remaining balance: {e}")
             return None
 
+    def get_loan_effective_balance(self, loan_id: int) -> float:
+        """
+        Calculate the effective remaining balance of a loan including accrued interest.
+
+        This calculates the balance by:
+        1. Starting from origination with original_amount
+        2. For each month until now, apply monthly interest
+        3. Subtract any payments made (from contribution transactions)
+
+        Returns the current effective balance with interest applied.
+        """
+        self.logger.debug(f"Calculating effective balance for loan id={loan_id}")
+        try:
+            from datetime import datetime
+            from dateutil.relativedelta import relativedelta
+
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+
+                # Get loan details
+                cursor.execute('''
+                    SELECT name, original_amount, remaining_balance, interest_rate, origination_date
+                    FROM loans WHERE id = ?
+                ''', (loan_id,))
+                result = cursor.fetchone()
+                if not result:
+                    return 0.0
+
+                name, original_amount, remaining_balance, interest_rate, origination_date = result
+
+                # If no origination date or interest rate, just return stored balance
+                if not origination_date or not interest_rate:
+                    return remaining_balance or 0.0
+
+                # Parse origination date
+                try:
+                    if isinstance(origination_date, str):
+                        orig_date = datetime.strptime(origination_date.split(' ')[0], '%Y-%m-%d')
+                    else:
+                        orig_date = origination_date
+                except:
+                    return remaining_balance or 0.0
+
+                # Get all payments for this loan (contributions where category matches loan name)
+                cursor.execute('''
+                    SELECT date, amount FROM transactions
+                    WHERE type = 'Contribution' AND category = ?
+                    ORDER BY date
+                ''', (name,))
+                payments = cursor.fetchall()
+
+                # Build payment schedule by month
+                payment_by_month = {}
+                for pay_date, amount in payments:
+                    try:
+                        if isinstance(pay_date, str):
+                            pd_date = datetime.strptime(pay_date.split(' ')[0], '%Y-%m-%d')
+                        else:
+                            pd_date = pay_date
+                        month_key = (pd_date.year, pd_date.month)
+                        payment_by_month[month_key] = payment_by_month.get(month_key, 0) + amount
+                    except:
+                        continue
+
+                # Calculate balance month by month with interest
+                monthly_rate = (interest_rate / 100) / 12
+                balance = original_amount
+                current_date = orig_date
+                now = datetime.now()
+
+                while current_date < now:
+                    # Apply monthly interest
+                    interest = balance * monthly_rate
+                    balance += interest
+
+                    # Apply any payments made this month
+                    month_key = (current_date.year, current_date.month)
+                    if month_key in payment_by_month:
+                        balance -= payment_by_month[month_key]
+
+                    # Move to next month
+                    current_date += relativedelta(months=1)
+
+                    # Loan can't go below 0
+                    if balance <= 0:
+                        balance = 0
+                        break
+
+                return max(0, balance)
+
+        except Exception as e:
+            self.logger.error(f"Error calculating effective loan balance: {e}")
+            # Fallback to stored remaining_balance
+            return self.get_loan_remaining_balance(loan_id) or 0.0
+
+    def get_total_debt_with_interest(self) -> float:
+        """Get total remaining balance of all loans including accrued interest"""
+        self.logger.debug("Entered")
+        try:
+            loans_df = self.get_loans_df()
+            if loans_df.empty:
+                return 0.0
+
+            total = 0.0
+            for _, loan in loans_df.iterrows():
+                total += self.get_loan_effective_balance(loan['id'])
+            return total
+        except Exception as e:
+            self.logger.error(f"Error getting total debt with interest: {e}")
+            return self.get_total_debt()
+
+    def update_loan_balance_from_contributions(self, loan_id: int) -> float:
+        """
+        Update a loan's remaining_balance based on all contribution payments made.
+        Returns the new balance.
+        """
+        self.logger.debug(f"Updating loan balance from contributions for loan id={loan_id}")
+        try:
+            effective_balance = self.get_loan_effective_balance(loan_id)
+            self.update_loan(loan_id, remaining_balance=effective_balance)
+            return effective_balance
+        except Exception as e:
+            self.logger.error(f"Error updating loan balance from contributions: {e}")
+            return self.get_loan_remaining_balance(loan_id) or 0.0
+
     # ============================================================
     # ASSET VALUE HISTORY MANAGEMENT
     # ============================================================
@@ -1719,7 +1843,7 @@ class DataManager:
 
     def get_net_worth(self) -> Dict:
         self.logger.debug("Entered")
-        """Calculate comprehensive net worth"""
+        """Calculate comprehensive net worth including accrued loan interest"""
         assets = {
             'possessions': self.get_total_possessions_value(),
             'investments': self.get_total_investments_value(),
@@ -1727,7 +1851,7 @@ class DataManager:
         }
 
         liabilities = {
-            'loans': self.get_total_debt()
+            'loans': self.get_total_debt_with_interest()  # Uses effective balance with interest
         }
 
         total_assets = sum(assets.values())

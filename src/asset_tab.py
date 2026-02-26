@@ -224,7 +224,18 @@ class AssetTab:
         self.investment_ax.set_facecolor("#1e1e1e")
         self.investment_canvas = FigureCanvasTkAgg(self.investment_fig, chart_frame)
         self.investment_canvas.get_tk_widget().pack(fill='both', expand=True)
-    
+
+        # Tooltip for investment chart
+        self.investment_tooltip = self.investment_ax.annotate(
+            "", xy=(0, 0), xytext=(15, 15), textcoords="offset points",
+            bbox=dict(boxstyle="round,pad=0.5", facecolor="#2b2b2b", edgecolor="gray", alpha=0.9),
+            fontsize=9, color="white", visible=False, zorder=100
+        )
+        self.investment_chart_data = {'dates': [], 'values': [], 'contributions': []}
+        self.investment_canvas.mpl_connect('motion_notify_event',
+            lambda e: self._on_asset_chart_hover(e, self.investment_ax, self.investment_canvas,
+                self.investment_tooltip, self.investment_chart_data, 'Investment'))
+
     def _create_savings_tab(self):
         self.logger.debug("Entered")
         """Create savings accounts management tab with balance history chart"""
@@ -305,7 +316,18 @@ class AssetTab:
         self.savings_ax.set_facecolor("#1e1e1e")
         self.savings_canvas = FigureCanvasTkAgg(self.savings_fig, chart_frame)
         self.savings_canvas.get_tk_widget().pack(fill='both', expand=True)
-    
+
+        # Tooltip for savings chart
+        self.savings_tooltip = self.savings_ax.annotate(
+            "", xy=(0, 0), xytext=(15, 15), textcoords="offset points",
+            bbox=dict(boxstyle="round,pad=0.5", facecolor="#2b2b2b", edgecolor="gray", alpha=0.9),
+            fontsize=9, color="white", visible=False, zorder=100
+        )
+        self.savings_chart_data = {'dates': [], 'values': [], 'contributions': []}
+        self.savings_canvas.mpl_connect('motion_notify_event',
+            lambda e: self._on_asset_chart_hover(e, self.savings_ax, self.savings_canvas,
+                self.savings_tooltip, self.savings_chart_data, 'Savings'))
+
     def _create_loans_tab(self):
         self.logger.debug("Entered")
         """Create loans/debt management tab with payoff progress chart"""
@@ -389,7 +411,18 @@ class AssetTab:
         self.loan_ax.set_facecolor("#1e1e1e")
         self.loan_canvas = FigureCanvasTkAgg(self.loan_fig, chart_frame)
         self.loan_canvas.get_tk_widget().pack(fill='both', expand=True)
-    
+
+        # Tooltip for loan chart
+        self.loan_tooltip = self.loan_ax.annotate(
+            "", xy=(0, 0), xytext=(15, 15), textcoords="offset points",
+            bbox=dict(boxstyle="round,pad=0.5", facecolor="#2b2b2b", edgecolor="gray", alpha=0.9),
+            fontsize=9, color="white", visible=False, zorder=100
+        )
+        self.loan_chart_data = {'dates': [], 'values': [], 'payments': []}
+        self.loan_canvas.mpl_connect('motion_notify_event',
+            lambda e: self._on_asset_chart_hover(e, self.loan_ax, self.loan_canvas,
+                self.loan_tooltip, self.loan_chart_data, 'Loan'))
+
     def _create_calculator_tab(self):
         self.logger.debug("Entered")
         """Create interest/amortization calculator tab"""
@@ -1071,13 +1104,8 @@ Return on Investment: {roi:.2f}%"""
                                 new_balance = float(sav.iloc[0]['balance']) + amount
                                 self.data_manager.update_savings_account(int(item_id), balance=new_balance)
                     elif asset_type == 'loan':
-                        # Get remaining balance and subtract payment
-                        loan_df = self.data_manager.get_loans_df()
-                        if loan_df is not None and not loan_df.empty:
-                            loan = loan_df[loan_df['id'] == int(item_id)]
-                            if not loan.empty:
-                                new_balance = max(0, float(loan.iloc[0]['remaining_balance']) - amount)
-                                self.data_manager.update_loan(int(item_id), remaining_balance=new_balance)
+                        # Update loan balance based on all contributions with interest applied
+                        self.data_manager.update_loan_balance_from_contributions(int(item_id))
 
                     dialog.destroy()
                     self.refresh_callback()
@@ -1500,12 +1528,14 @@ Return on Investment: {roi:.2f}%"""
         loans_df = self.data_manager.get_loans_df()
         for _, row in loans_df.iterrows():
             monthly_contrib = row.get('monthly_contribution', 0) or 0
+            # Get effective balance with accrued interest
+            effective_balance = self.data_manager.get_loan_effective_balance(row['id'])
             self.loans_tree.insert('', 'end', tags=(str(row['id']),), values=(
                 row['name'],
                 row['type'],
                 row['origination_date'] or '',
                 f"${row['original_amount']:,.2f}",
-                f"${row['remaining_balance']:,.2f}",
+                f"${effective_balance:,.2f}",
                 f"{row['interest_rate']:.2f}%",
                 f"${row['monthly_payment']:,.2f}",
                 f"${monthly_contrib:,.2f}",
@@ -1559,6 +1589,13 @@ Return on Investment: {roi:.2f}%"""
         self.investment_ax.clear()
         self.investment_ax.set_facecolor("#1e1e1e")
 
+        # Recreate tooltip annotation after clear
+        self.investment_tooltip = self.investment_ax.annotate(
+            "", xy=(0, 0), xytext=(15, 15), textcoords="offset points",
+            bbox=dict(boxstyle="round,pad=0.5", facecolor="#2b2b2b", edgecolor="gray", alpha=0.9),
+            fontsize=9, color="white", visible=False, zorder=100
+        )
+
         selected = self.investment_history_var.get()
         investments_df = self.data_manager.get_investments_df()
 
@@ -1580,6 +1617,7 @@ Return on Investment: {roi:.2f}%"""
                 assets = self.data_manager.get_asset_names_for_type('investment')
                 asset_id = next((a['id'] for a in assets if a['name'] == selected), None)
                 if asset_id is None:
+                    self.investment_chart_data = {'dates': [], 'values': [], 'contributions': []}
                     self._show_no_data_message(self.investment_ax, self.investment_canvas)
                     return
                 df = self.data_manager.get_asset_history('investment', asset_id)
@@ -1594,41 +1632,64 @@ Return on Investment: {roi:.2f}%"""
                 else:
                     start_date = None
 
-            # Build date/value series starting from acquisition date with initial value
+            # Build date/value/contribution series starting from acquisition date with initial value
             all_dates = []
             all_values = []
+            all_contributions = []
 
             if start_date is not None and initial_value > 0:
                 all_dates.append(start_date)
                 all_values.append(initial_value)
+                all_contributions.append(initial_value)  # Initial investment as first contribution
 
             if not df.empty:
-                # Parse transaction dates
-                tx_dates = self._safe_parse_dates(df['record_date'])
-                valid_mask = pd.notna(tx_dates)
-                if valid_mask.any():
-                    tx_dates = tx_dates[valid_mask]
-                    tx_values = df[value_col][valid_mask]
+                # Parse transaction dates and sort by date
+                df = df.copy()
+                df['parsed_date'] = self._safe_parse_dates(df['record_date'])
+                df = df.dropna(subset=['parsed_date']).sort_values('parsed_date')
+
+                if not df.empty:
+                    tx_dates = df['parsed_date'].tolist()
+                    tx_values = df[value_col].tolist()
                     # Calculate cumulative values starting from initial
-                    cumulative = tx_values.cumsum() + initial_value
-                    all_dates.extend(tx_dates.tolist())
-                    all_values.extend(cumulative.tolist())
+                    cumulative = initial_value
+                    for i, val in enumerate(tx_values):
+                        cumulative += val
+                        all_dates.append(tx_dates[i])
+                        all_values.append(cumulative)
+                        all_contributions.append(val)
 
             if not all_dates:
                 # No transaction history but we have initial value - show current value
                 if initial_value > 0:
-                    from datetime import datetime
                     all_dates = [datetime.now()]
                     all_values = [initial_value]
+                    all_contributions = [initial_value]
                 else:
+                    self.investment_chart_data = {'dates': [], 'values': [], 'contributions': []}
                     self._show_no_data_message(self.investment_ax, self.investment_canvas)
                     return
 
+            # Store chart data for tooltip
+            self.investment_chart_data = {
+                'dates': all_dates,
+                'values': all_values,
+                'contributions': all_contributions
+            }
+
+            # Convert dates to matplotlib date numbers for proper time axis
+            import matplotlib.dates as mdates
             dates = pd.Series(all_dates)
             values = pd.Series(all_values)
+            date_nums = mdates.date2num(pd.to_datetime(dates))
 
-            self.investment_ax.plot(dates, values, 'lime', linewidth=2, marker='o', markersize=4)
-            self.investment_ax.fill_between(dates, values, alpha=0.3, color='lime')
+            self.investment_ax.plot(date_nums, values, 'lime', linewidth=2, drawstyle='steps-post')
+            self.investment_ax.fill_between(date_nums, values, alpha=0.3, color='lime', step='post')
+
+            # Configure x-axis as date axis
+            self.investment_ax.xaxis.set_major_formatter(mdates.DateFormatter('%Y-%m-%d'))
+            self.investment_ax.xaxis.set_major_locator(mdates.AutoDateLocator())
+            self.investment_fig.autofmt_xdate(rotation=30)
 
             # Add reference line for initial value
             if initial_value > 0:
@@ -1649,12 +1710,20 @@ Return on Investment: {roi:.2f}%"""
             self.investment_canvas.draw()
         except Exception as e:
             self.logger.error(f"Error updating investment chart: {e}")
+            self.investment_chart_data = {'dates': [], 'values': [], 'contributions': []}
             self._show_no_data_message(self.investment_ax, self.investment_canvas)
 
     def _update_savings_chart(self):
         """Update savings balance chart based on selection"""
         self.savings_ax.clear()
         self.savings_ax.set_facecolor("#1e1e1e")
+
+        # Recreate tooltip annotation after clear
+        self.savings_tooltip = self.savings_ax.annotate(
+            "", xy=(0, 0), xytext=(15, 15), textcoords="offset points",
+            bbox=dict(boxstyle="round,pad=0.5", facecolor="#2b2b2b", edgecolor="gray", alpha=0.9),
+            fontsize=9, color="white", visible=False, zorder=100
+        )
 
         selected = self.savings_history_var.get()
         savings_df = self.data_manager.get_savings_accounts_df()
@@ -1676,6 +1745,7 @@ Return on Investment: {roi:.2f}%"""
                 assets = self.data_manager.get_asset_names_for_type('savings')
                 asset_id = next((a['id'] for a in assets if a['name'] == selected), None)
                 if asset_id is None:
+                    self.savings_chart_data = {'dates': [], 'values': [], 'contributions': []}
                     self._show_no_data_message(self.savings_ax, self.savings_canvas)
                     return
                 df = self.data_manager.get_asset_history('savings', asset_id)
@@ -1690,9 +1760,10 @@ Return on Investment: {roi:.2f}%"""
                 else:
                     start_date = None
 
-            # Build date/value series
+            # Build date/value/contribution series
             all_dates = []
             all_values = []
+            all_contributions = []
 
             # Calculate starting balance (current balance minus all contributions)
             total_contributions = df[value_col].sum() if not df.empty else 0
@@ -1701,34 +1772,56 @@ Return on Investment: {roi:.2f}%"""
             if start_date is not None:
                 all_dates.append(start_date)
                 all_values.append(initial_balance)
+                all_contributions.append(initial_balance)  # Initial deposit
 
             if not df.empty:
-                # Parse transaction dates
-                tx_dates = self._safe_parse_dates(df['record_date'])
-                valid_mask = pd.notna(tx_dates)
-                if valid_mask.any():
-                    tx_dates = tx_dates[valid_mask]
-                    tx_values = df[value_col][valid_mask]
+                # Parse transaction dates and sort by date
+                df = df.copy()
+                df['parsed_date'] = self._safe_parse_dates(df['record_date'])
+                df = df.dropna(subset=['parsed_date']).sort_values('parsed_date')
+
+                if not df.empty:
+                    tx_dates = df['parsed_date'].tolist()
+                    tx_values = df[value_col].tolist()
                     # Calculate cumulative values starting from initial balance
-                    cumulative = tx_values.cumsum() + initial_balance
-                    all_dates.extend(tx_dates.tolist())
-                    all_values.extend(cumulative.tolist())
+                    cumulative = initial_balance
+                    for i, val in enumerate(tx_values):
+                        cumulative += val
+                        all_dates.append(tx_dates[i])
+                        all_values.append(cumulative)
+                        all_contributions.append(val)
 
             if not all_dates:
                 # No transaction history - show current balance
                 if current_balance > 0:
-                    from datetime import datetime
                     all_dates = [datetime.now()]
                     all_values = [current_balance]
+                    all_contributions = [current_balance]
                 else:
+                    self.savings_chart_data = {'dates': [], 'values': [], 'contributions': []}
                     self._show_no_data_message(self.savings_ax, self.savings_canvas)
                     return
 
+            # Store chart data for tooltip
+            self.savings_chart_data = {
+                'dates': all_dates,
+                'values': all_values,
+                'contributions': all_contributions
+            }
+
+            # Convert dates to matplotlib date numbers for proper time axis
+            import matplotlib.dates as mdates
             dates = pd.Series(all_dates)
             values = pd.Series(all_values)
+            date_nums = mdates.date2num(pd.to_datetime(dates))
 
-            self.savings_ax.plot(dates, values, '#00F5D4', linewidth=2, marker='o', markersize=4)
-            self.savings_ax.fill_between(dates, values, alpha=0.3, color='#00F5D4')
+            self.savings_ax.plot(date_nums, values, '#00F5D4', linewidth=2, drawstyle='steps-post')
+            self.savings_ax.fill_between(date_nums, values, alpha=0.3, color='#00F5D4', step='post')
+
+            # Configure x-axis as date axis
+            self.savings_ax.xaxis.set_major_formatter(mdates.DateFormatter('%Y-%m-%d'))
+            self.savings_ax.xaxis.set_major_locator(mdates.AutoDateLocator())
+            self.savings_fig.autofmt_xdate(rotation=30)
 
             # Add reference line for initial balance if we have one
             if initial_balance > 0 and len(all_values) > 1:
@@ -1748,12 +1841,20 @@ Return on Investment: {roi:.2f}%"""
             self.savings_canvas.draw()
         except Exception as e:
             self.logger.error(f"Error updating savings chart: {e}")
+            self.savings_chart_data = {'dates': [], 'values': [], 'contributions': []}
             self._show_no_data_message(self.savings_ax, self.savings_canvas)
 
     def _update_loan_chart(self):
         """Update loan payoff progress chart based on selection"""
         self.loan_ax.clear()
         self.loan_ax.set_facecolor("#1e1e1e")
+
+        # Recreate tooltip annotation after clear
+        self.loan_tooltip = self.loan_ax.annotate(
+            "", xy=(0, 0), xytext=(15, 15), textcoords="offset points",
+            bbox=dict(boxstyle="round,pad=0.5", facecolor="#2b2b2b", edgecolor="gray", alpha=0.9),
+            fontsize=9, color="white", visible=False, zorder=100
+        )
 
         selected = self.loan_history_var.get()
         loans_df = self.data_manager.get_loans_df()
@@ -1775,6 +1876,7 @@ Return on Investment: {roi:.2f}%"""
                 assets = self.data_manager.get_asset_names_for_type('loan')
                 asset_id = next((a['id'] for a in assets if a['name'] == selected), None)
                 if asset_id is None:
+                    self.loan_chart_data = {'dates': [], 'values': [], 'payments': []}
                     self._show_no_data_message(self.loan_ax, self.loan_canvas)
                     return
                 df = self.data_manager.get_asset_history('loan', asset_id)
@@ -1789,45 +1891,84 @@ Return on Investment: {roi:.2f}%"""
                 else:
                     origination_date = None
 
-            # Build date/balance series starting from origination date
+            # Build date/balance/payment series starting from origination date
+            all_dates = []
+            all_balances = []
+            all_payments = []
+
             if origination_date is not None:
                 # Start with origination date at original amount
-                all_dates = [origination_date]
-                all_balances = [original_amount]
+                all_dates.append(origination_date)
+                all_balances.append(original_amount)
+                all_payments.append(0)  # No payment at origination
 
                 if not df.empty:
-                    # Add payment dates with remaining balances
-                    payment_dates = self._safe_parse_dates(df['record_date'])
-                    valid_mask = pd.notna(payment_dates)
-                    if valid_mask.any():
-                        payment_dates = payment_dates[valid_mask]
-                        values_filtered = df[value_col][valid_mask]
-                        cumulative_payments = values_filtered.cumsum()
-                        remaining_balances = (original_amount - cumulative_payments).clip(lower=0)
+                    # Parse and sort by date
+                    df = df.copy()
+                    df['parsed_date'] = self._safe_parse_dates(df['record_date'])
+                    df = df.dropna(subset=['parsed_date']).sort_values('parsed_date')
 
-                        all_dates.extend(payment_dates.tolist())
-                        all_balances.extend(remaining_balances.tolist())
+                    if not df.empty:
+                        tx_dates = df['parsed_date'].tolist()
+                        tx_values = df[value_col].tolist()
+                        cumulative = 0
+                        for i, val in enumerate(tx_values):
+                            cumulative += val
+                            remaining = max(0, original_amount - cumulative)
+                            all_dates.append(tx_dates[i])
+                            all_balances.append(remaining)
+                            all_payments.append(val)
 
                 dates = pd.Series(all_dates)
                 remaining_balance = pd.Series(all_balances)
             elif not df.empty:
                 # No origination date, just show payments
-                dates = self._safe_parse_dates(df['record_date'])
-                valid_mask = pd.notna(dates)
-                if not valid_mask.any():
+                df = df.copy()
+                df['parsed_date'] = self._safe_parse_dates(df['record_date'])
+                df = df.dropna(subset=['parsed_date']).sort_values('parsed_date')
+
+                if df.empty:
+                    self.loan_chart_data = {'dates': [], 'values': [], 'payments': []}
                     self._show_no_data_message(self.loan_ax, self.loan_canvas)
                     return
-                dates = dates[valid_mask]
-                values_filtered = df[value_col][valid_mask]
-                cumulative_payments = values_filtered.cumsum()
-                remaining_balance = (original_amount - cumulative_payments).clip(lower=0)
+
+                tx_dates = df['parsed_date'].tolist()
+                tx_values = df[value_col].tolist()
+                cumulative = 0
+                for i, val in enumerate(tx_values):
+                    cumulative += val
+                    remaining = max(0, original_amount - cumulative)
+                    all_dates.append(tx_dates[i])
+                    all_balances.append(remaining)
+                    all_payments.append(val)
+
+                dates = pd.Series(all_dates)
+                remaining_balance = pd.Series(all_balances)
             else:
+                self.loan_chart_data = {'dates': [], 'values': [], 'payments': []}
                 self._show_no_data_message(self.loan_ax, self.loan_canvas)
                 return
 
-            # Plot remaining balance
-            self.loan_ax.plot(dates, remaining_balance, 'cyan', linewidth=2, marker='o', markersize=4, label='Remaining Balance')
-            self.loan_ax.fill_between(dates, remaining_balance, alpha=0.3, color='cyan')
+            # Store chart data for tooltip
+            self.loan_chart_data = {
+                'dates': all_dates,
+                'values': all_balances,
+                'payments': all_payments
+            }
+
+            # Convert dates to matplotlib date numbers for proper time axis
+            import matplotlib.dates as mdates
+            # Ensure dates are proper datetime objects for matplotlib
+            date_nums = mdates.date2num(pd.to_datetime(dates))
+
+            # Plot remaining balance using numeric dates
+            self.loan_ax.plot(date_nums, remaining_balance, 'cyan', linewidth=2, drawstyle='steps-post', label='Remaining Balance')
+            self.loan_ax.fill_between(date_nums, remaining_balance, alpha=0.3, color='cyan', step='post')
+
+            # Configure x-axis as date axis
+            self.loan_ax.xaxis.set_major_formatter(mdates.DateFormatter('%Y-%m-%d'))
+            self.loan_ax.xaxis.set_major_locator(mdates.AutoDateLocator())
+            self.loan_fig.autofmt_xdate(rotation=30)
 
             # Add original amount reference line
             if original_amount > 0:
@@ -1850,13 +1991,14 @@ Return on Investment: {roi:.2f}%"""
             self.loan_canvas.draw()
         except Exception as e:
             self.logger.error(f"Error updating loan chart: {e}")
+            self.loan_chart_data = {'dates': [], 'values': [], 'payments': []}
             self._show_no_data_message(self.loan_ax, self.loan_canvas)
 
     def _safe_parse_dates(self, date_series):
         """Safely parse dates from various formats with error handling"""
         try:
-            # Try standard parsing first with multiple format inference
-            dates = pd.to_datetime(date_series, errors='coerce', infer_datetime_format=True)
+            # Try standard parsing first (format='mixed' handles multiple formats)
+            dates = pd.to_datetime(date_series, errors='coerce', format='mixed')
 
             # If all dates failed to parse, try common formats manually
             if dates.isna().all():
@@ -1873,8 +2015,11 @@ Return on Investment: {roi:.2f}%"""
             return dates
         except Exception as e:
             self.logger.error(f"Error parsing dates: {e}")
-            # Return the series as-is, matplotlib may still handle it
-            return date_series
+            # Try without format parameter as fallback
+            try:
+                return pd.to_datetime(date_series, errors='coerce')
+            except:
+                return date_series
 
     def _update_possessions_chart(self):
         """Update possessions value chart based on selection"""
@@ -1961,3 +2106,74 @@ Return on Investment: {roi:.2f}%"""
         for spine in ax.spines.values():
             spine.set_color('wheat')
         canvas.draw()
+
+    def _on_asset_chart_hover(self, event, ax, canvas, tooltip, chart_data, asset_type):
+        """Handle mouse hover over asset chart to show tooltip"""
+        import matplotlib.dates as mdates
+
+        if event.inaxes != ax or not chart_data['dates'] or not chart_data['values']:
+            tooltip.set_visible(False)
+            canvas.draw_idle()
+            return
+
+        try:
+            # Find closest date point
+            min_dist = float('inf')
+            closest_idx = 0
+            for i, date in enumerate(chart_data['dates']):
+                if hasattr(date, 'timestamp'):
+                    date_num = mdates.date2num(date)
+                else:
+                    date_num = mdates.date2num(pd.to_datetime(date))
+                dist = abs(date_num - event.xdata)
+                if dist < min_dist:
+                    min_dist = dist
+                    closest_idx = i
+
+            # Only show tooltip if reasonably close to data
+            if min_dist < 5:  # Within ~5 days
+                date = chart_data['dates'][closest_idx]
+                value = chart_data['values'][closest_idx]
+
+                # Format date
+                if hasattr(date, 'strftime'):
+                    date_str = date.strftime('%Y-%m-%d')
+                else:
+                    date_str = str(date)[:10]
+
+                # Build tooltip text based on asset type
+                if asset_type == 'Loan':
+                    payment = chart_data.get('payments', [0] * len(chart_data['dates']))[closest_idx]
+                    tooltip_text = f"{date_str}\nBalance: ${value:,.2f}"
+                    if payment > 0:
+                        tooltip_text += f"\nPayment: ${payment:,.2f}"
+                else:
+                    contrib = chart_data.get('contributions', [0] * len(chart_data['dates']))[closest_idx]
+                    tooltip_text = f"{date_str}\nValue: ${value:,.2f}"
+                    if contrib > 0:
+                        tooltip_text += f"\nContribution: ${contrib:,.2f}"
+
+                # Get figure size to determine offset direction for keeping tooltip in bounds
+                fig = ax.get_figure()
+                fig_width, fig_height = fig.get_size_inches() * fig.dpi
+
+                # Calculate offset to keep tooltip inside figure
+                x_pixel = event.x
+                y_pixel = event.y
+                x_offset = 15 if x_pixel < fig_width * 0.7 else -120
+
+                # Position tooltip at exact cursor location using figure pixels
+                # Keep y at same level as cursor, only offset x
+                tooltip.xy = (x_pixel, y_pixel)
+                tooltip.xycoords = 'figure pixels'
+                tooltip.xyann = (x_offset, 0)
+                tooltip.set_text(tooltip_text)
+                tooltip.set_visible(True)
+            else:
+                tooltip.set_visible(False)
+
+            canvas.draw_idle()
+        except Exception as e:
+            self.logger.error(f"Error in asset chart hover: {e}")
+            tooltip.set_visible(False)
+            canvas.draw_idle()

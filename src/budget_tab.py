@@ -597,6 +597,8 @@ class BudgetTab:
             show_info(dialog, "Success", "Budgets saved successfully!")
             dialog.destroy()
             self.update_display()
+            # Refresh all tabs to reflect budget changes
+            self.refresh_callback()
 
         save_btn = tb.Button(button_frame, text="💾 Save Budget",
                             command=save_budgets, bootstyle="success",

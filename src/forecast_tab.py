@@ -270,8 +270,10 @@ class ForecastTab:
 
             for _, loan in loans.iterrows():
                 contrib = loan.get('monthly_contribution', 0) or loan.get('monthly_payment', 0) or 0
+                # Use effective balance with accrued interest
+                effective_balance = self.data_manager.get_loan_effective_balance(loan['id'])
                 self._add_asset_row(row, loan['id'], loan['name'], 'loan',
-                                   -loan['remaining_balance'], loan.get('interest_rate', 5),
+                                   -effective_balance, loan.get('interest_rate', 5),
                                    default_contribution=contrib,
                                    type_index=type_indices['loan'],
                                    type_count=type_counts['loan'])
@@ -892,7 +894,10 @@ class ForecastTab:
 
         # Create hover annotation (hidden initially)
         if self.hover_annotation is not None:
-            self.hover_annotation.remove()
+            try:
+                self.hover_annotation.remove()
+            except (ValueError, AttributeError):
+                pass  # Already removed by ax.clear()
         self.hover_annotation = self.ax.annotate(
             "", xy=(0, 0), xytext=(20, 20),
             textcoords="offset points",
@@ -1017,18 +1022,18 @@ class ForecastTab:
 
                 tooltip_text = "\n".join(lines)
 
-                # Determine tooltip position - float left when near right edge
-                xlim = self.ax.get_xlim()
-                x_range = xlim[1] - xlim[0]
-                x_position_ratio = (event.xdata - xlim[0]) / x_range
+                # Get figure width to determine offset direction
+                fig = self.ax.get_figure()
+                fig_width = fig.get_size_inches()[0] * fig.dpi
 
-                # If cursor is in the right 30% of the chart, show tooltip to the left
-                if x_position_ratio > 0.7:
-                    self.hover_annotation.set_position((-150, 20))
-                else:
-                    self.hover_annotation.set_position((20, 20))
+                # Calculate offset to keep tooltip inside figure
+                x_pixel = event.x
+                x_offset = 20 if x_pixel < fig_width * 0.7 else -180
 
-                self.hover_annotation.xy = (event.xdata, event.ydata)
+                # Position tooltip at cursor location using figure pixels
+                self.hover_annotation.xy = (event.x, event.y)
+                self.hover_annotation.xycoords = 'figure pixels'
+                self.hover_annotation.xyann = (x_offset, 0)
                 self.hover_annotation.set_text(tooltip_text)
                 self.hover_annotation.set_visible(True)
                 self.canvas.draw_idle()

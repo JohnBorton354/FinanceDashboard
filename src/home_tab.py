@@ -491,46 +491,65 @@ class HomeTab:
         budget_frame = ttk.LabelFrame(main_frame, text="Budget Status", padding=10)
         budget_frame.pack(fill="x", pady=(10, 0))
 
-        # Top row: Annual (left) and Monthly (right)
-        top_budget_frame = ttk.Frame(budget_frame)
-        top_budget_frame.pack(fill="x", pady=(0, 10))
+        # Container for two columns with separator
+        budget_columns = ttk.Frame(budget_frame)
+        budget_columns.pack(fill="x")
 
-        # Annual budget (left side)
-        year_frame = ttk.Frame(top_budget_frame)
-        year_frame.pack(side="left", expand=True, fill="x")
+        # Annual budget (left column)
+        year_column = ttk.Frame(budget_columns)
+        year_column.pack(side="left", expand=True, fill="both")
 
-        self.year_label = ttk.Label(year_frame, text="Annual:", font=("Arial", 11, "bold"))
+        ttk.Label(year_column, text="Annual", font=("Arial", 12, "bold")).pack(anchor="w")
+
+        year_header = ttk.Frame(year_column)
+        year_header.pack(fill="x", pady=(0, 5))
+
+        self.year_label = ttk.Label(year_header, text="", font=("Arial", 11, "bold"))
         self.year_label.pack(side="left", padx=(0, 10))
 
-        self.year_status_label = ttk.Label(year_frame, text="No budget set", font=("Arial", 11))
+        self.year_status_label = ttk.Label(year_header, text="No budget set", font=("Arial", 11))
         self.year_status_label.pack(side="left", padx=(0, 10))
 
-        self.year_progress = ttk.Progressbar(year_frame, length=150, mode='determinate')
+        self.year_progress = ttk.Progressbar(year_header, length=120, mode='determinate')
         self.year_progress.pack(side="left", padx=(0, 10))
 
-        self.year_details_label = ttk.Label(year_frame, text="", font=("Arial", 10))
+        self.year_details_label = ttk.Label(year_header, text="", font=("Arial", 10))
         self.year_details_label.pack(side="left")
 
-        # Current month (right side)
-        current_month_frame = ttk.Frame(top_budget_frame)
-        current_month_frame.pack(side="right", expand=True, fill="x")
+        # Annual categories at risk
+        self.year_risk_label = ttk.Label(year_column, text="", font=("Arial", 9),
+                                         wraplength=380, justify="left")
+        self.year_risk_label.pack(fill="x", anchor="w")
 
-        self.current_month_label = ttk.Label(current_month_frame, text="This Month:", font=("Arial", 11, "bold"))
+        # Vertical separator
+        separator = ttk.Separator(budget_columns, orient="vertical")
+        separator.pack(side="left", fill="y", padx=15)
+
+        # Monthly budget (right column)
+        month_column = ttk.Frame(budget_columns)
+        month_column.pack(side="left", expand=True, fill="both")
+
+        ttk.Label(month_column, text="Monthly", font=("Arial", 12, "bold")).pack(anchor="w")
+
+        month_header = ttk.Frame(month_column)
+        month_header.pack(fill="x", pady=(0, 5))
+
+        self.current_month_label = ttk.Label(month_header, text="", font=("Arial", 11, "bold"))
         self.current_month_label.pack(side="left", padx=(0, 10))
 
-        self.current_month_status = ttk.Label(current_month_frame, text="No budget set", font=("Arial", 11))
+        self.current_month_status = ttk.Label(month_header, text="No budget set", font=("Arial", 11))
         self.current_month_status.pack(side="left", padx=(0, 10))
 
-        self.current_month_progress = ttk.Progressbar(current_month_frame, length=150, mode='determinate')
+        self.current_month_progress = ttk.Progressbar(month_header, length=120, mode='determinate')
         self.current_month_progress.pack(side="left", padx=(0, 10))
 
-        self.current_month_details = ttk.Label(current_month_frame, text="", font=("Arial", 10))
+        self.current_month_details = ttk.Label(month_header, text="", font=("Arial", 10))
         self.current_month_details.pack(side="left")
 
-        # Categories at risk section
-        self.categories_risk_label = ttk.Label(budget_frame, text="", font=("Arial", 10),
-                                               wraplength=800, justify="left")
-        self.categories_risk_label.pack(fill="x", pady=(5, 0))
+        # Monthly categories at risk
+        self.month_risk_label = ttk.Label(month_column, text="", font=("Arial", 9),
+                                          wraplength=380, justify="left")
+        self.month_risk_label.pack(fill="x", anchor="w")
 
         # Bottom bar with Show Tutorial button (right-aligned)
         bottom_bar = ttk.Frame(main_frame)
@@ -550,6 +569,16 @@ class HomeTab:
             self._clear_charts()
             self._show_empty_state()
             return
+
+        # Set filter dates to min/max of transactions if filters are empty
+        start_str = self.filter_date_start.entry.get().strip()
+        end_str = self.filter_date_end.entry.get().strip()
+        if not start_str and not end_str and not df.empty:
+            min_date = df['date'].min()
+            max_date = df['date'].max()
+            if pd.notna(min_date) and pd.notna(max_date):
+                self.filter_date_start.entry.insert(0, min_date.strftime("%Y-%m-%d"))
+                self.filter_date_end.entry.insert(0, max_date.strftime("%Y-%m-%d"))
 
         # Apply filter
         df = self._apply_filter(df)
@@ -688,46 +717,61 @@ class HomeTab:
             monthly_budget_dict, yearly_budget_dict,
             self.year_label, self.year_status_label,
             self.year_progress, self.year_details_label,
-            f"{current_year}:"
+            str(current_year)
         )
 
         # Calculate budget status for current month
         current_period = f"{current_year}-{current_month:02d}"
-        month_name = calendar.month_abbr[current_month]
+        month_name = calendar.month_name[current_month]
         self._update_period_status(
             df, current_period, 'monthly',
             monthly_budget_dict, yearly_budget_dict,
             self.current_month_label, self.current_month_status,
             self.current_month_progress, self.current_month_details,
-            f"{month_name}:"
+            month_name
         )
 
-        # Update categories at risk
-        self._update_categories_at_risk(df, current_period, monthly_budget_dict, yearly_budget_dict)
+        # Update categories at risk for each period
+        self._update_categories_at_risk(df, str(current_year), 'yearly',
+                                        monthly_budget_dict, yearly_budget_dict, self.year_risk_label)
+        self._update_categories_at_risk(df, current_period, 'monthly',
+                                        monthly_budget_dict, yearly_budget_dict, self.month_risk_label)
 
-    def _update_categories_at_risk(self, df, current_period, monthly_budget_dict, yearly_budget_dict):
-        """Update the categories at risk display"""
+    def _update_categories_at_risk(self, df, period, period_type, monthly_budget_dict, yearly_budget_dict, target_label):
+        """Update the categories at risk display for a specific period"""
         ANNUAL_ONLY_CATEGORIES = {'Insurance', 'Property Tax', 'HOA', 'Subscriptions'}
 
         if not monthly_budget_dict and not yearly_budget_dict:
-            self.categories_risk_label.config(text="")
+            target_label.config(text="")
             return
 
-        # Build effective monthly budgets
+        # Build effective budgets based on period type
         effective_budgets = {}
-        for category, amount in monthly_budget_dict.items():
-            if category not in ANNUAL_ONLY_CATEGORIES:
-                effective_budgets[category] = amount
-        for category, amount in yearly_budget_dict.items():
-            if category in ANNUAL_ONLY_CATEGORIES:
-                effective_budgets[category] = amount / 12
+        if period_type == 'monthly':
+            for category, amount in monthly_budget_dict.items():
+                if category not in ANNUAL_ONLY_CATEGORIES:
+                    effective_budgets[category] = amount
+            for category, amount in yearly_budget_dict.items():
+                if category in ANNUAL_ONLY_CATEGORIES:
+                    effective_budgets[category] = amount / 12
+        else:  # yearly
+            for category, amount in monthly_budget_dict.items():
+                if category not in ANNUAL_ONLY_CATEGORIES:
+                    effective_budgets[category] = amount * 12
+            for category, amount in yearly_budget_dict.items():
+                if category in ANNUAL_ONLY_CATEGORIES:
+                    effective_budgets[category] = amount
 
         if df.empty:
-            self.categories_risk_label.config(text="")
+            target_label.config(text="")
             return
 
-        # Filter to current month expenses
-        df_filtered = df[df['date'].dt.to_period('M') == pd.Period(current_period)]
+        # Filter transactions by period
+        if period_type == 'monthly':
+            df_filtered = df[df['date'].dt.to_period('M') == pd.Period(period)]
+        else:  # yearly
+            df_filtered = df[df['date'].dt.year == int(period)]
+
         df_expenses = df_filtered[df_filtered['type'] == 'Expense']
         spending = df_expenses.groupby('category')['amount'].sum().to_dict()
 
@@ -747,17 +791,17 @@ class HomeTab:
         # Build display text
         parts = []
         if over_budget:
-            parts.append(f"Over Budget: {', '.join(over_budget)}")
+            parts.append(f"Over: {', '.join(over_budget)}")
         if at_risk:
-            parts.append(f"Near Limit: {', '.join(at_risk)}")
+            parts.append(f"Near: {', '.join(at_risk)}")
 
         if parts:
-            self.categories_risk_label.config(
+            target_label.config(
                 text=" | ".join(parts),
                 foreground="#ff6666" if over_budget else "#ffaa00"
             )
         else:
-            self.categories_risk_label.config(text="All categories on track", foreground="#44ff44")
+            target_label.config(text="All categories on track", foreground="#44ff44")
 
     def _update_period_status(self, df, period, period_type, monthly_budget_dict,
                               yearly_budget_dict, label, status_label, progress, details_label, label_text):
@@ -969,20 +1013,52 @@ class HomeTab:
                 data_entry['loan'] = row['amount']
             combined_data.append(data_entry)
 
+        # Get asset names to determine contribution types
+        investments_df = self.transaction_manager.get_investments_df()
+        savings_df = self.transaction_manager.get_savings_accounts_df()
+        loans_df = self.transaction_manager.get_loans_df()
+
+        investment_names = set(investments_df['name'].tolist()) if not investments_df.empty else set()
+        savings_names = set(savings_df['name'].tolist()) if not savings_df.empty else set()
+        loan_names = set(loans_df['name'].tolist()) if not loans_df.empty else set()
+
+        # Add monthly interest accrual entries for loans
+        if not loans_df.empty:
+            from dateutil.relativedelta import relativedelta
+            now = pd.Timestamp.now()
+
+            for _, loan in loans_df.iterrows():
+                if pd.notna(loan['origination_date']) and loan.get('interest_rate', 0) > 0:
+                    try:
+                        orig_date = pd.to_datetime(loan['origination_date'])
+                        monthly_rate = (loan['interest_rate'] / 100) / 12
+                        original_amount = loan['original_amount'] or 0
+
+                        # Calculate interest for each month from origination to now
+                        current_date = orig_date + relativedelta(months=1)
+                        running_balance = original_amount
+
+                        while current_date <= now:
+                            # Calculate interest for this month
+                            monthly_interest = running_balance * monthly_rate
+                            if monthly_interest > 0:
+                                combined_data.append({
+                                    'date': current_date,
+                                    'investment': 0,
+                                    'savings': 0,
+                                    'possession': 0,
+                                    'loan': monthly_interest  # Interest increases loan balance
+                                })
+                            running_balance += monthly_interest
+                            current_date += relativedelta(months=1)
+                    except Exception:
+                        pass
+
         # Add contribution transactions that change asset/liability values
         if not all_transactions.empty:
             contributions = all_transactions[all_transactions['type'] == 'Contribution'].copy()
             # Exclude Prior Payments (they're already reflected in origination values)
             contributions = contributions[contributions['subcategory'] != 'Prior Payment']
-
-            # Get asset names to determine contribution types
-            investments_df = self.transaction_manager.get_investments_df()
-            savings_df = self.transaction_manager.get_savings_accounts_df()
-            loans_df = self.transaction_manager.get_loans_df()
-
-            investment_names = set(investments_df['name'].tolist()) if not investments_df.empty else set()
-            savings_names = set(savings_df['name'].tolist()) if not savings_df.empty else set()
-            loan_names = set(loans_df['name'].tolist()) if not loans_df.empty else set()
 
             for _, row in contributions.iterrows():
                 data_entry = {
