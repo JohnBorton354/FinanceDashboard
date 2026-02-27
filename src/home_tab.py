@@ -397,13 +397,13 @@ class HomeTab:
 
         # Tooltip annotation (hidden by default)
         self.tooltip_annot = self.ax_networth.annotate(
-            "", xy=(0, 0), xytext=(15, 15),
+            "", xy=(0, 0), xytext=(10, 10),
             textcoords="offset points",
-            bbox=dict(boxstyle="round,pad=0.5", facecolor="#2b2b2b", edgecolor="gray", alpha=0.9),
+            bbox=dict(boxstyle="round,pad=0.5", fc="#2e2e2e", ec="white", alpha=0.95),
             fontsize=9, color="white",
-            visible=False,
             zorder=100  # Ensure tooltip is on top
         )
+        self.tooltip_annot.set_visible(False)
 
         # Store chart data for tooltip (includes breakdown info)
         self.chart_dates = []
@@ -635,13 +635,13 @@ class HomeTab:
 
         # Recreate tooltip annotation (clear() removes all artists)
         self.tooltip_annot = self.ax_networth.annotate(
-            "", xy=(0, 0), xytext=(15, 15),
+            "", xy=(0, 0), xytext=(10, 10),
             textcoords="offset points",
-            bbox=dict(boxstyle="round,pad=0.5", facecolor="#2b2b2b", edgecolor="gray", alpha=0.9),
+            bbox=dict(boxstyle="round,pad=0.5", fc="#2e2e2e", ec="white", alpha=0.95),
             fontsize=9, color="white",
-            visible=False,
             zorder=100  # Ensure tooltip is on top
         )
+        self.tooltip_annot.set_visible(False)
 
         chart_type = self.chart_type_var.get()
 
@@ -1499,8 +1499,8 @@ class HomeTab:
                     # Fallback: just show value
                     tooltip_text = f"{date_str}\n${value:,.2f}"
 
-                # Update annotation
-                self.tooltip_annot.xy = (mdates.date2num(pd.to_datetime(date)), value)
+                # Update annotation - position at cursor location
+                self.tooltip_annot.xy = (event.xdata, event.ydata)
                 self.tooltip_annot.set_text(tooltip_text)
                 self.tooltip_annot.set_visible(True)
             else:
