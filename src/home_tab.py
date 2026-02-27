@@ -1026,6 +1026,10 @@ class HomeTab:
         loan_payments_by_loan = {}  # {loan_name: [(date, amount), ...]}
         other_contributions = []  # Non-loan contributions
 
+        # Generic contribution categories that map to asset types
+        investment_categories = {'401k', 'IRA', 'Roth IRA'}
+        savings_categories = {'Emergency Fund', 'General Savings', 'Other Savings'}
+
         if not all_transactions.empty:
             contributions = all_transactions[all_transactions['type'] == 'Contribution'].copy()
             # Exclude Prior Payments (they're already reflected in origination values)
@@ -1034,30 +1038,93 @@ class HomeTab:
 
             for _, row in contributions.iterrows():
                 category = row['category']
-                # Skip if category is NaN or empty
-                if pd.isna(category) or category == '':
+                description = row.get('description', '')
+
+                # Skip if both category and description are NaN or empty
+                if (pd.isna(category) or category == '') and (pd.isna(description) or description == ''):
                     continue
-                if category in loan_names:
-                    # Collect loan payments by loan name for interest calculation
-                    if category not in loan_payments_by_loan:
-                        loan_payments_by_loan[category] = []
-                    loan_payments_by_loan[category].append((pd.to_datetime(row['date']), row['amount']))
-                elif category in investment_names:
-                    other_contributions.append({
-                        'date': row['date'],
-                        'investment': row['amount'],
-                        'savings': 0,
-                        'possession': 0,
-                        'loan': 0
-                    })
-                elif category in savings_names:
-                    other_contributions.append({
-                        'date': row['date'],
-                        'investment': 0,
-                        'savings': row['amount'],
-                        'possession': 0,
-                        'loan': 0
-                    })
+
+                # Normalize for comparison
+                category_str = str(category) if not pd.isna(category) else ''
+                description_str = str(description) if not pd.isna(description) else ''
+
+                # First try to match by category (asset name), then by description
+                matched = False
+
+                # Check loan names (category or description)
+                if category_str in loan_names:
+                    if category_str not in loan_payments_by_loan:
+                        loan_payments_by_loan[category_str] = []
+                    loan_payments_by_loan[category_str].append((pd.to_datetime(row['date']), row['amount']))
+                    matched = True
+                elif description_str in loan_names:
+                    if description_str not in loan_payments_by_loan:
+                        loan_payments_by_loan[description_str] = []
+                    loan_payments_by_loan[description_str].append((pd.to_datetime(row['date']), row['amount']))
+                    matched = True
+
+                # Check investment names (category or description)
+                if not matched:
+                    if category_str in investment_names:
+                        other_contributions.append({
+                            'date': row['date'],
+                            'investment': row['amount'],
+                            'savings': 0,
+                            'possession': 0,
+                            'loan': 0
+                        })
+                        matched = True
+                    elif description_str in investment_names:
+                        other_contributions.append({
+                            'date': row['date'],
+                            'investment': row['amount'],
+                            'savings': 0,
+                            'possession': 0,
+                            'loan': 0
+                        })
+                        matched = True
+
+                # Check savings names (category or description)
+                if not matched:
+                    if category_str in savings_names:
+                        other_contributions.append({
+                            'date': row['date'],
+                            'investment': 0,
+                            'savings': row['amount'],
+                            'possession': 0,
+                            'loan': 0
+                        })
+                        matched = True
+                    elif description_str in savings_names:
+                        other_contributions.append({
+                            'date': row['date'],
+                            'investment': 0,
+                            'savings': row['amount'],
+                            'possession': 0,
+                            'loan': 0
+                        })
+                        matched = True
+
+                # Handle generic contribution categories if not matched to specific asset
+                if not matched:
+                    if category_str in investment_categories:
+                        # Generic investment contribution (401k, IRA, Roth IRA)
+                        other_contributions.append({
+                            'date': row['date'],
+                            'investment': row['amount'],
+                            'savings': 0,
+                            'possession': 0,
+                            'loan': 0
+                        })
+                    elif category_str in savings_categories:
+                        # Generic savings contribution (Emergency Fund, General Savings, etc.)
+                        other_contributions.append({
+                            'date': row['date'],
+                            'investment': 0,
+                            'savings': row['amount'],
+                            'possession': 0,
+                            'loan': 0
+                        })
 
         # Add monthly interest accrual entries for loans, accounting for payments
         if not loans_df.empty:
