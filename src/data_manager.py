@@ -1385,11 +1385,26 @@ class DataManager:
                 if not result:
                     return 0.0
 
-                name, original_amount, remaining_balance, interest_rate, origination_date = result
+                name, original_amount, _remaining_balance, interest_rate, origination_date = result
 
-                # If no origination date or interest rate, just return stored balance
+                # Get all payments for this loan (contributions where description OR category matches loan name)
+                cursor.execute('''
+                    SELECT a.date, a.amount FROM transactions a JOIN transaction_types b
+                    ON a.transaction_type_id = b.id
+                    WHERE b.type = 'Contribution' AND (b.description = ? OR b.category = ?)
+                    AND COALESCE(b.subcategory, '') != 'Prior Payment'
+                    ORDER BY date
+                ''', (name, name))
+                payments = cursor.fetchall()
+
+                # Calculate total payments
+                total_payments = sum(amount for _, amount in payments)
+
+                # If no origination date or interest rate, calculate simple balance
                 if not origination_date or not interest_rate:
-                    return remaining_balance or 0.0
+                    # Simple calculation: original amount minus payments
+                    simple_balance = (original_amount or 0) - total_payments
+                    return max(0, simple_balance)
 
                 # Parse origination date
                 try:
@@ -1398,15 +1413,9 @@ class DataManager:
                     else:
                         orig_date = origination_date
                 except:
-                    return remaining_balance or 0.0
-                # Get all payments for this loan (contributions where category matches loan name)
-                cursor.execute('''
-                    SELECT a.date, a.amount FROM transactions a JOIN transaction_types b 
-                    ON a.transaction_type_id = b.id
-                    WHERE b.type = 'Contribution' AND b.description = ?
-                    ORDER BY date
-                ''', (name,))
-                payments = cursor.fetchall()
+                    # Fallback to simple calculation if date parsing fails
+                    simple_balance = (original_amount or 0) - total_payments
+                    return max(0, simple_balance)
                 # Build payment schedule by month
                 payment_by_month = {}
                 for pay_date, amount in payments:
