@@ -125,6 +125,27 @@ class BudgetTab:
         self.canvas = FigureCanvasTkAgg(self.fig, chart_frame)
         self.canvas.get_tk_widget().pack(fill='both', expand=True)
 
+        # Tooltip annotation (hidden by default)
+        self.tooltip_annot = self.ax.annotate(
+            "", xy=(0, 0), xytext=(15, 15),
+            textcoords="offset points",
+            bbox=dict(boxstyle="round,pad=0.5", fc="#2e2e2e", ec="wheat", alpha=0.95),
+            fontsize=10, color='wheat',
+            zorder=100  # Ensure tooltip is on top
+        )
+        self.tooltip_annot.set_visible(False)
+
+        # Store chart data for tooltip
+        self.chart_categories = []
+        self.chart_budgets = []
+        self.chart_spent = []
+        self.chart_percentages = []
+        self.budget_bars = None
+        self.spent_bars = None
+
+        # Connect motion event for tooltip
+        self.canvas.mpl_connect('motion_notify_event', self._on_chart_hover)
+
     def _on_period_type_changed(self):
         self.logger.debug("Entered")
         """Handle period type change"""
@@ -757,21 +778,29 @@ class BudgetTab:
         self.ax.clear()
         self.ax.set_facecolor("#1e1e1e")
 
+        # Store chart data for tooltip
+        self.chart_categories = categories
+        self.chart_budgets = budgets
+        self.chart_spent = spent
+        self.chart_percentages = percentages
+
         if not categories:
+            self.budget_bars = None
+            self.spent_bars = None
             self._show_empty_state()
             return
 
         x = np.arange(len(categories))
         width = 0.35
 
-        # Create bars
-        bars1 = self.ax.bar(x - width/2, budgets, width, label='Budget',
+        # Create bars and store references
+        self.budget_bars = self.ax.bar(x - width/2, budgets, width, label='Budget',
                            color='#4a90e2', alpha=0.8, edgecolor='white', linewidth=1)
-        bars2 = self.ax.bar(x + width/2, spent, width, label='Spent',
+        self.spent_bars = self.ax.bar(x + width/2, spent, width, label='Spent',
                            edgecolor='white', linewidth=1)
 
         # Color spent bars based on percentage
-        for i, (bar, pct) in enumerate(zip(bars2, percentages)):
+        for i, (bar, pct) in enumerate(zip(self.spent_bars, percentages)):
             if pct > 100:
                 bar.set_color('#ff6b6b')  # Red for over budget
             elif pct > 80:
@@ -800,6 +829,16 @@ class BudgetTab:
             spine.set_color('wheat')
             spine.set_linewidth(0.5)
 
+        # Recreate tooltip annotation after clearing axes
+        self.tooltip_annot = self.ax.annotate(
+            "", xy=(0, 0), xytext=(15, 15),
+            textcoords="offset points",
+            bbox=dict(boxstyle="round,pad=0.5", fc="#2e2e2e", ec="wheat", alpha=0.95),
+            fontsize=10, color='wheat',
+            zorder=100
+        )
+        self.tooltip_annot.set_visible(False)
+
         self.fig.tight_layout()
         self.canvas.draw()
 
@@ -815,3 +854,92 @@ class BudgetTab:
         for spine in self.ax.spines.values():
             spine.set_color('wheat')
         self.canvas.draw()
+
+    def _on_chart_hover(self, event):
+        """Handle mouse hover over chart to show tooltip with budget details"""
+        if event.inaxes != self.ax or not self.chart_categories:
+            if hasattr(self, 'tooltip_annot'):
+                self.tooltip_annot.set_visible(False)
+                self.canvas.draw_idle()
+            return
+
+        try:
+            # Check if mouse is over any bar
+            found_bar = False
+            tooltip_text = ""
+
+            # Check budget bars
+            if self.budget_bars:
+                for i, bar in enumerate(self.budget_bars):
+                    if bar.contains(event)[0]:
+                        category = self.chart_categories[i]
+                        budget = self.chart_budgets[i]
+                        spent = self.chart_spent[i]
+                        remaining = budget - spent
+                        pct = self.chart_percentages[i]
+
+                        # Determine status
+                        if pct > 100:
+                            status = "Over Budget"
+                        elif pct > 80:
+                            status = "Warning"
+                        else:
+                            status = "On Track"
+
+                        tooltip_text = (
+                            f"{category}\n"
+                            f"─────────────\n"
+                            f"Budget: ${budget:,.2f}\n"
+                            f"Spent: ${spent:,.2f}\n"
+                            f"Remaining: ${remaining:,.2f}\n"
+                            f"Used: {pct:.1f}%\n"
+                            f"Status: {status}"
+                        )
+                        found_bar = True
+                        break
+
+            # Check spent bars if not found in budget bars
+            if not found_bar and self.spent_bars:
+                for i, bar in enumerate(self.spent_bars):
+                    if bar.contains(event)[0]:
+                        category = self.chart_categories[i]
+                        budget = self.chart_budgets[i]
+                        spent = self.chart_spent[i]
+                        remaining = budget - spent
+                        pct = self.chart_percentages[i]
+
+                        # Determine status
+                        if pct > 100:
+                            status = "Over Budget"
+                        elif pct > 80:
+                            status = "Warning"
+                        else:
+                            status = "On Track"
+
+                        tooltip_text = (
+                            f"{category}\n"
+                            f"─────────────\n"
+                            f"Budget: ${budget:,.2f}\n"
+                            f"Spent: ${spent:,.2f}\n"
+                            f"Remaining: ${remaining:,.2f}\n"
+                            f"Used: {pct:.1f}%\n"
+                            f"Status: {status}"
+                        )
+                        found_bar = True
+                        break
+
+            if found_bar:
+                # Position tooltip at cursor location (like timeline tab)
+                self.tooltip_annot.xy = (event.xdata, event.ydata)
+                self.tooltip_annot.set_text(tooltip_text)
+                self.tooltip_annot.set_visible(True)
+            else:
+                self.tooltip_annot.set_visible(False)
+
+            self.canvas.draw_idle()
+
+        except Exception as e:
+            self.logger.error(f"Error in budget chart hover: {e}")
+            if hasattr(self, 'tooltip_annot'):
+                self.tooltip_annot.set_visible(False)
+                self.canvas.draw_idle()

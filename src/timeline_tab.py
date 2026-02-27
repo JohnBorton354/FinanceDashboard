@@ -280,8 +280,8 @@ class TimelineTab:
         # Use all weeks in the month
         weeks = sorted(all_weeks)
 
-        # Configure treeview columns
-        columns = ['Week'] + all_categories + ['Total']
+        # Configure treeview columns - Total moved next to Week
+        columns = ['Week', 'Total'] + all_categories
         self.timeline_tree['columns'] = columns
         self.timeline_tree['show'] = 'headings'
 
@@ -297,14 +297,21 @@ class TimelineTab:
         # Get full dataframe for subcategory breakdown
         full_df = df.copy()
 
+        # Track category totals for the summary row
+        category_totals = {cat: 0 for cat in all_categories}
+        grand_total = 0
+
+        # Collect all row data first
+        all_rows = []
+
         # Populate table and prepare chart data
         for week in weeks:
             week_data = week_category_data[week_category_data['week_start'] == week]
             week_str = week.strftime('%Y-%m-%d')
             week_labels.append(week_str)
 
-            row_values = [week_str]
             week_total = 0
+            category_amounts = []
 
             for cat in all_categories:
                 cat_data = week_data[week_data['category'] == cat]
@@ -313,15 +320,31 @@ class TimelineTab:
                 amount = cat_data['amount'].sum()
 
                 chart_data[cat].append(amount)
-                row_values.append(f"${amount:,.2f}" if amount > 0 else "-")
+                category_amounts.append(f"${amount:,.2f}" if amount > 0 else "-")
                 week_total += amount
+                category_totals[cat] += amount
 
                 # Get subcategory breakdown for this category and week
                 week_cat_df = full_df[(full_df['week_start'] == week) & (full_df['category'] == cat)]
                 subcat_breakdown = week_cat_df.groupby('subcategory')['amount'].sum().to_dict()
                 subcategory_data[cat].append(subcat_breakdown)
 
-            row_values.append(f"${week_total:,.2f}")
+            grand_total += week_total
+            # Row format: Week, Total, then categories
+            row_values = [week_str, f"${week_total:,.2f}"] + category_amounts
+            all_rows.append(row_values)
+
+        # Insert total row at the top
+        total_row = ['TOTAL', f"${grand_total:,.2f}"]
+        for cat in all_categories:
+            total_row.append(f"${category_totals[cat]:,.2f}" if category_totals[cat] > 0 else "-")
+        self.timeline_tree.insert('', 'end', values=total_row, tags=('total_row',))
+
+        # Configure tag for total row styling
+        self.timeline_tree.tag_configure('total_row', background='#2a4a2a', font=('TkDefaultFont', 9, 'bold'))
+
+        # Insert all data rows
+        for row_values in all_rows:
             self.timeline_tree.insert('', 'end', values=row_values)
 
         # Create stacked bar chart
@@ -356,8 +379,8 @@ class TimelineTab:
         # Use all 12 months
         months = sorted(all_months)
 
-        # Configure treeview columns
-        columns = ['Month'] + all_categories + ['Total']
+        # Configure treeview columns - Total moved next to Month
+        columns = ['Month', 'Total'] + all_categories
         self.timeline_tree['columns'] = columns
         self.timeline_tree['show'] = 'headings'
 
@@ -373,14 +396,21 @@ class TimelineTab:
         # Get full dataframe for subcategory breakdown
         full_df = df.copy()
 
+        # Track category totals for the summary row
+        category_totals = {cat: 0 for cat in all_categories}
+        grand_total = 0
+
+        # Collect all row data first
+        all_rows = []
+
         # Populate table and prepare chart data
         for month in months:
             month_data = month_category_data[month_category_data['month'] == month]
             month_str = str(month)
             month_labels.append(month_str)
 
-            row_values = [month_str]
             month_total = 0
+            category_amounts = []
 
             for cat in all_categories:
                 cat_data = month_data[month_data['category'] == cat]
@@ -389,15 +419,31 @@ class TimelineTab:
                 amount = cat_data['amount'].sum()
 
                 chart_data[cat].append(amount)
-                row_values.append(f"${amount:,.2f}" if amount > 0 else "-")
+                category_amounts.append(f"${amount:,.2f}" if amount > 0 else "-")
                 month_total += amount
+                category_totals[cat] += amount
 
                 # Get subcategory breakdown for this category and month
                 month_cat_df = full_df[(full_df['month'] == month) & (full_df['category'] == cat)]
                 subcat_breakdown = month_cat_df.groupby('subcategory')['amount'].sum().to_dict()
                 subcategory_data[cat].append(subcat_breakdown)
 
-            row_values.append(f"${month_total:,.2f}")
+            grand_total += month_total
+            # Row format: Month, Total, then categories
+            row_values = [month_str, f"${month_total:,.2f}"] + category_amounts
+            all_rows.append(row_values)
+
+        # Insert total row at the top
+        total_row = ['TOTAL', f"${grand_total:,.2f}"]
+        for cat in all_categories:
+            total_row.append(f"${category_totals[cat]:,.2f}" if category_totals[cat] > 0 else "-")
+        self.timeline_tree.insert('', 'end', values=total_row, tags=('total_row',))
+
+        # Configure tag for total row styling
+        self.timeline_tree.tag_configure('total_row', background='#2a4a2a', font=('TkDefaultFont', 9, 'bold'))
+
+        # Insert all data rows
+        for row_values in all_rows:
             self.timeline_tree.insert('', 'end', values=row_values)
 
         # Create stacked bar chart

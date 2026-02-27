@@ -1022,61 +1022,134 @@ class HomeTab:
         savings_names = set(savings_df['name'].tolist()) if not savings_df.empty else set()
         loan_names = set(loans_df['name'].tolist()) if not loans_df.empty else set()
 
-        # Add monthly interest accrual entries for loans
+        # Get contribution transactions to process alongside interest
+        loan_payments_by_loan = {}  # {loan_name: [(date, amount), ...]}
+        other_contributions = []  # Non-loan contributions
+
+        if not all_transactions.empty:
+            contributions = all_transactions[all_transactions['type'] == 'Contribution'].copy()
+            # Exclude Prior Payments (they're already reflected in origination values)
+            # Use fillna to handle NaN subcategories properly
+            contributions = contributions[contributions['subcategory'].fillna('').astype(str) != 'Prior Payment']
+
+            for _, row in contributions.iterrows():
+                category = row['category']
+                # Skip if category is NaN or empty
+                if pd.isna(category) or category == '':
+                    continue
+                if category in loan_names:
+                    # Collect loan payments by loan name for interest calculation
+                    if category not in loan_payments_by_loan:
+                        loan_payments_by_loan[category] = []
+                    loan_payments_by_loan[category].append((pd.to_datetime(row['date']), row['amount']))
+                elif category in investment_names:
+                    other_contributions.append({
+                        'date': row['date'],
+                        'investment': row['amount'],
+                        'savings': 0,
+                        'possession': 0,
+                        'loan': 0
+                    })
+                elif category in savings_names:
+                    other_contributions.append({
+                        'date': row['date'],
+                        'investment': 0,
+                        'savings': row['amount'],
+                        'possession': 0,
+                        'loan': 0
+                    })
+
+        # Add monthly interest accrual entries for loans, accounting for payments
         if not loans_df.empty:
             from dateutil.relativedelta import relativedelta
             now = pd.Timestamp.now()
 
             for _, loan in loans_df.iterrows():
-                if pd.notna(loan['origination_date']) and loan.get('interest_rate', 0) > 0:
-                    try:
-                        orig_date = pd.to_datetime(loan['origination_date'])
-                        monthly_rate = (loan['interest_rate'] / 100) / 12
-                        original_amount = loan['original_amount'] or 0
+                loan_name = loan['name']
+                orig_date_raw = loan.get('origination_date')
+                interest_rate = loan.get('interest_rate', 0) or 0
+                original_amount = loan.get('original_amount', 0) or 0
 
-                        # Calculate interest for each month from origination to now
+                # Get payments for this loan
+                payments = sorted(loan_payments_by_loan.get(loan_name, []), key=lambda x: x[0])
+
+                if pd.notna(orig_date_raw) and interest_rate > 0:
+                    try:
+                        orig_date = pd.to_datetime(orig_date_raw)
+                        monthly_rate = (interest_rate / 100) / 12
+
+                        payment_idx = 0
+
+                        # Calculate interest month by month, accounting for payments
                         current_date = orig_date + relativedelta(months=1)
                         running_balance = original_amount
 
-                        while current_date <= now:
-                            # Calculate interest for this month
-                            monthly_interest = running_balance * monthly_rate
-                            if monthly_interest > 0:
+                        while current_date <= now and running_balance > 0:
+                            # Apply any payments made before this interest date
+                            while payment_idx < len(payments) and payments[payment_idx][0] < current_date:
+                                payment_date, payment_amount = payments[payment_idx]
+                                # Add payment entry (reduces loan balance)
                                 combined_data.append({
-                                    'date': current_date,
+                                    'date': payment_date,
                                     'investment': 0,
                                     'savings': 0,
                                     'possession': 0,
-                                    'loan': monthly_interest  # Interest increases loan balance
+                                    'loan': -payment_amount
                                 })
-                            running_balance += monthly_interest
+                                running_balance = max(0, running_balance - payment_amount)
+                                payment_idx += 1
+
+                            # Calculate interest on current balance
+                            if running_balance > 0:
+                                monthly_interest = running_balance * monthly_rate
+                                if monthly_interest > 0:
+                                    combined_data.append({
+                                        'date': current_date,
+                                        'investment': 0,
+                                        'savings': 0,
+                                        'possession': 0,
+                                        'loan': monthly_interest
+                                    })
+                                running_balance += monthly_interest
+
                             current_date += relativedelta(months=1)
-                    except Exception:
-                        pass
 
-        # Add contribution transactions that change asset/liability values
-        if not all_transactions.empty:
-            contributions = all_transactions[all_transactions['type'] == 'Contribution'].copy()
-            # Exclude Prior Payments (they're already reflected in origination values)
-            contributions = contributions[contributions['subcategory'] != 'Prior Payment']
+                        # Add any remaining payments after the last interest date
+                        while payment_idx < len(payments):
+                            payment_date, payment_amount = payments[payment_idx]
+                            combined_data.append({
+                                'date': payment_date,
+                                'investment': 0,
+                                'savings': 0,
+                                'possession': 0,
+                                'loan': -payment_amount
+                            })
+                            payment_idx += 1
 
-            for _, row in contributions.iterrows():
-                data_entry = {
-                    'date': row['date'],
-                    'investment': 0,
-                    'savings': 0,
-                    'possession': 0,
-                    'loan': 0
-                }
-                category = row['category']
-                if category in loan_names:
-                    # Loan payments reduce liabilities (negative)
-                    data_entry['loan'] = -row['amount']
-                elif category in investment_names:
-                    data_entry['investment'] = row['amount']
-                elif category in savings_names:
-                    data_entry['savings'] = row['amount']
-                combined_data.append(data_entry)
+                    except Exception as e:
+                        self.logger.error(f"Error calculating interest for loan {loan_name}: {e}")
+                        # Fallback: add payments without interest calculation
+                        for payment_date, payment_amount in payments:
+                            combined_data.append({
+                                'date': payment_date,
+                                'investment': 0,
+                                'savings': 0,
+                                'possession': 0,
+                                'loan': -payment_amount
+                            })
+                else:
+                    # No interest rate - just add payments directly
+                    for payment_date, payment_amount in payments:
+                        combined_data.append({
+                            'date': payment_date,
+                            'investment': 0,
+                            'savings': 0,
+                            'possession': 0,
+                            'loan': -payment_amount
+                        })
+
+        # Add non-loan contributions
+        combined_data.extend(other_contributions)
 
         if combined_data:
             # Create combined DataFrame and sort by date

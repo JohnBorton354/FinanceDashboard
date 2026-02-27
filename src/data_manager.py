@@ -1399,15 +1399,14 @@ class DataManager:
                         orig_date = origination_date
                 except:
                     return remaining_balance or 0.0
-
                 # Get all payments for this loan (contributions where category matches loan name)
                 cursor.execute('''
-                    SELECT date, amount FROM transactions
-                    WHERE type = 'Contribution' AND category = ?
+                    SELECT a.date, a.amount FROM transactions a JOIN transaction_types b 
+                    ON a.transaction_type_id = b.id
+                    WHERE b.type = 'Contribution' AND b.description = ?
                     ORDER BY date
                 ''', (name,))
                 payments = cursor.fetchall()
-
                 # Build payment schedule by month
                 payment_by_month = {}
                 for pay_date, amount in payments:
@@ -1420,7 +1419,6 @@ class DataManager:
                         payment_by_month[month_key] = payment_by_month.get(month_key, 0) + amount
                     except:
                         continue
-
                 # Calculate balance month by month with interest
                 monthly_rate = (interest_rate / 100) / 12
                 balance = original_amount

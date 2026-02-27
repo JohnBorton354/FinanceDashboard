@@ -1892,9 +1892,30 @@ Return on Investment: {roi:.2f}%"""
                     origination_date = None
 
             # Build date/balance/payment series starting from origination date
+            # Account for interest accrual between payments
             all_dates = []
             all_balances = []
             all_payments = []
+
+            # Get interest rate for calculating accrual between payments
+            if selected == 'All Loans':
+                # For all loans, use weighted average interest rate or 0 if not available
+                if not loans_df.empty and 'interest_rate' in loans_df.columns:
+                    total_amount = loans_df['original_amount'].sum()
+                    if total_amount > 0:
+                        interest_rate = (loans_df['original_amount'] * loans_df['interest_rate'].fillna(0)).sum() / total_amount
+                    else:
+                        interest_rate = 0
+                else:
+                    interest_rate = 0
+            else:
+                # Get interest rate for this specific loan
+                loan_row = loans_df[loans_df['id'] == asset_id]
+                interest_rate = loan_row['interest_rate'].iloc[0] if not loan_row.empty and 'interest_rate' in loan_row.columns else 0
+                interest_rate = interest_rate if pd.notna(interest_rate) else 0
+
+            # Calculate monthly interest rate
+            monthly_rate = (interest_rate / 100) / 12 if interest_rate > 0 else 0
 
             if origination_date is not None:
                 # Start with origination date at original amount
@@ -1911,18 +1932,38 @@ Return on Investment: {roi:.2f}%"""
                     if not df.empty:
                         tx_dates = df['parsed_date'].tolist()
                         tx_values = df[value_col].tolist()
-                        cumulative = 0
+
+                        # Track balance with interest accrual between payments
+                        current_balance = original_amount
+                        last_date = origination_date
+
                         for i, val in enumerate(tx_values):
-                            cumulative += val
-                            remaining = max(0, original_amount - cumulative)
-                            all_dates.append(tx_dates[i])
-                            all_balances.append(remaining)
+                            payment_date = tx_dates[i]
+
+                            # Calculate interest accrued since last date
+                            if monthly_rate > 0 and last_date is not None:
+                                # Calculate months between dates (can be fractional)
+                                days_elapsed = (payment_date - last_date).days
+                                months_elapsed = days_elapsed / 30.44  # Average days per month
+
+                                # Compound interest for elapsed period
+                                if months_elapsed > 0:
+                                    accrued_interest = current_balance * ((1 + monthly_rate) ** months_elapsed - 1)
+                                    current_balance += accrued_interest
+
+                            # Apply payment to balance
+                            current_balance = max(0, current_balance - val)
+
+                            all_dates.append(payment_date)
+                            all_balances.append(current_balance)
                             all_payments.append(val)
+
+                            last_date = payment_date
 
                 dates = pd.Series(all_dates)
                 remaining_balance = pd.Series(all_balances)
             elif not df.empty:
-                # No origination date, just show payments
+                # No origination date, just show payments with interest
                 df = df.copy()
                 df['parsed_date'] = self._safe_parse_dates(df['record_date'])
                 df = df.dropna(subset=['parsed_date']).sort_values('parsed_date')
@@ -1934,13 +1975,31 @@ Return on Investment: {roi:.2f}%"""
 
                 tx_dates = df['parsed_date'].tolist()
                 tx_values = df[value_col].tolist()
-                cumulative = 0
+
+                # Track balance with interest accrual between payments
+                current_balance = original_amount
+                last_date = tx_dates[0] if tx_dates else None
+
                 for i, val in enumerate(tx_values):
-                    cumulative += val
-                    remaining = max(0, original_amount - cumulative)
-                    all_dates.append(tx_dates[i])
-                    all_balances.append(remaining)
+                    payment_date = tx_dates[i]
+
+                    # Calculate interest accrued since last date (skip for first payment)
+                    if monthly_rate > 0 and last_date is not None and i > 0:
+                        days_elapsed = (payment_date - last_date).days
+                        months_elapsed = days_elapsed / 30.44
+
+                        if months_elapsed > 0:
+                            accrued_interest = current_balance * ((1 + monthly_rate) ** months_elapsed - 1)
+                            current_balance += accrued_interest
+
+                    # Apply payment to balance
+                    current_balance = max(0, current_balance - val)
+
+                    all_dates.append(payment_date)
+                    all_balances.append(current_balance)
                     all_payments.append(val)
+
+                    last_date = payment_date
 
                 dates = pd.Series(all_dates)
                 remaining_balance = pd.Series(all_balances)
