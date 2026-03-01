@@ -1,0 +1,63 @@
+name: Build macOS App
+
+on:
+  workflow_dispatch:  # Manual trigger from GitHub Actions tab
+  push:
+    tags:
+      - 'v*'  # Also trigger on version tags
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller Pillow
+
+      - name: Convert icon to icns
+        run: |
+          python -c "
+          from PIL import Image
+          import os
+          import subprocess
+
+          img = Image.open('dashImage.ico')
+          iconset = 'dashImage.iconset'
+          os.makedirs(iconset, exist_ok=True)
+
+          sizes = [16, 32, 64, 128, 256, 512]
+          for size in sizes:
+              img.resize((size, size), Image.LANCZOS).save(f'{iconset}/icon_{size}x{size}.png')
+              if size <= 512:
+                  img.resize((size*2, size*2), Image.LANCZOS).save(f'{iconset}/icon_{size}x{size}@2x.png')
+
+          subprocess.run(['iconutil', '-c', 'icns', iconset, '-o', 'dashImage.icns'])
+          "
+
+      - name: Build macOS app
+        run: |
+          pyinstaller FinanceDashboard_macos.spec --noconfirm
+
+      - name: Create DMG
+        run: |
+          hdiutil create -volname "FinanceDashboard" -srcfolder dist/FinanceDashboard.app -ov -format UDZO dist/FinanceDashboard.dmg
+
+      - name: Upload macOS App
+        uses: actions/upload-artifact@v4
+        with:
+          name: FinanceDashboard-macOS
+          path: |
+            dist/FinanceDashboard.app
+            dist/FinanceDashboard.dmg
+          retention-days: 30

@@ -1143,6 +1143,128 @@ class DataManager:
             self.logger.error(f"Error getting total investments value: {e}")
             return 0.0
 
+    def get_investment_effective_value(self, investment_id: int) -> float:
+        """
+        Calculate the effective value of an investment including contributions.
+
+        This calculates the value by:
+        1. Starting from initial_investment at acquisition_date
+        2. Adding any contributions made (from contribution transactions)
+        3. Optionally applying return rate if available
+
+        Returns the current effective value.
+        """
+        self.logger.debug(f"Calculating effective value for investment id={investment_id}")
+        try:
+            from datetime import datetime
+            from dateutil.relativedelta import relativedelta
+
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+
+                # Get investment details
+                cursor.execute('''
+                    SELECT name, initial_investment, current_value, return_rate, acquisition_date
+                    FROM investments WHERE id = ?
+                ''', (investment_id,))
+                result = cursor.fetchone()
+                if not result:
+                    return 0.0
+
+                name, initial_investment, _current_value, return_rate, acquisition_date = result
+                initial_investment = initial_investment or 0
+                return_rate = return_rate or 0
+
+                # Get all contributions for this investment (where description OR category matches name)
+                # Investment contributions typically have category like '401k', 'IRA', etc.
+                cursor.execute('''
+                    SELECT a.date, a.amount FROM transactions a JOIN transaction_types b
+                    ON a.transaction_type_id = b.id
+                    WHERE b.type = 'Contribution' AND (b.description = ? OR b.category = ?)
+                    ORDER BY date
+                ''', (name, name))
+                contributions = cursor.fetchall()
+
+                # Calculate total contributions
+                total_contributions = sum(amount for _, amount in contributions)
+
+                # If no acquisition date or return rate, use simple sum
+                if not acquisition_date or not return_rate:
+                    return initial_investment + total_contributions
+
+                # Parse acquisition date
+                try:
+                    if isinstance(acquisition_date, str):
+                        acq_date = datetime.strptime(acquisition_date.split(' ')[0], '%Y-%m-%d')
+                    else:
+                        acq_date = acquisition_date
+                except:
+                    # Fallback to simple calculation
+                    return initial_investment + total_contributions
+
+                # Build contribution schedule by month
+                contribution_by_month = {}
+                for contrib_date, amount in contributions:
+                    try:
+                        if isinstance(contrib_date, str):
+                            cd_date = datetime.strptime(contrib_date.split(' ')[0], '%Y-%m-%d')
+                        else:
+                            cd_date = contrib_date
+                        month_key = (cd_date.year, cd_date.month)
+                        contribution_by_month[month_key] = contribution_by_month.get(month_key, 0) + amount
+                    except:
+                        continue
+
+                # Calculate value month by month with returns
+                monthly_rate = (return_rate / 100) / 12
+                value = initial_investment
+                current_date = acq_date
+                now = datetime.now()
+
+                while current_date < now:
+                    # Apply any contributions made this month
+                    month_key = (current_date.year, current_date.month)
+                    if month_key in contribution_by_month:
+                        value += contribution_by_month[month_key]
+
+                    # Apply monthly return
+                    if monthly_rate > 0:
+                        returns = value * monthly_rate
+                        value += returns
+
+                    # Move to next month
+                    current_date += relativedelta(months=1)
+
+                return max(0, value)
+
+        except Exception as e:
+            self.logger.error(f"Error calculating effective investment value: {e}")
+            # Fallback to stored current_value
+            try:
+                with self.get_connection() as conn:
+                    cursor = conn.cursor()
+                    cursor.execute('SELECT current_value FROM investments WHERE id = ?', (investment_id,))
+                    result = cursor.fetchone()
+                    return result[0] if result else 0.0
+            except:
+                return 0.0
+
+    def get_total_investments_with_contributions(self) -> float:
+        """Get total value of all investments including contributions and returns"""
+        self.logger.debug("Entered")
+        try:
+            investments_df = self.get_investments_df()
+            if investments_df.empty:
+                return 0.0
+
+            total = 0.0
+            for _, investment in investments_df.iterrows():
+                total += self.get_investment_effective_value(investment['id'])
+            return total
+        except Exception as e:
+            self.logger.error(f"Error getting total investments with contributions: {e}")
+            return self.get_total_investments_value()
+
     # ============================================================
     # SAVINGS ACCOUNTS MANAGEMENT
     # ============================================================
@@ -1241,6 +1363,128 @@ class DataManager:
         except Exception as e:
             self.logger.error(f"Error getting total savings balance: {e}")
             return 0.0
+
+    def get_savings_effective_balance(self, account_id: int) -> float:
+        """
+        Calculate the effective balance of a savings account including contributions and interest.
+
+        This calculates the balance by:
+        1. Starting from initial balance at opened_date
+        2. Adding any contributions made (from contribution transactions)
+        3. Applying interest rate if available
+
+        Returns the current effective balance.
+        """
+        self.logger.debug(f"Calculating effective balance for savings account id={account_id}")
+        try:
+            from datetime import datetime
+            from dateutil.relativedelta import relativedelta
+
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+
+                # Get savings account details
+                cursor.execute('''
+                    SELECT name, balance, interest_rate, opened_date
+                    FROM savings_accounts WHERE id = ?
+                ''', (account_id,))
+                result = cursor.fetchone()
+                if not result:
+                    return 0.0
+
+                name, initial_balance, interest_rate, opened_date = result
+                initial_balance = initial_balance or 0
+                interest_rate = interest_rate or 0
+
+                # Get all contributions for this savings account (where description OR category matches name)
+                # Savings contributions typically have category like 'Emergency Fund', 'General Savings', etc.
+                cursor.execute('''
+                    SELECT a.date, a.amount FROM transactions a JOIN transaction_types b
+                    ON a.transaction_type_id = b.id
+                    WHERE b.type = 'Contribution' AND (b.description = ? OR b.category = ?)
+                    ORDER BY date
+                ''', (name, name))
+                contributions = cursor.fetchall()
+
+                # Calculate total contributions
+                total_contributions = sum(amount for _, amount in contributions)
+
+                # If no opened date or interest rate, use simple sum
+                if not opened_date or not interest_rate:
+                    return initial_balance + total_contributions
+
+                # Parse opened date
+                try:
+                    if isinstance(opened_date, str):
+                        open_date = datetime.strptime(opened_date.split(' ')[0], '%Y-%m-%d')
+                    else:
+                        open_date = opened_date
+                except:
+                    # Fallback to simple calculation
+                    return initial_balance + total_contributions
+
+                # Build contribution schedule by month
+                contribution_by_month = {}
+                for contrib_date, amount in contributions:
+                    try:
+                        if isinstance(contrib_date, str):
+                            cd_date = datetime.strptime(contrib_date.split(' ')[0], '%Y-%m-%d')
+                        else:
+                            cd_date = contrib_date
+                        month_key = (cd_date.year, cd_date.month)
+                        contribution_by_month[month_key] = contribution_by_month.get(month_key, 0) + amount
+                    except:
+                        continue
+
+                # Calculate balance month by month with interest
+                monthly_rate = (interest_rate / 100) / 12
+                balance = initial_balance
+                current_date = open_date
+                now = datetime.now()
+
+                while current_date < now:
+                    # Apply any contributions made this month
+                    month_key = (current_date.year, current_date.month)
+                    if month_key in contribution_by_month:
+                        balance += contribution_by_month[month_key]
+
+                    # Apply monthly interest
+                    if monthly_rate > 0:
+                        interest = balance * monthly_rate
+                        balance += interest
+
+                    # Move to next month
+                    current_date += relativedelta(months=1)
+
+                return max(0, balance)
+
+        except Exception as e:
+            self.logger.error(f"Error calculating effective savings balance: {e}")
+            # Fallback to stored balance
+            try:
+                with self.get_connection() as conn:
+                    cursor = conn.cursor()
+                    cursor.execute('SELECT balance FROM savings_accounts WHERE id = ?', (account_id,))
+                    result = cursor.fetchone()
+                    return result[0] if result else 0.0
+            except:
+                return 0.0
+
+    def get_total_savings_with_contributions(self) -> float:
+        """Get total balance of all savings accounts including contributions and interest"""
+        self.logger.debug("Entered")
+        try:
+            savings_df = self.get_savings_accounts_df()
+            if savings_df.empty:
+                return 0.0
+
+            total = 0.0
+            for _, account in savings_df.iterrows():
+                total += self.get_savings_effective_balance(account['id'])
+            return total
+        except Exception as e:
+            self.logger.error(f"Error getting total savings with contributions: {e}")
+            return self.get_total_savings_balance()
 
     # ============================================================
     # LOANS MANAGEMENT
@@ -1363,15 +1607,16 @@ class DataManager:
 
         This calculates the balance by:
         1. Starting from origination with original_amount
-        2. For each month until now, apply monthly interest
-        3. Subtract any payments made (from contribution transactions)
+        2. For each payment, apply compound interest since last event
+        3. Subtract the payment
+        4. After last payment, accrue interest up to today
 
+        Uses the same compound interest formula as the loan chart for consistency.
         Returns the current effective balance with interest applied.
         """
         self.logger.debug(f"Calculating effective balance for loan id={loan_id}")
         try:
             from datetime import datetime
-            from dateutil.relativedelta import relativedelta
 
             with self.get_connection() as conn:
                 cursor = conn.cursor()
@@ -1386,6 +1631,7 @@ class DataManager:
                     return 0.0
 
                 name, original_amount, _remaining_balance, interest_rate, origination_date = result
+                original_amount = original_amount or 0
 
                 # Get all payments for this loan (contributions where description OR category matches loan name)
                 cursor.execute('''
@@ -1400,57 +1646,70 @@ class DataManager:
                 # Calculate total payments
                 total_payments = sum(amount for _, amount in payments)
 
-                # If no origination date or interest rate, calculate simple balance
-                if not origination_date or not interest_rate:
-                    # Simple calculation: original amount minus payments
-                    simple_balance = (original_amount or 0) - total_payments
+                # If no interest rate, calculate simple balance
+                if not interest_rate:
+                    simple_balance = original_amount - total_payments
                     return max(0, simple_balance)
 
                 # Parse origination date
-                try:
-                    if isinstance(origination_date, str):
-                        orig_date = datetime.strptime(origination_date.split(' ')[0], '%Y-%m-%d')
-                    else:
-                        orig_date = origination_date
-                except:
-                    # Fallback to simple calculation if date parsing fails
-                    simple_balance = (original_amount or 0) - total_payments
+                orig_date = None
+                if origination_date:
+                    try:
+                        if isinstance(origination_date, str):
+                            orig_date = datetime.strptime(origination_date.split(' ')[0], '%Y-%m-%d')
+                        else:
+                            orig_date = origination_date
+                    except:
+                        pass
+
+                # If no origination date, use simple balance
+                if not orig_date:
+                    simple_balance = original_amount - total_payments
                     return max(0, simple_balance)
-                # Build payment schedule by month
-                payment_by_month = {}
+
+                # Parse payment dates and sort
+                parsed_payments = []
                 for pay_date, amount in payments:
                     try:
                         if isinstance(pay_date, str):
                             pd_date = datetime.strptime(pay_date.split(' ')[0], '%Y-%m-%d')
                         else:
                             pd_date = pay_date
-                        month_key = (pd_date.year, pd_date.month)
-                        payment_by_month[month_key] = payment_by_month.get(month_key, 0) + amount
+                        parsed_payments.append((pd_date, amount))
                     except:
                         continue
-                # Calculate balance month by month with interest
+                parsed_payments.sort(key=lambda x: x[0])
+
+                # Calculate using compound interest between events (same as graph)
                 monthly_rate = (interest_rate / 100) / 12
                 balance = original_amount
-                current_date = orig_date
+                last_date = orig_date
                 now = datetime.now()
 
-                while current_date < now:
-                    # Apply monthly interest
-                    interest = balance * monthly_rate
-                    balance += interest
-
-                    # Apply any payments made this month
-                    month_key = (current_date.year, current_date.month)
-                    if month_key in payment_by_month:
-                        balance -= payment_by_month[month_key]
-
-                    # Move to next month
-                    current_date += relativedelta(months=1)
-
-                    # Loan can't go below 0
+                # Process each payment sequentially
+                for payment_date, payment_amount in parsed_payments:
                     if balance <= 0:
-                        balance = 0
                         break
+
+                    # Calculate interest accrued since last date
+                    if monthly_rate > 0 and last_date is not None:
+                        days_elapsed = (payment_date - last_date).days
+                        if days_elapsed > 0:
+                            months_elapsed = days_elapsed / 30.44
+                            accrued_interest = balance * ((1 + monthly_rate) ** months_elapsed - 1)
+                            balance += accrued_interest
+
+                    # Apply payment
+                    balance = max(0, balance - payment_amount)
+                    last_date = payment_date
+
+                # Accrue interest from last payment to today
+                if balance > 0 and monthly_rate > 0 and last_date is not None:
+                    days_elapsed = (now - last_date).days
+                    if days_elapsed > 0:
+                        months_elapsed = days_elapsed / 30.44
+                        accrued_interest = balance * ((1 + monthly_rate) ** months_elapsed - 1)
+                        balance += accrued_interest
 
                 return max(0, balance)
 
@@ -1850,11 +2109,11 @@ class DataManager:
 
     def get_net_worth(self) -> Dict:
         self.logger.debug("Entered")
-        """Calculate comprehensive net worth including accrued loan interest"""
+        """Calculate comprehensive net worth including contributions, interest, and returns"""
         assets = {
             'possessions': self.get_total_possessions_value(),
-            'investments': self.get_total_investments_value(),
-            'savings': self.get_total_savings_balance()
+            'investments': self.get_total_investments_with_contributions(),  # Uses effective value with contributions
+            'savings': self.get_total_savings_with_contributions()  # Uses effective balance with contributions
         }
 
         liabilities = {

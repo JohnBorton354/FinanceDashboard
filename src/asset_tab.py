@@ -1528,8 +1528,8 @@ Return on Investment: {roi:.2f}%"""
         loans_df = self.data_manager.get_loans_df()
         for _, row in loans_df.iterrows():
             monthly_contrib = row.get('monthly_contribution', 0) or 0
-            # Get effective balance with accrued interest
-            effective_balance = self.data_manager.get_loan_effective_balance(row['id'])
+            # Get effective balance with accrued interest and update stored remaining_balance
+            effective_balance = self.data_manager.update_loan_balance_from_contributions(row['id'])
             self.loans_tree.insert('', 'end', tags=(str(row['id']),), values=(
                 row['name'],
                 row['type'],
@@ -1960,6 +1960,19 @@ Return on Investment: {roi:.2f}%"""
 
                             last_date = payment_date
 
+                # Add "today" point with interest accrued since last payment
+                from datetime import datetime
+                today = datetime.now()
+                if all_dates and current_balance > 0 and monthly_rate > 0:
+                    days_elapsed = (today - last_date).days
+                    if days_elapsed > 0:
+                        months_elapsed = days_elapsed / 30.44
+                        accrued_interest = current_balance * ((1 + monthly_rate) ** months_elapsed - 1)
+                        current_balance += accrued_interest
+                        all_dates.append(today)
+                        all_balances.append(current_balance)
+                        all_payments.append(0)
+
                 dates = pd.Series(all_dates)
                 remaining_balance = pd.Series(all_balances)
             elif not df.empty:
@@ -2000,6 +2013,19 @@ Return on Investment: {roi:.2f}%"""
                     all_payments.append(val)
 
                     last_date = payment_date
+
+                # Add "today" point with interest accrued since last payment
+                from datetime import datetime
+                today = datetime.now()
+                if all_dates and current_balance > 0 and monthly_rate > 0:
+                    days_elapsed = (today - last_date).days
+                    if days_elapsed > 0:
+                        months_elapsed = days_elapsed / 30.44
+                        accrued_interest = current_balance * ((1 + monthly_rate) ** months_elapsed - 1)
+                        current_balance += accrued_interest
+                        all_dates.append(today)
+                        all_balances.append(current_balance)
+                        all_payments.append(0)
 
                 dates = pd.Series(all_dates)
                 remaining_balance = pd.Series(all_balances)
