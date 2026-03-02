@@ -5,7 +5,7 @@ pandas>=1.5.0
 numpy>=1.21.0
 
 # GUI and visualization
-tkinter  # Usually comes with Python
+# tkinter - comes bundled with Python, not a pip package
 matplotlib>=3.5.0
 seaborn>=0.11.0
 ttkbootstrap>=1.10.0  # For modern themed widgets including date picker
