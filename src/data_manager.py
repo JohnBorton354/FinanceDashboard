@@ -184,6 +184,33 @@ class DataManager:
             # Add monthly_contribution columns for forecast planning
             self._add_monthly_contribution_columns(conn)
 
+            # ============================================================
+            # USER PROFILE AND CUSTOM CATEGORIES TABLES
+            # ============================================================
+
+            # Create user_profile table for storing profile settings
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS user_profile (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    key TEXT NOT NULL UNIQUE,
+                    value TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+
+            # Create custom_categories table for user-defined categories
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS custom_categories (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    transaction_type TEXT NOT NULL CHECK(transaction_type IN ('Income', 'Expense', 'Contribution')),
+                    category TEXT NOT NULL,
+                    subcategory TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(transaction_type, category, subcategory)
+                )
+            ''')
+
     def _populate_default_transaction_types(self, conn):
         self.logger.debug("Entered")
         """Populate transaction_types table with all possible combinations"""
@@ -2286,4 +2313,192 @@ class DataManager:
                 return True
         except Exception as e:
             self.logger.error(f"Error clearing all budgets: {e}")
+            return False
+
+    # ============================================================
+    # USER PROFILE METHODS
+    # ============================================================
+
+    def save_user_profile(self, profile_data: Dict) -> bool:
+        """Save user profile data as key-value pairs"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                for key, value in profile_data.items():
+                    cursor.execute('''
+                        INSERT INTO user_profile (key, value)
+                        VALUES (?, ?)
+                        ON CONFLICT(key)
+                        DO UPDATE SET value = ?, updated_at = CURRENT_TIMESTAMP
+                    ''', (key, str(value), str(value)))
+                return True
+        except Exception as e:
+            self.logger.error(f"Error saving user profile: {e}")
+            return False
+
+    def get_user_profile(self) -> Dict:
+        """Get all user profile data as a dictionary"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT key, value FROM user_profile')
+                rows = cursor.fetchall()
+                return {row['key']: row['value'] for row in rows}
+        except Exception as e:
+            self.logger.error(f"Error getting user profile: {e}")
+            return {}
+
+    def get_profile_value(self, key: str, default: str = None) -> Optional[str]:
+        """Get a single profile value by key"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT value FROM user_profile WHERE key = ?', (key,))
+                row = cursor.fetchone()
+                return row['value'] if row else default
+        except Exception as e:
+            self.logger.error(f"Error getting profile value: {e}")
+            return default
+
+    # ============================================================
+    # CUSTOM CATEGORY METHODS
+    # ============================================================
+
+    def add_custom_category(self, transaction_type: str, category: str) -> bool:
+        """Add a custom category (without subcategory)"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    INSERT OR IGNORE INTO custom_categories (transaction_type, category, subcategory)
+                    VALUES (?, ?, NULL)
+                ''', (transaction_type, category))
+                return cursor.rowcount > 0
+        except Exception as e:
+            self.logger.error(f"Error adding custom category: {e}")
+            return False
+
+    def add_custom_subcategory(self, transaction_type: str, category: str, subcategory: str) -> bool:
+        """Add a custom subcategory"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    INSERT OR IGNORE INTO custom_categories (transaction_type, category, subcategory)
+                    VALUES (?, ?, ?)
+                ''', (transaction_type, category, subcategory))
+                return cursor.rowcount > 0
+        except Exception as e:
+            self.logger.error(f"Error adding custom subcategory: {e}")
+            return False
+
+    def get_custom_categories(self, transaction_type: str) -> List[str]:
+        """Get all custom categories for a transaction type"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT DISTINCT category FROM custom_categories
+                    WHERE transaction_type = ? AND subcategory IS NULL
+                    ORDER BY category
+                ''', (transaction_type,))
+                return [row['category'] for row in cursor.fetchall()]
+        except Exception as e:
+            self.logger.error(f"Error getting custom categories: {e}")
+            return []
+
+    def get_custom_subcategories(self, transaction_type: str, category: str) -> List[str]:
+        """Get all custom subcategories for a category"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT subcategory FROM custom_categories
+                    WHERE transaction_type = ? AND category = ? AND subcategory IS NOT NULL
+                    ORDER BY subcategory
+                ''', (transaction_type, category))
+                return [row['subcategory'] for row in cursor.fetchall()]
+        except Exception as e:
+            self.logger.error(f"Error getting custom subcategories: {e}")
+            return []
+
+    def get_all_categories(self, transaction_type: str) -> List[str]:
+        """Get all categories (default + custom) for a transaction type"""
+        self.logger.debug("Entered")
+        # Get default categories
+        if transaction_type == "Income":
+            default_cats = list(INCOME_CATEGORIES)
+        elif transaction_type == "Expense":
+            default_cats = list(EXPENSE_CATEGORIES)
+        else:
+            default_cats = list(CONTRIBUTION_CATEGORIES)
+
+        # Add custom categories
+        custom_cats = self.get_custom_categories(transaction_type)
+        all_cats = default_cats + [c for c in custom_cats if c not in default_cats]
+        return sorted(all_cats)
+
+    def get_all_subcategories(self, transaction_type: str, category: str) -> List[str]:
+        """Get all subcategories (default + custom) for a category"""
+        self.logger.debug("Entered")
+        # Get default subcategories
+        if transaction_type == "Income":
+            default_subcats = list(INCOME_SUBCATEGORIES.get(category, []))
+        elif transaction_type == "Expense":
+            default_subcats = list(EXPENSE_SUBCATEGORIES.get(category, []))
+        else:
+            default_subcats = list(CONTRIBUTION_SUBCATEGORIES.get(category, []))
+
+        # Add custom subcategories
+        custom_subcats = self.get_custom_subcategories(transaction_type, category)
+        all_subcats = default_subcats + [s for s in custom_subcats if s not in default_subcats]
+        return sorted(all_subcats)
+
+    def delete_custom_category(self, transaction_type: str, category: str) -> bool:
+        """Delete a custom category and all its subcategories"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    DELETE FROM custom_categories
+                    WHERE transaction_type = ? AND category = ?
+                ''', (transaction_type, category))
+                return cursor.rowcount > 0
+        except Exception as e:
+            self.logger.error(f"Error deleting custom category: {e}")
+            return False
+
+    def delete_custom_subcategory(self, transaction_type: str, category: str, subcategory: str) -> bool:
+        """Delete a custom subcategory"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    DELETE FROM custom_categories
+                    WHERE transaction_type = ? AND category = ? AND subcategory = ?
+                ''', (transaction_type, category, subcategory))
+                return cursor.rowcount > 0
+        except Exception as e:
+            self.logger.error(f"Error deleting custom subcategory: {e}")
+            return False
+
+    def reset_custom_categories(self) -> bool:
+        """Delete all custom categories"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('DELETE FROM custom_categories')
+                return True
+        except Exception as e:
+            self.logger.error(f"Error resetting custom categories: {e}")
             return False

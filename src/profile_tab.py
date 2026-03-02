@@ -1,0 +1,543 @@
+"""
+Profile Tab
+Manages user profile settings including:
+- Personal information (name, birthday, age)
+- Retirement goals (retirement age, withdrawal targets)
+- Custom categories and subcategories
+"""
+
+import tkinter as tk
+from tkinter import ttk, messagebox
+from datetime import datetime, date
+from typing import Callable, Optional, Dict, List
+from ttkbootstrap.constants import *
+import ttkbootstrap as ttkb
+
+from Logger import Logger
+from constants import (
+    INCOME_CATEGORIES, EXPENSE_CATEGORIES, CONTRIBUTION_CATEGORIES,
+    INCOME_SUBCATEGORIES, EXPENSE_SUBCATEGORIES, CONTRIBUTION_SUBCATEGORIES,
+    VALID_TRANSACTION_TYPES
+)
+
+
+class ProfileTab:
+    """Tab for managing user profile and preferences"""
+
+    def __init__(self, notebook: ttk.Notebook, data_manager, refresh_callback: Callable):
+        self.notebook = notebook
+        self.data_manager = data_manager
+        self.refresh_callback = refresh_callback
+        self.logger = Logger.get_instance()
+        self.logger.debug("Entered")
+
+        # Create main frame
+        self.frame = ttk.Frame(self.notebook)
+        self.notebook.add(self.frame, text="Profile")
+
+        # Variables for user info
+        self.name_var = tk.StringVar()
+        self.birthday_var = tk.StringVar()
+        self.age_var = tk.StringVar(value="--")
+        self.retirement_age_var = tk.StringVar(value="65")
+        self.monthly_withdrawal_var = tk.StringVar(value="4000")
+        self.annual_withdrawal_var = tk.StringVar(value="48000")
+
+        # Category management variables
+        self.selected_type_var = tk.StringVar(value="Expense")
+        self.selected_category_var = tk.StringVar()
+        self.new_category_var = tk.StringVar()
+        self.new_subcategory_var = tk.StringVar()
+
+        # Create the layout
+        self._create_layout()
+
+        # Load existing profile data
+        self.load_profile()
+
+    def _create_layout(self):
+        """Create the main layout with scrollable content"""
+        # Create canvas with scrollbar for scrollable content
+        canvas = tk.Canvas(self.frame)
+        scrollbar = ttk.Scrollbar(self.frame, orient="vertical", command=canvas.yview)
+        self.scrollable_frame = ttk.Frame(canvas)
+
+        self.scrollable_frame.bind(
+            "<Configure>",
+            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+        )
+
+        canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        # Enable mousewheel scrolling
+        def _on_mousewheel(event):
+            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        canvas.bind_all("<MouseWheel>", _on_mousewheel)
+
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        # Create sections
+        self._create_user_info_section()
+        self._create_retirement_section()
+        self._create_category_section()
+        self._create_action_buttons()
+
+    def _create_user_info_section(self):
+        """Create the user information section"""
+        frame = ttk.LabelFrame(self.scrollable_frame, text="Personal Information", padding=15)
+        frame.pack(fill="x", padx=10, pady=10)
+
+        # Name
+        row = ttk.Frame(frame)
+        row.pack(fill="x", pady=5)
+        ttk.Label(row, text="Name:", width=20).pack(side="left")
+        ttk.Entry(row, textvariable=self.name_var, width=30).pack(side="left", padx=5)
+
+        # Birthday
+        row = ttk.Frame(frame)
+        row.pack(fill="x", pady=5)
+        ttk.Label(row, text="Birthday:", width=20).pack(side="left")
+        birthday_entry = ttk.Entry(row, textvariable=self.birthday_var, width=15)
+        birthday_entry.pack(side="left", padx=5)
+        ttk.Label(row, text="(YYYY-MM-DD)", foreground="gray").pack(side="left")
+
+        # Bind birthday entry to calculate age
+        self.birthday_var.trace_add("write", self._calculate_age)
+
+        # Age (calculated, read-only)
+        row = ttk.Frame(frame)
+        row.pack(fill="x", pady=5)
+        ttk.Label(row, text="Current Age:", width=20).pack(side="left")
+        age_label = ttk.Label(row, textvariable=self.age_var, font=("TkDefaultFont", 10, "bold"))
+        age_label.pack(side="left", padx=5)
+        ttk.Label(row, text="years", foreground="gray").pack(side="left")
+
+    def _create_retirement_section(self):
+        """Create the retirement goals section"""
+        frame = ttk.LabelFrame(self.scrollable_frame, text="Retirement Goals", padding=15)
+        frame.pack(fill="x", padx=10, pady=10)
+
+        # Retirement Age
+        row = ttk.Frame(frame)
+        row.pack(fill="x", pady=5)
+        ttk.Label(row, text="Target Retirement Age:", width=25).pack(side="left")
+        retirement_spin = ttk.Spinbox(
+            row,
+            textvariable=self.retirement_age_var,
+            from_=50, to=80,
+            width=10
+        )
+        retirement_spin.pack(side="left", padx=5)
+
+        # Years until retirement (calculated)
+        self.years_until_retirement_var = tk.StringVar(value="--")
+        ttk.Label(row, text="  Years until retirement:", foreground="gray").pack(side="left", padx=(20, 5))
+        ttk.Label(row, textvariable=self.years_until_retirement_var, font=("TkDefaultFont", 10, "bold")).pack(side="left")
+
+        # Monthly Withdrawal Goal
+        row = ttk.Frame(frame)
+        row.pack(fill="x", pady=5)
+        ttk.Label(row, text="Monthly Withdrawal Goal:", width=25).pack(side="left")
+        ttk.Entry(row, textvariable=self.monthly_withdrawal_var, width=12).pack(side="left", padx=5)
+        ttk.Label(row, text="$", foreground="gray").pack(side="left")
+
+        # Bind to calculate annual
+        self.monthly_withdrawal_var.trace_add("write", self._calculate_annual_withdrawal)
+
+        # Annual Withdrawal (calculated)
+        row = ttk.Frame(frame)
+        row.pack(fill="x", pady=5)
+        ttk.Label(row, text="Annual Withdrawal:", width=25).pack(side="left")
+        ttk.Label(row, textvariable=self.annual_withdrawal_var, font=("TkDefaultFont", 10, "bold")).pack(side="left", padx=5)
+        ttk.Label(row, text="$ / year", foreground="gray").pack(side="left")
+
+        # 4% Rule Calculator
+        row = ttk.Frame(frame)
+        row.pack(fill="x", pady=(15, 5))
+        ttk.Label(row, text="Required Nest Egg (4% Rule):", width=25).pack(side="left")
+        self.nest_egg_var = tk.StringVar(value="--")
+        ttk.Label(row, textvariable=self.nest_egg_var, font=("TkDefaultFont", 11, "bold"), foreground="#2E8B57").pack(side="left", padx=5)
+
+        # Bind retirement age to update years until retirement
+        self.retirement_age_var.trace_add("write", self._update_retirement_calculations)
+
+    def _create_category_section(self):
+        """Create the category management section"""
+        frame = ttk.LabelFrame(self.scrollable_frame, text="Category Management", padding=15)
+        frame.pack(fill="x", padx=10, pady=10)
+
+        # Type selector
+        type_frame = ttk.Frame(frame)
+        type_frame.pack(fill="x", pady=5)
+        ttk.Label(type_frame, text="Transaction Type:", width=20).pack(side="left")
+        type_combo = ttk.Combobox(
+            type_frame,
+            textvariable=self.selected_type_var,
+            values=VALID_TRANSACTION_TYPES,
+            state="readonly",
+            width=15
+        )
+        type_combo.pack(side="left", padx=5)
+        type_combo.bind("<<ComboboxSelected>>", self._on_type_selected)
+
+        # Create paned window for categories and subcategories
+        paned = ttk.PanedWindow(frame, orient="horizontal")
+        paned.pack(fill="both", expand=True, pady=10)
+
+        # Categories list
+        cat_frame = ttk.LabelFrame(paned, text="Categories", padding=10)
+        paned.add(cat_frame, weight=1)
+
+        self.category_listbox = tk.Listbox(cat_frame, height=10, exportselection=False)
+        self.category_listbox.pack(fill="both", expand=True)
+        self.category_listbox.bind("<<ListboxSelect>>", self._on_category_selected)
+
+        # Add category controls
+        cat_add_frame = ttk.Frame(cat_frame)
+        cat_add_frame.pack(fill="x", pady=(10, 0))
+        self.new_category_entry = ttk.Entry(cat_add_frame, textvariable=self.new_category_var, width=20)
+        self.new_category_entry.pack(side="left", padx=(0, 5))
+        ttk.Button(cat_add_frame, text="Add Category", command=self._add_category, bootstyle="success-outline").pack(side="left")
+
+        # Subcategories list
+        subcat_frame = ttk.LabelFrame(paned, text="Subcategories", padding=10)
+        paned.add(subcat_frame, weight=1)
+
+        self.subcategory_listbox = tk.Listbox(subcat_frame, height=10, exportselection=False)
+        self.subcategory_listbox.pack(fill="both", expand=True)
+
+        # Add subcategory controls
+        subcat_add_frame = ttk.Frame(subcat_frame)
+        subcat_add_frame.pack(fill="x", pady=(10, 0))
+        self.new_subcategory_entry = ttk.Entry(subcat_add_frame, textvariable=self.new_subcategory_var, width=20)
+        self.new_subcategory_entry.pack(side="left", padx=(0, 5))
+        ttk.Button(subcat_add_frame, text="Add Subcategory", command=self._add_subcategory, bootstyle="success-outline").pack(side="left")
+
+        # Delete buttons
+        delete_frame = ttk.Frame(frame)
+        delete_frame.pack(fill="x", pady=(10, 0))
+        ttk.Button(delete_frame, text="Delete Selected Category", command=self._delete_category, bootstyle="danger-outline").pack(side="left", padx=5)
+        ttk.Button(delete_frame, text="Delete Selected Subcategory", command=self._delete_subcategory, bootstyle="danger-outline").pack(side="left", padx=5)
+
+        # Info label
+        info_label = ttk.Label(
+            frame,
+            text="Note: Default categories cannot be deleted. Custom categories are marked with *",
+            foreground="gray",
+            font=("TkDefaultFont", 9)
+        )
+        info_label.pack(pady=(10, 0))
+
+        # Load initial categories
+        self._load_categories()
+
+    def _create_action_buttons(self):
+        """Create save/reset buttons"""
+        button_frame = ttk.Frame(self.scrollable_frame)
+        button_frame.pack(fill="x", padx=10, pady=20)
+
+        ttk.Button(
+            button_frame,
+            text="Save Profile",
+            command=self._save_profile,
+            bootstyle="success",
+            width=15
+        ).pack(side="left", padx=5)
+
+        ttk.Button(
+            button_frame,
+            text="Reset to Defaults",
+            command=self._reset_categories,
+            bootstyle="warning-outline",
+            width=15
+        ).pack(side="left", padx=5)
+
+    def _calculate_age(self, *args):
+        """Calculate age from birthday"""
+        try:
+            birthday_str = self.birthday_var.get()
+            if len(birthday_str) == 10:  # YYYY-MM-DD format
+                birthday = datetime.strptime(birthday_str, "%Y-%m-%d").date()
+                today = date.today()
+                age = today.year - birthday.year - ((today.month, today.day) < (birthday.month, birthday.day))
+                self.age_var.set(str(age))
+                self._update_retirement_calculations()
+        except ValueError:
+            self.age_var.set("--")
+
+    def _calculate_annual_withdrawal(self, *args):
+        """Calculate annual withdrawal from monthly"""
+        try:
+            monthly = float(self.monthly_withdrawal_var.get().replace(",", ""))
+            annual = monthly * 12
+            self.annual_withdrawal_var.set(f"${annual:,.0f}")
+            self._update_nest_egg()
+        except ValueError:
+            self.annual_withdrawal_var.set("--")
+
+    def _update_nest_egg(self):
+        """Calculate required nest egg using 4% rule"""
+        try:
+            monthly = float(self.monthly_withdrawal_var.get().replace(",", ""))
+            annual = monthly * 12
+            nest_egg = annual / 0.04  # 4% rule
+            self.nest_egg_var.set(f"${nest_egg:,.0f}")
+        except ValueError:
+            self.nest_egg_var.set("--")
+
+    def _update_retirement_calculations(self, *args):
+        """Update years until retirement"""
+        try:
+            current_age = int(self.age_var.get())
+            retirement_age = int(self.retirement_age_var.get())
+            years = retirement_age - current_age
+            if years > 0:
+                self.years_until_retirement_var.set(f"{years} years")
+            elif years == 0:
+                self.years_until_retirement_var.set("This year!")
+            else:
+                self.years_until_retirement_var.set("Already eligible!")
+        except ValueError:
+            self.years_until_retirement_var.set("--")
+
+    def _on_type_selected(self, event=None):
+        """Handle transaction type selection"""
+        self._load_categories()
+
+    def _load_categories(self):
+        """Load categories for selected type"""
+        self.category_listbox.delete(0, tk.END)
+        self.subcategory_listbox.delete(0, tk.END)
+
+        trans_type = self.selected_type_var.get()
+
+        # Get default categories
+        if trans_type == "Income":
+            default_categories = INCOME_CATEGORIES
+        elif trans_type == "Expense":
+            default_categories = EXPENSE_CATEGORIES
+        else:
+            default_categories = CONTRIBUTION_CATEGORIES
+
+        # Get custom categories from database
+        custom_categories = self.data_manager.get_custom_categories(trans_type)
+
+        # Add default categories
+        for cat in default_categories:
+            self.category_listbox.insert(tk.END, cat)
+
+        # Add custom categories with marker
+        for cat in custom_categories:
+            if cat not in default_categories:
+                self.category_listbox.insert(tk.END, f"* {cat}")
+
+    def _on_category_selected(self, event=None):
+        """Handle category selection - load subcategories"""
+        selection = self.category_listbox.curselection()
+        if not selection:
+            return
+
+        category = self.category_listbox.get(selection[0])
+        # Remove custom marker if present
+        if category.startswith("* "):
+            category = category[2:]
+
+        self.selected_category_var.set(category)
+        self._load_subcategories(category)
+
+    def _load_subcategories(self, category: str):
+        """Load subcategories for selected category"""
+        self.subcategory_listbox.delete(0, tk.END)
+
+        trans_type = self.selected_type_var.get()
+
+        # Get default subcategories
+        if trans_type == "Income":
+            default_subcategories = INCOME_SUBCATEGORIES.get(category, [])
+        elif trans_type == "Expense":
+            default_subcategories = EXPENSE_SUBCATEGORIES.get(category, [])
+        else:
+            default_subcategories = CONTRIBUTION_SUBCATEGORIES.get(category, [])
+
+        # Get custom subcategories from database
+        custom_subcategories = self.data_manager.get_custom_subcategories(trans_type, category)
+
+        # Add default subcategories
+        for subcat in default_subcategories:
+            self.subcategory_listbox.insert(tk.END, subcat)
+
+        # Add custom subcategories with marker
+        for subcat in custom_subcategories:
+            if subcat not in default_subcategories:
+                self.subcategory_listbox.insert(tk.END, f"* {subcat}")
+
+    def _add_category(self):
+        """Add a new custom category"""
+        new_category = self.new_category_var.get().strip()
+        if not new_category:
+            messagebox.showwarning("Input Required", "Please enter a category name.")
+            return
+
+        trans_type = self.selected_type_var.get()
+
+        # Check if already exists
+        if trans_type == "Income":
+            default_cats = INCOME_CATEGORIES
+        elif trans_type == "Expense":
+            default_cats = EXPENSE_CATEGORIES
+        else:
+            default_cats = CONTRIBUTION_CATEGORIES
+
+        existing_custom = self.data_manager.get_custom_categories(trans_type)
+
+        if new_category in default_cats or new_category in existing_custom:
+            messagebox.showwarning("Duplicate", f"Category '{new_category}' already exists.")
+            return
+
+        # Add to database
+        self.data_manager.add_custom_category(trans_type, new_category)
+
+        # Refresh list
+        self._load_categories()
+        self.new_category_var.set("")
+
+        messagebox.showinfo("Success", f"Category '{new_category}' added successfully.")
+
+    def _add_subcategory(self):
+        """Add a new custom subcategory"""
+        category = self.selected_category_var.get()
+        if not category:
+            messagebox.showwarning("Selection Required", "Please select a category first.")
+            return
+
+        new_subcategory = self.new_subcategory_var.get().strip()
+        if not new_subcategory:
+            messagebox.showwarning("Input Required", "Please enter a subcategory name.")
+            return
+
+        trans_type = self.selected_type_var.get()
+
+        # Check if already exists
+        if trans_type == "Income":
+            default_subcats = INCOME_SUBCATEGORIES.get(category, [])
+        elif trans_type == "Expense":
+            default_subcats = EXPENSE_SUBCATEGORIES.get(category, [])
+        else:
+            default_subcats = CONTRIBUTION_SUBCATEGORIES.get(category, [])
+
+        existing_custom = self.data_manager.get_custom_subcategories(trans_type, category)
+
+        if new_subcategory in default_subcats or new_subcategory in existing_custom:
+            messagebox.showwarning("Duplicate", f"Subcategory '{new_subcategory}' already exists.")
+            return
+
+        # Add to database
+        self.data_manager.add_custom_subcategory(trans_type, category, new_subcategory)
+
+        # Refresh list
+        self._load_subcategories(category)
+        self.new_subcategory_var.set("")
+
+        messagebox.showinfo("Success", f"Subcategory '{new_subcategory}' added successfully.")
+
+    def _delete_category(self):
+        """Delete a custom category"""
+        selection = self.category_listbox.curselection()
+        if not selection:
+            messagebox.showwarning("Selection Required", "Please select a category to delete.")
+            return
+
+        category = self.category_listbox.get(selection[0])
+
+        # Check if it's a custom category
+        if not category.startswith("* "):
+            messagebox.showwarning("Cannot Delete", "Default categories cannot be deleted.")
+            return
+
+        category = category[2:]  # Remove marker
+        trans_type = self.selected_type_var.get()
+
+        if messagebox.askyesno("Confirm Delete", f"Delete category '{category}' and all its subcategories?"):
+            self.data_manager.delete_custom_category(trans_type, category)
+            self._load_categories()
+            self.subcategory_listbox.delete(0, tk.END)
+            messagebox.showinfo("Deleted", f"Category '{category}' deleted.")
+
+    def _delete_subcategory(self):
+        """Delete a custom subcategory"""
+        selection = self.subcategory_listbox.curselection()
+        if not selection:
+            messagebox.showwarning("Selection Required", "Please select a subcategory to delete.")
+            return
+
+        subcategory = self.subcategory_listbox.get(selection[0])
+
+        # Check if it's a custom subcategory
+        if not subcategory.startswith("* "):
+            messagebox.showwarning("Cannot Delete", "Default subcategories cannot be deleted.")
+            return
+
+        subcategory = subcategory[2:]  # Remove marker
+        category = self.selected_category_var.get()
+        trans_type = self.selected_type_var.get()
+
+        if messagebox.askyesno("Confirm Delete", f"Delete subcategory '{subcategory}'?"):
+            self.data_manager.delete_custom_subcategory(trans_type, category, subcategory)
+            self._load_subcategories(category)
+            messagebox.showinfo("Deleted", f"Subcategory '{subcategory}' deleted.")
+
+    def _reset_categories(self):
+        """Reset categories to defaults (remove all custom)"""
+        if messagebox.askyesno(
+            "Confirm Reset",
+            "This will remove all custom categories and subcategories. Continue?"
+        ):
+            self.data_manager.reset_custom_categories()
+            self._load_categories()
+            self.subcategory_listbox.delete(0, tk.END)
+            messagebox.showinfo("Reset", "Categories reset to defaults.")
+
+    def _save_profile(self):
+        """Save profile data to database"""
+        try:
+            profile_data = {
+                'name': self.name_var.get(),
+                'birthday': self.birthday_var.get(),
+                'retirement_age': self.retirement_age_var.get(),
+                'monthly_withdrawal': self.monthly_withdrawal_var.get()
+            }
+
+            self.data_manager.save_user_profile(profile_data)
+            messagebox.showinfo("Saved", "Profile saved successfully.")
+
+            # Refresh other tabs if needed
+            self.refresh_callback()
+
+        except Exception as e:
+            self.logger.error(f"Error saving profile: {e}")
+            messagebox.showerror("Error", f"Failed to save profile: {e}")
+
+    def load_profile(self):
+        """Load profile data from database"""
+        try:
+            profile = self.data_manager.get_user_profile()
+
+            if profile:
+                self.name_var.set(profile.get('name', ''))
+                self.birthday_var.set(profile.get('birthday', ''))
+                self.retirement_age_var.set(profile.get('retirement_age', '65'))
+                self.monthly_withdrawal_var.set(profile.get('monthly_withdrawal', '4000'))
+
+            # Trigger calculations
+            self._calculate_age()
+            self._calculate_annual_withdrawal()
+
+        except Exception as e:
+            self.logger.error(f"Error loading profile: {e}")
+
+    def update_display(self):
+        """Refresh the display (called by dashboard refresh)"""
+        self.load_profile()
+        self._load_categories()

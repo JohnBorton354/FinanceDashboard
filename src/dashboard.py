@@ -61,6 +61,7 @@ from home_tab import HomeTab
 from asset_tab import AssetTab
 from budget_tab import BudgetTab
 from forecast_tab import ForecastTab
+from profile_tab import ProfileTab
 from tutorial import run_tutorial_if_needed, show_tutorial
 
 class FinanceDashboard:
@@ -136,7 +137,7 @@ class FinanceDashboard:
         self.forecast_tab = ForecastTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.input_tab = InputTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.import_tab = ImportTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
-
+        self.profile_tab = ProfileTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
 
         # Initial refresh of all tabs
         self.refresh_all_tabs()
@@ -183,3 +184,8 @@ class FinanceDashboard:
             self.forecast_tab.refresh_data()
         except Exception as e:
             self.logger.error(f"Error refreshing forecast_tab: {e}")
+
+        try:
+            self.profile_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing profile_tab: {e}")
