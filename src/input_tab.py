@@ -543,15 +543,15 @@ class InputTab:
     
     def update_categories(self, event=None):
         self.logger.debug("Entered")
-        """Update category dropdown based on transaction type"""
+        """Update category dropdown based on transaction type (includes custom categories)"""
         transaction_type = self.type_var.get()
 
         if transaction_type == "Income":
-            categories = INCOME_CATEGORIES
+            categories = self.data_manager.get_all_categories("Income")
         elif transaction_type == "Expense":
-            categories = EXPENSE_CATEGORIES
+            categories = self.data_manager.get_all_categories("Expense")
         elif transaction_type == "Contribution":
-            categories = CONTRIBUTION_CATEGORIES
+            categories = self.data_manager.get_all_categories("Contribution")
         else:
             categories = []
 
@@ -575,16 +575,14 @@ class InputTab:
     
     def update_subcategories(self, event=None):
         self.logger.debug("Entered")
-        """Update subcategory dropdown based on category"""
+        """Update subcategory dropdown based on category (includes custom subcategories)"""
         category = self.category_var.get()
         transaction_type = self.type_var.get()
 
-        if transaction_type == "Income":
-            subcategories = INCOME_SUBCATEGORIES.get(category, [])
-        elif transaction_type == "Contribution":
-            subcategories = CONTRIBUTION_SUBCATEGORIES.get(category, [])
+        if transaction_type in ["Income", "Expense", "Contribution"]:
+            subcategories = self.data_manager.get_all_subcategories(transaction_type, category)
         else:
-            subcategories = EXPENSE_SUBCATEGORIES.get(category, [])
+            subcategories = []
 
         self.subcategory_combo['values'] = subcategories
         self.subcategory_var.set("")
@@ -944,6 +942,16 @@ class InputTab:
             elif type_str == 'Contribution':
                 tag = "Contribution"
 
+            # Check for orphaned categories (marked with ???)
+            is_orphaned = category_str == '???' or subcategory_str == '???'
+            if is_orphaned:
+                tag = "Orphaned"
+                # Add warning indicator to category/subcategory display
+                if category_str == '???':
+                    category_str = "⚠️ ???"
+                if subcategory_str == '???':
+                    subcategory_str = "⚠️ ???"
+
             self.transaction_tree.insert('', 'end', iid=transaction.loc['id'], values=(
                 date_str,
                 type_str,
@@ -960,3 +968,4 @@ class InputTab:
         self.transaction_tree.tag_configure('Income', background="#03310e")
         self.transaction_tree.tag_configure('Expense', background="#530b0b")
         self.transaction_tree.tag_configure('Contribution', background="#1a3a52")
+        self.transaction_tree.tag_configure('Orphaned', background="#8B4513", foreground="#FFD700")  # Brown bg, gold text

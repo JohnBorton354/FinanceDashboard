@@ -206,10 +206,17 @@ class DataManager:
                     transaction_type TEXT NOT NULL CHECK(transaction_type IN ('Income', 'Expense', 'Contribution')),
                     category TEXT NOT NULL,
                     subcategory TEXT,
+                    budget_period TEXT DEFAULT 'monthly' CHECK(budget_period IN ('monthly', 'annual')),
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     UNIQUE(transaction_type, category, subcategory)
                 )
             ''')
+
+            # Add budget_period column if it doesn't exist (migration)
+            try:
+                cursor.execute('ALTER TABLE custom_categories ADD COLUMN budget_period TEXT DEFAULT "monthly"')
+            except sqlite3.OperationalError:
+                pass  # Column already exists
 
     def _populate_default_transaction_types(self, conn):
         self.logger.debug("Entered")
@@ -790,11 +797,12 @@ class DataManager:
         self.logger.debug("Entered")
         """
         Import multiple transactions.
+        Auto-adds missing categories/subcategories as custom categories.
         Returns (success_count, failure_count)
         """
         success_count = 0
         failure_count = 0
-        
+
         for txn in transactions:
             try:
                 # Extract fields
@@ -805,18 +813,57 @@ class DataManager:
                 category = txn.get('category', '')
                 subcategory = txn.get('subcategory') or txn.get('subcategory')
                 notes = txn.get('notes')
-                
-                if self.add_transaction(date, amount, description, txn_type, 
+
+                # Auto-add missing category/subcategory as custom if needed
+                if txn_type and category and category != '???':
+                    self._ensure_category_exists(txn_type, category, subcategory)
+
+                if self.add_transaction(date, amount, description, txn_type,
                                        category, subcategory, notes):
                     success_count += 1
                 else:
                     failure_count += 1
-                    
+
             except Exception as e:
                 self.logger.error(f"Error importing transaction: {e}")
                 failure_count += 1
-        
+
         return success_count, failure_count
+
+    def _ensure_category_exists(self, transaction_type: str, category: str, subcategory: str = None):
+        """Ensure a category/subcategory exists, adding as custom if needed."""
+        self.logger.debug("Entered")
+
+        # Get default categories for this type
+        if transaction_type == "Income":
+            default_cats = INCOME_CATEGORIES
+            default_subcats = INCOME_SUBCATEGORIES
+        elif transaction_type == "Expense":
+            default_cats = EXPENSE_CATEGORIES
+            default_subcats = EXPENSE_SUBCATEGORIES
+        elif transaction_type == "Contribution":
+            default_cats = CONTRIBUTION_CATEGORIES
+            default_subcats = CONTRIBUTION_SUBCATEGORIES
+        else:
+            return
+
+        # Check if category exists (default or custom)
+        if category not in default_cats:
+            custom_cats = self.get_custom_categories(transaction_type)
+            if category not in custom_cats:
+                # Add as custom category (default to monthly budget period for expenses)
+                self.add_custom_category(transaction_type, category, 'monthly')
+                self.logger.info(f"Auto-added custom category '{category}' for {transaction_type}")
+
+        # Check if subcategory exists (if provided)
+        if subcategory and subcategory != '???':
+            default_subcat_list = default_subcats.get(category, [])
+            if subcategory not in default_subcat_list:
+                custom_subcats = self.get_custom_subcategories(transaction_type, category)
+                if subcategory not in custom_subcats:
+                    # Add as custom subcategory
+                    self.add_custom_subcategory(transaction_type, category, subcategory)
+                    self.logger.info(f"Auto-added custom subcategory '{subcategory}' under '{category}'")
     
     def learn_from_existing_data(self):
         self.logger.debug("Entered")
@@ -942,40 +989,51 @@ class DataManager:
 
     def get_categories(self, type: str) -> List[str]:
         self.logger.debug("Entered")
-        """Get all unique categories for a given transaction type from the database"""
+        """Get all categories for a transaction type (default + custom + used in transactions)"""
         try:
+            # Get all categories (default + custom)
+            all_cats = set(self.get_all_categories(type))
+
+            # Also include any categories from existing transactions
             with self.get_connection() as conn:
                 cursor = conn.cursor()
                 cursor.execute('''
-                    SELECT DISTINCT category 
-                    FROM transaction_types 
+                    SELECT DISTINCT category
+                    FROM transaction_types
                     WHERE type = ?
-                    ORDER BY category
                 ''', (type,))
-                
-                return [row[0] for row in cursor.fetchall()]
+                for row in cursor.fetchall():
+                    if row[0] and row[0] != '???':
+                        all_cats.add(row[0])
+
+            return sorted(list(all_cats))
         except Exception as e:
             self.logger.error(f"Error getting categories: {e}")
-            return []
-    
+            return self.get_all_categories(type)
+
     def get_subcategories(self, type: str, category: str) -> List[str]:
         self.logger.debug("Entered")
-        """Get all unique subcategories for a given type and category from the database"""
+        """Get all subcategories for a type and category (default + custom + used in transactions)"""
         try:
+            # Get all subcategories (default + custom)
+            all_subcats = set(self.get_all_subcategories(type, category))
+
+            # Also include any subcategories from existing transactions
             with self.get_connection() as conn:
                 cursor = conn.cursor()
-                query = '''
-                    SELECT DISTINCT subcategory 
-                    FROM transaction_types 
-                    WHERE type = '{}' AND category = '{}' AND subcategory IS NOT NULL
-                    ORDER BY subcategory
-                '''.format(type, category)
-                cursor.execute(query)
-                res = [row[0] for row in cursor.fetchall()]
-                return res
+                cursor.execute('''
+                    SELECT DISTINCT subcategory
+                    FROM transaction_types
+                    WHERE type = ? AND category = ? AND subcategory IS NOT NULL
+                ''', (type, category))
+                for row in cursor.fetchall():
+                    if row[0] and row[0] != '???':
+                        all_subcats.add(row[0])
+
+            return sorted(list(all_subcats))
         except Exception as e:
             self.logger.error(f"Error getting subcategories: {e}")
-            return []
+            return self.get_all_subcategories(type, category)
 
     # ============================================================
     # POSSESSIONS MANAGEMENT
@@ -2367,16 +2425,16 @@ class DataManager:
     # CUSTOM CATEGORY METHODS
     # ============================================================
 
-    def add_custom_category(self, transaction_type: str, category: str) -> bool:
+    def add_custom_category(self, transaction_type: str, category: str, budget_period: str = 'monthly') -> bool:
         """Add a custom category (without subcategory)"""
         self.logger.debug("Entered")
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
                 cursor.execute('''
-                    INSERT OR IGNORE INTO custom_categories (transaction_type, category, subcategory)
-                    VALUES (?, ?, NULL)
-                ''', (transaction_type, category))
+                    INSERT OR IGNORE INTO custom_categories (transaction_type, category, subcategory, budget_period)
+                    VALUES (?, ?, NULL, ?)
+                ''', (transaction_type, category, budget_period))
                 return cursor.rowcount > 0
         except Exception as e:
             self.logger.error(f"Error adding custom category: {e}")
@@ -2462,43 +2520,158 @@ class DataManager:
         return sorted(all_subcats)
 
     def delete_custom_category(self, transaction_type: str, category: str) -> bool:
-        """Delete a custom category and all its subcategories"""
+        """Delete a custom category and all its subcategories.
+        Updates any transactions using this category to have '???' as category/subcategory."""
         self.logger.debug("Entered")
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
+
+                # First, update transaction_types that use this category to set category/subcategory to '???'
+                cursor.execute('''
+                    UPDATE transaction_types
+                    SET category = '???', subcategory = '???', updated_at = CURRENT_TIMESTAMP
+                    WHERE type = ? AND category = ?
+                ''', (transaction_type, category))
+                updated_count = cursor.rowcount
+
+                # Then delete from custom_categories
                 cursor.execute('''
                     DELETE FROM custom_categories
                     WHERE transaction_type = ? AND category = ?
                 ''', (transaction_type, category))
-                return cursor.rowcount > 0
+
+                if updated_count > 0:
+                    self.logger.info(f"Updated {updated_count} transaction types to '???' after deleting category '{category}'")
+
+                return True
         except Exception as e:
             self.logger.error(f"Error deleting custom category: {e}")
             return False
 
     def delete_custom_subcategory(self, transaction_type: str, category: str, subcategory: str) -> bool:
-        """Delete a custom subcategory"""
+        """Delete a custom subcategory.
+        Updates any transactions using this subcategory to have '???' as subcategory."""
         self.logger.debug("Entered")
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
+
+                # First, update transaction_types that use this subcategory to set subcategory to '???'
+                cursor.execute('''
+                    UPDATE transaction_types
+                    SET subcategory = '???', updated_at = CURRENT_TIMESTAMP
+                    WHERE type = ? AND category = ? AND subcategory = ?
+                ''', (transaction_type, category, subcategory))
+                updated_count = cursor.rowcount
+
+                # Then delete from custom_categories
                 cursor.execute('''
                     DELETE FROM custom_categories
                     WHERE transaction_type = ? AND category = ? AND subcategory = ?
                 ''', (transaction_type, category, subcategory))
-                return cursor.rowcount > 0
+
+                if updated_count > 0:
+                    self.logger.info(f"Updated {updated_count} transaction types to '???' after deleting subcategory '{subcategory}'")
+
+                return True
         except Exception as e:
             self.logger.error(f"Error deleting custom subcategory: {e}")
             return False
 
     def reset_custom_categories(self) -> bool:
-        """Delete all custom categories"""
+        """Delete all custom categories.
+        Updates any transactions using custom categories to have '???' as category/subcategory."""
         self.logger.debug("Entered")
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
+
+                # Get all custom categories before deleting
+                cursor.execute('SELECT DISTINCT transaction_type, category FROM custom_categories WHERE subcategory IS NULL')
+                custom_cats = cursor.fetchall()
+
+                # Update transaction_types for each custom category
+                for row in custom_cats:
+                    trans_type, category = row['transaction_type'], row['category']
+                    cursor.execute('''
+                        UPDATE transaction_types
+                        SET category = '???', subcategory = '???', updated_at = CURRENT_TIMESTAMP
+                        WHERE type = ? AND category = ?
+                    ''', (trans_type, category))
+
+                # Also handle custom subcategories (where category is default but subcategory is custom)
+                cursor.execute('SELECT DISTINCT transaction_type, category, subcategory FROM custom_categories WHERE subcategory IS NOT NULL')
+                custom_subcats = cursor.fetchall()
+
+                for row in custom_subcats:
+                    trans_type, category, subcategory = row['transaction_type'], row['category'], row['subcategory']
+                    cursor.execute('''
+                        UPDATE transaction_types
+                        SET subcategory = '???', updated_at = CURRENT_TIMESTAMP
+                        WHERE type = ? AND category = ? AND subcategory = ?
+                    ''', (trans_type, category, subcategory))
+
+                # Delete all custom categories
                 cursor.execute('DELETE FROM custom_categories')
                 return True
         except Exception as e:
             self.logger.error(f"Error resetting custom categories: {e}")
             return False
+
+    def get_custom_categories_with_budget_period(self, transaction_type: str) -> List[Dict]:
+        """Get custom categories with their budget period info"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT DISTINCT category, budget_period FROM custom_categories
+                    WHERE transaction_type = ? AND subcategory IS NULL
+                    ORDER BY category
+                ''', (transaction_type,))
+                return [{'category': row['category'], 'budget_period': row['budget_period'] or 'monthly'}
+                        for row in cursor.fetchall()]
+        except Exception as e:
+            self.logger.error(f"Error getting custom categories with budget period: {e}")
+            return []
+
+    def get_annual_only_categories(self) -> List[str]:
+        """Get all annual-only categories (default + custom)"""
+        self.logger.debug("Entered")
+        # Start with default annual-only categories
+        annual_cats = list(ANNUAL_ONLY_CATEGORIES)
+
+        # Add custom expense categories marked as annual
+        custom = self.get_custom_categories_with_budget_period('Expense')
+        for item in custom:
+            if item['budget_period'] == 'annual' and item['category'] not in annual_cats:
+                annual_cats.append(item['category'])
+
+        return annual_cats
+
+    def get_all_expense_categories_for_budget(self) -> List[Dict]:
+        """Get all expense categories with their budget period for the budget tab"""
+        self.logger.debug("Entered")
+        categories = []
+
+        # Add default expense categories
+        for cat in EXPENSE_CATEGORIES:
+            is_annual = cat in ANNUAL_ONLY_CATEGORIES
+            categories.append({
+                'category': cat,
+                'budget_period': 'annual' if is_annual else 'monthly',
+                'is_custom': False
+            })
+
+        # Add custom expense categories
+        custom = self.get_custom_categories_with_budget_period('Expense')
+        for item in custom:
+            if item['category'] not in [c['category'] for c in categories]:
+                categories.append({
+                    'category': item['category'],
+                    'budget_period': item['budget_period'],
+                    'is_custom': True
+                })
+
+        return sorted(categories, key=lambda x: x['category'])

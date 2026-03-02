@@ -197,8 +197,23 @@ class ProfileTab:
         # Add category controls
         cat_add_frame = ttk.Frame(cat_frame)
         cat_add_frame.pack(fill="x", pady=(10, 0))
-        self.new_category_entry = ttk.Entry(cat_add_frame, textvariable=self.new_category_var, width=20)
+        self.new_category_entry = ttk.Entry(cat_add_frame, textvariable=self.new_category_var, width=15)
         self.new_category_entry.pack(side="left", padx=(0, 5))
+
+        # Budget period selector (only shown for Expense type)
+        self.budget_period_var = tk.StringVar(value="monthly")
+        self.budget_period_frame = ttk.Frame(cat_add_frame)
+        self.budget_period_frame.pack(side="left", padx=(0, 5))
+        ttk.Label(self.budget_period_frame, text="Budget:").pack(side="left")
+        self.budget_period_combo = ttk.Combobox(
+            self.budget_period_frame,
+            textvariable=self.budget_period_var,
+            values=["monthly", "annual"],
+            state="readonly",
+            width=8
+        )
+        self.budget_period_combo.pack(side="left", padx=2)
+
         ttk.Button(cat_add_frame, text="Add Category", command=self._add_category, bootstyle="success-outline").pack(side="left")
 
         # Subcategories list
@@ -224,7 +239,7 @@ class ProfileTab:
         # Info label
         info_label = ttk.Label(
             frame,
-            text="Note: Default categories cannot be deleted. Custom categories are marked with *",
+            text="Note: Default categories cannot be deleted. Custom categories marked with * | (M)=Monthly budget, (A)=Annual budget",
             foreground="gray",
             font=("TkDefaultFont", 9)
         )
@@ -304,6 +319,12 @@ class ProfileTab:
 
     def _on_type_selected(self, event=None):
         """Handle transaction type selection"""
+        trans_type = self.selected_type_var.get()
+        # Show budget period selector only for Expense categories
+        if trans_type == "Expense":
+            self.budget_period_frame.pack(side="left", padx=(0, 5))
+        else:
+            self.budget_period_frame.pack_forget()
         self._load_categories()
 
     def _load_categories(self):
@@ -321,17 +342,26 @@ class ProfileTab:
         else:
             default_categories = CONTRIBUTION_CATEGORIES
 
-        # Get custom categories from database
-        custom_categories = self.data_manager.get_custom_categories(trans_type)
+        # Get custom categories from database (with budget period for expenses)
+        if trans_type == "Expense":
+            custom_categories_info = self.data_manager.get_custom_categories_with_budget_period(trans_type)
+        else:
+            custom_categories_info = [{'category': c, 'budget_period': 'monthly'}
+                                      for c in self.data_manager.get_custom_categories(trans_type)]
 
         # Add default categories
         for cat in default_categories:
             self.category_listbox.insert(tk.END, cat)
 
-        # Add custom categories with marker
-        for cat in custom_categories:
+        # Add custom categories with marker (and budget period for expenses)
+        for item in custom_categories_info:
+            cat = item['category']
             if cat not in default_categories:
-                self.category_listbox.insert(tk.END, f"* {cat}")
+                if trans_type == "Expense":
+                    period_label = "(A)" if item['budget_period'] == 'annual' else "(M)"
+                    self.category_listbox.insert(tk.END, f"* {cat} {period_label}")
+                else:
+                    self.category_listbox.insert(tk.END, f"* {cat}")
 
     def _on_category_selected(self, event=None):
         """Handle category selection - load subcategories"""
@@ -340,9 +370,12 @@ class ProfileTab:
             return
 
         category = self.category_listbox.get(selection[0])
-        # Remove custom marker if present
+        # Remove custom marker and budget period suffix if present
         if category.startswith("* "):
             category = category[2:]
+        # Remove budget period suffix like " (M)" or " (A)"
+        if category.endswith(" (M)") or category.endswith(" (A)"):
+            category = category[:-4]
 
         self.selected_category_var.set(category)
         self._load_subcategories(category)
@@ -396,14 +429,20 @@ class ProfileTab:
             messagebox.showwarning("Duplicate", f"Category '{new_category}' already exists.")
             return
 
+        # Get budget period (only applicable for Expense categories)
+        budget_period = 'monthly'
+        if trans_type == "Expense":
+            budget_period = self.budget_period_var.get()
+
         # Add to database
-        self.data_manager.add_custom_category(trans_type, new_category)
+        self.data_manager.add_custom_category(trans_type, new_category, budget_period)
 
         # Refresh list
         self._load_categories()
         self.new_category_var.set("")
 
-        messagebox.showinfo("Success", f"Category '{new_category}' added successfully.")
+        period_msg = f" (budgeted {budget_period})" if trans_type == "Expense" else ""
+        messagebox.showinfo("Success", f"Category '{new_category}'{period_msg} added successfully.")
 
     def _add_subcategory(self):
         """Add a new custom subcategory"""
@@ -457,6 +496,9 @@ class ProfileTab:
             return
 
         category = category[2:]  # Remove marker
+        # Remove budget period suffix like " (M)" or " (A)"
+        if category.endswith(" (M)") or category.endswith(" (A)"):
+            category = category[:-4]
         trans_type = self.selected_type_var.get()
 
         if messagebox.askyesno("Confirm Delete", f"Delete category '{category}' and all its subcategories?"):

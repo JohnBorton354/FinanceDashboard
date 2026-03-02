@@ -292,31 +292,34 @@ class BudgetTab:
     def _calculate_period_budget_status(self, period, period_type, monthly_budget_dict, annual_budget_dict, df):
         self.logger.debug("Entered")
         """Calculate overall budget status for a period"""
+        # Get dynamic annual-only categories (default + custom)
+        annual_only_cats = self.data_manager.get_annual_only_categories()
+
         # Build effective budgets based on period type
         effective_budgets = []
 
         if period_type == 'monthly':
             for category in monthly_budget_dict.keys():
-                if category not in ANNUAL_ONLY_CATEGORIES:
+                if category not in annual_only_cats:
                     effective_budgets.append({
                         'category': category,
                         'amount': monthly_budget_dict[category]
                     })
             for category in annual_budget_dict.keys():
-                if category in ANNUAL_ONLY_CATEGORIES:
+                if category in annual_only_cats:
                     effective_budgets.append({
                         'category': category,
                         'amount': annual_budget_dict[category] / 12
                     })
         else:  # yearly
             for category in monthly_budget_dict.keys():
-                if category not in ANNUAL_ONLY_CATEGORIES:
+                if category not in annual_only_cats:
                     effective_budgets.append({
                         'category': category,
                         'amount': monthly_budget_dict[category] * 12
                     })
             for category in annual_budget_dict.keys():
-                if category in ANNUAL_ONLY_CATEGORIES:
+                if category in annual_only_cats:
                     effective_budgets.append({
                         'category': category,
                         'amount': annual_budget_dict[category]
@@ -517,8 +520,9 @@ class BudgetTab:
         scrollable_frame.bind("<Enter>", bind_mousewheel)
         scrollable_frame.bind("<Leave>", unbind_mousewheel)
 
-        # Get expense categories
-        from constants import EXPENSE_CATEGORIES
+        # Get all expense categories (default + custom) with their budget periods
+        all_categories = self.data_manager.get_all_expense_categories_for_budget()
+        annual_only_categories = self.data_manager.get_annual_only_categories()
 
         # Load existing budgets
         monthly_budgets = self.data_manager.get_budgets('monthly')
@@ -529,8 +533,10 @@ class BudgetTab:
         # Create entry fields for each category - centered layout
         entries = {}
 
-        for category in EXPENSE_CATEGORIES:
-            is_annual_only = category in ANNUAL_ONLY_CATEGORIES
+        for cat_info in all_categories:
+            category = cat_info['category']
+            is_annual_only = category in annual_only_categories
+            is_custom = cat_info.get('is_custom', False)
 
             # Row frame for each category - centered
             row_frame = ttk.Frame(scrollable_frame)
@@ -540,9 +546,12 @@ class BudgetTab:
             inner_frame = ttk.Frame(row_frame)
             inner_frame.pack(anchor='center')
 
+            # Category label with custom indicator
+            cat_display = f"* {category}" if is_custom else category
+
             if period_type_lower == 'monthly' and is_annual_only:
                 # For annual-only categories in monthly view, show them as disabled/info only
-                cat_label = ttk.Label(inner_frame, text=f"{category}",
+                cat_label = ttk.Label(inner_frame, text=cat_display,
                                      font=('Segoe UI', 11), width=18, anchor='e')
                 cat_label.pack(side='left', padx=(0, 15))
 
@@ -553,7 +562,7 @@ class BudgetTab:
 
             else:
                 # Category label
-                cat_label = ttk.Label(inner_frame, text=f"{category}",
+                cat_label = ttk.Label(inner_frame, text=cat_display,
                                      font=('Segoe UI', 11), width=18, anchor='e')
                 cat_label.pack(side='left', padx=(0, 15))
 
@@ -601,7 +610,7 @@ class BudgetTab:
                 if amount_str:
                     try:
                         amount = float(amount_str)
-                        is_annual_only = category in ANNUAL_ONLY_CATEGORIES
+                        is_annual_only = category in annual_only_categories
 
                         if period_type_lower == 'yearly' and not is_annual_only:
                             monthly_amount = amount / 12
@@ -660,6 +669,9 @@ class BudgetTab:
         monthly_budget_dict = {b['category']: b['amount'] for b in monthly_budgets}
         annual_budget_dict = {b['category']: b['amount'] for b in annual_budgets}
 
+        # Get dynamic annual-only categories (default + custom)
+        annual_only_cats = self.data_manager.get_annual_only_categories()
+
         # Build the effective budget dict based on period type
         effective_budgets = []
 
@@ -668,14 +680,14 @@ class BudgetTab:
             # - Use monthly budgets for non-annual-only categories
             # - Use annual budgets / 12 for annual-only categories
             for category in monthly_budget_dict.keys():
-                if category not in ANNUAL_ONLY_CATEGORIES:
+                if category not in annual_only_cats:
                     effective_budgets.append({
                         'category': category,
                         'amount': monthly_budget_dict[category]
                     })
 
             for category in annual_budget_dict.keys():
-                if category in ANNUAL_ONLY_CATEGORIES:
+                if category in annual_only_cats:
                     effective_budgets.append({
                         'category': category,
                         'amount': annual_budget_dict[category] / 12
@@ -685,14 +697,14 @@ class BudgetTab:
             # - Use annual budgets for annual-only categories
             # - Use monthly budgets * 12 for non-annual-only categories
             for category in monthly_budget_dict.keys():
-                if category not in ANNUAL_ONLY_CATEGORIES:
+                if category not in annual_only_cats:
                     effective_budgets.append({
                         'category': category,
                         'amount': monthly_budget_dict[category] * 12
                     })
 
             for category in annual_budget_dict.keys():
-                if category in ANNUAL_ONLY_CATEGORIES:
+                if category in annual_only_cats:
                     effective_budgets.append({
                         'category': category,
                         'amount': annual_budget_dict[category]
@@ -737,7 +749,7 @@ class BudgetTab:
             percentage = (spent / budget_amount * 100) if budget_amount > 0 else 0
 
             # Skip annual-only categories in monthly table view
-            if period_type == 'monthly' and category in ANNUAL_ONLY_CATEGORIES:
+            if period_type == 'monthly' and category in annual_only_cats:
                 continue
 
             # Determine status and tag
@@ -761,7 +773,7 @@ class BudgetTab:
             ), tags=(tag,))
 
             # Store for chart - exclude annual-only categories in monthly view
-            if period_type == 'monthly' and category in ANNUAL_ONLY_CATEGORIES:
+            if period_type == 'monthly' and category in annual_only_cats:
                 continue  # Skip annual-only categories in monthly chart
 
             categories.append(category)
