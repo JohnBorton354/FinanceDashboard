@@ -357,8 +357,8 @@ class AssetTab:
         tree_frame = ttk.Frame(table_frame)
         tree_frame.pack(fill='both', expand=True, padx=5, pady=5)
 
-        columns = ('name', 'type', 'origination_date', 'original_amount', 'remaining_balance', 'interest_rate',
-                  'monthly_payment', 'monthly_contribution', 'notes')
+        columns = ('name', 'type', 'origination_date', 'original_amount', 'remaining_balance', 'interest_accrued',
+                  'interest_rate', 'monthly_payment', 'monthly_contribution', 'notes')
         self.loans_tree = ttk.Treeview(tree_frame, columns=columns, show='headings', height=8)
 
         self.loans_tree.heading('name', text='Loan Name')
@@ -366,6 +366,7 @@ class AssetTab:
         self.loans_tree.heading('origination_date', text='Origination Date')
         self.loans_tree.heading('original_amount', text='Original Amount')
         self.loans_tree.heading('remaining_balance', text='Remaining Balance')
+        self.loans_tree.heading('interest_accrued', text='Interest Accrued')
         self.loans_tree.heading('interest_rate', text='Interest Rate %')
         self.loans_tree.heading('monthly_payment', text='Monthly Payment')
         self.loans_tree.heading('monthly_contribution', text='Monthly Contrib.')
@@ -376,6 +377,7 @@ class AssetTab:
         self.loans_tree.column('origination_date', width=100)
         self.loans_tree.column('original_amount', width=110, anchor='e')
         self.loans_tree.column('remaining_balance', width=110, anchor='e')
+        self.loans_tree.column('interest_accrued', width=100, anchor='e')
         self.loans_tree.column('interest_rate', width=90, anchor='e')
         self.loans_tree.column('monthly_payment', width=100, anchor='e')
         self.loans_tree.column('monthly_contribution', width=100, anchor='e')
@@ -1530,12 +1532,17 @@ Return on Investment: {roi:.2f}%"""
             monthly_contrib = row.get('monthly_contribution', 0) or 0
             # Get effective balance with accrued interest and update stored remaining_balance
             effective_balance = self.data_manager.update_loan_balance_from_contributions(row['id'])
+
+            # Calculate interest accrued since last payment
+            interest_accrued = self._calculate_loan_interest_accrued(row, effective_balance)
+
             self.loans_tree.insert('', 'end', tags=(str(row['id']),), values=(
                 row['name'],
                 row['type'],
                 row['origination_date'] or '',
                 f"${row['original_amount']:,.2f}",
                 f"${effective_balance:,.2f}",
+                f"${interest_accrued:,.2f}",
                 f"{row['interest_rate']:.2f}%",
                 f"${row['monthly_payment']:,.2f}",
                 f"${monthly_contrib:,.2f}",
@@ -1551,6 +1558,60 @@ Return on Investment: {roi:.2f}%"""
         self._update_investment_chart()
         self._update_savings_chart()
         self._update_loan_chart()
+
+    def _calculate_loan_interest_accrued(self, loan_row, current_balance):
+        """Calculate interest accrued on a loan since the last payment date"""
+        from datetime import datetime
+
+        interest_rate = loan_row.get('interest_rate', 0) or 0
+        if interest_rate <= 0 or current_balance <= 0:
+            return 0.0
+
+        monthly_rate = (interest_rate / 100) / 12
+
+        # Get the last payment date from asset history
+        loan_id = loan_row['id']
+        history_df = self.data_manager.get_asset_history('loan', loan_id)
+
+        if not history_df.empty:
+            # Parse dates and get the most recent payment date
+            history_df = history_df.copy()
+            history_df['parsed_date'] = self._safe_parse_dates(history_df['record_date'])
+            history_df = history_df.dropna(subset=['parsed_date'])
+
+            if not history_df.empty:
+                last_payment_date = history_df['parsed_date'].max()
+            else:
+                # No valid payment dates, use origination date
+                if pd.notna(loan_row.get('origination_date')):
+                    parsed = self._safe_parse_dates(pd.Series([loan_row['origination_date']]))
+                    last_payment_date = parsed.iloc[0] if pd.notna(parsed.iloc[0]) else None
+                else:
+                    last_payment_date = None
+        else:
+            # No payments, use origination date
+            if pd.notna(loan_row.get('origination_date')):
+                parsed = self._safe_parse_dates(pd.Series([loan_row['origination_date']]))
+                last_payment_date = parsed.iloc[0] if pd.notna(parsed.iloc[0]) else None
+            else:
+                last_payment_date = None
+
+        if last_payment_date is None:
+            return 0.0
+
+        # Calculate interest from last payment date to today
+        today = datetime.now()
+        days_elapsed = (today - last_payment_date).days
+
+        if days_elapsed <= 0:
+            return 0.0
+
+        months_elapsed = days_elapsed / 30.44  # Average days per month
+
+        # Compound interest calculation
+        interest_accrued = current_balance * ((1 + monthly_rate) ** months_elapsed - 1)
+
+        return interest_accrued
 
     def _populate_possession_selector(self):
         """Populate possession history dropdown"""

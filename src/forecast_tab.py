@@ -34,6 +34,7 @@ class ForecastTab:
         # Store contribution entries for each asset
         self.contribution_entries = {}
         self.rate_entries = {}
+        self.extra_annual_entries = {}  # Store extra annual payment settings
         self.asset_data = []
 
         # Store hover annotation and event connection
@@ -79,12 +80,10 @@ class ForecastTab:
         period_frame.pack(fill='x', pady=2)
         ttk.Label(period_frame, text="Forecast Period:").pack(side='left')
         self.forecast_years_var = tk.StringVar(value="30")
-        years_combo = ttk.Combobox(period_frame, textvariable=self.forecast_years_var,
-                                   values=["5", "10", "15", "20", "25", "30", "40"],
-                                   state='readonly', width=8)
-        years_combo.pack(side='left', padx=5)
+        years_entry = ttk.Entry(period_frame, textvariable=self.forecast_years_var, width=5)
+        years_entry.pack(side='left', padx=5)
         ttk.Label(period_frame, text="years").pack(side='left')
-        years_combo.bind('<<ComboboxSelected>>', lambda e: self._update_forecast())
+        years_entry.bind('<KeyRelease>', lambda e: self._update_forecast())
 
         # Inflation rate
         inflation_frame = ttk.Frame(settings_frame)
@@ -107,28 +106,33 @@ class ForecastTab:
         assets_frame.pack(fill='both', expand=True, padx=5, pady=5)
 
         # Create scrollable frame for assets
-        canvas = tk.Canvas(assets_frame, highlightthickness=0)
-        scrollbar = ttk.Scrollbar(assets_frame, orient='vertical', command=canvas.yview)
-        self.assets_container = ttk.Frame(canvas)
+        self.assets_canvas = tk.Canvas(assets_frame, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(assets_frame, orient='vertical', command=self.assets_canvas.yview)
+        self.assets_container = ttk.Frame(self.assets_canvas)
 
         self.assets_container.bind(
             '<Configure>',
-            lambda e: canvas.configure(scrollregion=canvas.bbox('all'))
+            lambda e: self.assets_canvas.configure(scrollregion=self.assets_canvas.bbox('all'))
         )
 
-        canvas.create_window((0, 0), window=self.assets_container, anchor='nw')
-        canvas.configure(yscrollcommand=scrollbar.set)
+        self.assets_window = self.assets_canvas.create_window((0, 0), window=self.assets_container, anchor='nw')
+        self.assets_canvas.configure(yscrollcommand=scrollbar.set)
 
-        canvas.pack(side='left', fill='both', expand=True)
+        # Make the container expand to fill canvas width
+        def _on_canvas_configure(event):
+            self.assets_canvas.itemconfig(self.assets_window, width=event.width)
+        self.assets_canvas.bind('<Configure>', _on_canvas_configure)
+
+        self.assets_canvas.pack(side='left', fill='both', expand=True)
         scrollbar.pack(side='right', fill='y')
 
         # Bind mousewheel
         def _on_mousewheel(event):
-            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-        canvas.bind_all("<MouseWheel>", _on_mousewheel)
+            self.assets_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        self.assets_canvas.bind_all("<MouseWheel>", _on_mousewheel)
 
         # Retirement allocation section
-        retirement_frame = ttk.LabelFrame(left_panel, text="Retirement Allocation", padding=5)
+        retirement_frame = ttk.LabelFrame(left_panel, text="Retirement Simulation", padding=5)
         retirement_frame.pack(fill='x', padx=5, pady=5)
 
         # Enable checkbox
@@ -137,33 +141,28 @@ class ForecastTab:
                        variable=self.retirement_enabled_var,
                        command=self._update_forecast).pack(anchor='w')
 
-        # Current age
-        age_frame = ttk.Frame(retirement_frame)
-        age_frame.pack(fill='x', pady=2)
-        ttk.Label(age_frame, text="Current Age:").pack(side='left')
-        self.current_age_var = tk.StringVar(value="30")
-        current_age_entry = ttk.Entry(age_frame, textvariable=self.current_age_var, width=6)
-        current_age_entry.pack(side='left', padx=5)
-        current_age_entry.bind('<KeyRelease>', lambda e: self._update_forecast())
+        # Profile values display (read-only, pulled from Profile tab)
+        profile_info_frame = ttk.Frame(retirement_frame)
+        profile_info_frame.pack(fill='x', pady=5)
 
-        # Retirement age
-        retire_frame = ttk.Frame(retirement_frame)
-        retire_frame.pack(fill='x', pady=2)
-        ttk.Label(retire_frame, text="Retirement Age:").pack(side='left')
-        self.retirement_age_var = tk.StringVar(value="65")
-        retire_age_entry = ttk.Entry(retire_frame, textvariable=self.retirement_age_var, width=6)
-        retire_age_entry.pack(side='left', padx=5)
-        retire_age_entry.bind('<KeyRelease>', lambda e: self._update_forecast())
+        self.profile_age_var = tk.StringVar(value="--")
+        self.profile_retire_age_var = tk.StringVar(value="--")
+        self.profile_withdrawal_var = tk.StringVar(value="--")
 
-        # Monthly withdrawal
-        withdraw_frame = ttk.Frame(retirement_frame)
-        withdraw_frame.pack(fill='x', pady=2)
-        ttk.Label(withdraw_frame, text="Monthly Withdrawal:").pack(side='left')
-        ttk.Label(withdraw_frame, text="$").pack(side='left')
-        self.monthly_withdrawal_var = tk.StringVar(value="5000")
-        withdraw_entry = ttk.Entry(withdraw_frame, textvariable=self.monthly_withdrawal_var, width=8)
-        withdraw_entry.pack(side='left', padx=2)
-        withdraw_entry.bind('<KeyRelease>', lambda e: self._update_forecast())
+        ttk.Label(profile_info_frame, text="Current Age:", width=18).grid(row=0, column=0, sticky='w')
+        ttk.Label(profile_info_frame, textvariable=self.profile_age_var,
+                  font=("Arial", 9, "bold")).grid(row=0, column=1, sticky='w')
+
+        ttk.Label(profile_info_frame, text="Retirement Age:", width=18).grid(row=1, column=0, sticky='w')
+        ttk.Label(profile_info_frame, textvariable=self.profile_retire_age_var,
+                  font=("Arial", 9, "bold")).grid(row=1, column=1, sticky='w')
+
+        ttk.Label(profile_info_frame, text="Monthly Withdrawal:", width=18).grid(row=2, column=0, sticky='w')
+        ttk.Label(profile_info_frame, textvariable=self.profile_withdrawal_var,
+                  font=("Arial", 9, "bold")).grid(row=2, column=1, sticky='w')
+
+        ttk.Label(profile_info_frame, text="(Set in Profile tab)", foreground="gray",
+                  font=("Arial", 8)).grid(row=3, column=0, columnspan=2, sticky='w', pady=(2, 0))
 
         # Save button at bottom of left panel
         save_frame = ttk.Frame(left_panel)
@@ -209,8 +208,16 @@ class ForecastTab:
             widget.destroy()
         self.contribution_entries.clear()
         self.rate_entries.clear()
+        self.extra_annual_entries.clear()
         self.asset_data = []
         self.asset_projections = {}
+
+        # Configure grid columns: color(0), name(1-expand), rate(2), contrib(3-4)
+        self.assets_container.columnconfigure(0, weight=0, minsize=25)  # Color indicator
+        self.assets_container.columnconfigure(1, weight=1, minsize=120)  # Name - expands
+        self.assets_container.columnconfigure(2, weight=0, minsize=90)   # Rate
+        self.assets_container.columnconfigure(3, weight=0, minsize=100)  # Monthly contrib
+        self.assets_container.columnconfigure(4, weight=0)  # Unused (contrib spans 3-4)
 
         # Get all assets
         investments = self.data_manager.get_investments_df()
@@ -230,7 +237,7 @@ class ForecastTab:
         # Section: Investments
         if not investments.empty:
             ttk.Label(self.assets_container, text="INVESTMENTS",
-                      font=("Arial", 10, "bold")).grid(row=row, column=0, columnspan=3,
+                      font=("Arial", 10, "bold")).grid(row=row, column=0, columnspan=5,
                                                         sticky='w', pady=(10, 5))
             row += 1
 
@@ -242,12 +249,12 @@ class ForecastTab:
                                    type_index=type_indices['investment'],
                                    type_count=type_counts['investment'])
                 type_indices['investment'] += 1
-                row += 1
+                row += 2  # Each asset now takes 2 rows
 
         # Section: Savings
         if not savings.empty:
             ttk.Label(self.assets_container, text="SAVINGS",
-                      font=("Arial", 10, "bold")).grid(row=row, column=0, columnspan=3,
+                      font=("Arial", 10, "bold")).grid(row=row, column=0, columnspan=5,
                                                         sticky='w', pady=(10, 5))
             row += 1
 
@@ -259,12 +266,12 @@ class ForecastTab:
                                    type_index=type_indices['savings'],
                                    type_count=type_counts['savings'])
                 type_indices['savings'] += 1
-                row += 1
+                row += 2  # Each asset now takes 2 rows
 
         # Section: Loans (negative)
         if not loans.empty:
             ttk.Label(self.assets_container, text="LOANS",
-                      font=("Arial", 10, "bold")).grid(row=row, column=0, columnspan=3,
+                      font=("Arial", 10, "bold")).grid(row=row, column=0, columnspan=5,
                                                         sticky='w', pady=(10, 5))
             row += 1
 
@@ -278,7 +285,7 @@ class ForecastTab:
                                    type_index=type_indices['loan'],
                                    type_count=type_counts['loan'])
                 type_indices['loan'] += 1
-                row += 1
+                row += 2  # Each asset now takes 2 rows
 
         # If no assets
         if investments.empty and savings.empty and loans.empty:
@@ -294,11 +301,11 @@ class ForecastTab:
 
         # Color indicator
         color_label = tk.Label(self.assets_container, text="  ", bg=color, width=2)
-        color_label.grid(row=row, column=0, padx=(5, 2), pady=2)
+        color_label.grid(row=row, column=0, padx=(5, 2), pady=2, sticky='w')
 
-        # Name and current value
+        # Name and current value - expands to fill space
         info_frame = ttk.Frame(self.assets_container)
-        info_frame.grid(row=row, column=1, sticky='w', padx=5, pady=2)
+        info_frame.grid(row=row, column=1, sticky='ew', padx=5, pady=2)
 
         ttk.Label(info_frame, text=name, font=("Arial", 9, "bold")).pack(anchor='w')
         value_text = f"${current_value:,.0f}"
@@ -306,7 +313,7 @@ class ForecastTab:
 
         # Rate entry
         rate_frame = ttk.Frame(self.assets_container)
-        rate_frame.grid(row=row, column=2, padx=5, pady=2)
+        rate_frame.grid(row=row, column=2, padx=5, pady=2, sticky='w')
 
         ttk.Label(rate_frame, text="Rate:").pack(side='left')
         rate_var = tk.StringVar(value=f"{rate:.2f}")
@@ -330,7 +337,7 @@ class ForecastTab:
 
         # Monthly contribution entry
         contrib_frame = ttk.Frame(self.assets_container)
-        contrib_frame.grid(row=row, column=3, padx=5, pady=2)
+        contrib_frame.grid(row=row, column=3, columnspan=2, padx=5, pady=2, sticky='w')
 
         ttk.Label(contrib_frame, text="$/mo:").pack(side='left')
         contrib_var = tk.StringVar(value=str(int(default_contribution)))
@@ -338,10 +345,33 @@ class ForecastTab:
         contrib_entry.pack(side='left', padx=2)
         contrib_entry.bind('<KeyRelease>', lambda e: self._update_forecast())
 
+        # Extra annual payments option (second line) - aligned right under monthly payment
+        extra_frame = ttk.Frame(self.assets_container)
+        extra_frame.grid(row=row+1, column=2, columnspan=2, padx=5, pady=(0, 5), sticky='e')
+
+        extra_enabled_var = tk.BooleanVar(value=False)
+        extra_count_var = tk.StringVar(value="1")
+
+        extra_check = ttk.Checkbutton(extra_frame, text="Extra annual:",
+                                       variable=extra_enabled_var,
+                                       command=self._update_forecast)
+        extra_check.pack(side='left')
+
+        extra_spin = ttk.Spinbox(extra_frame, textvariable=extra_count_var,
+                                  from_=1, to=12, increment=1, width=3)
+        extra_spin.pack(side='left', padx=3)
+        extra_spin.bind('<KeyRelease>', lambda e: self._update_forecast())
+        extra_spin.bind('<<Increment>>', lambda e: self.frame.after(10, self._update_forecast))
+        extra_spin.bind('<<Decrement>>', lambda e: self.frame.after(10, self._update_forecast))
+
         # Store reference
         key = f"{asset_type}_{asset_id}"
         self.contribution_entries[key] = contrib_var
         self.rate_entries[key] = rate_var
+        self.extra_annual_entries[key] = {
+            'enabled': extra_enabled_var,
+            'count': extra_count_var
+        }
         self.asset_data.append({
             'id': asset_id,
             'name': name,
@@ -350,6 +380,8 @@ class ForecastTab:
             'rate': rate,
             'rate_var': rate_var,
             'contribution_var': contrib_var,
+            'extra_enabled_var': extra_enabled_var,
+            'extra_count_var': extra_count_var,
             'color': color,
             'type_index': type_index,
             'type_count': type_count
@@ -504,16 +536,19 @@ class ForecastTab:
             years = 30
             inflation = 0.025
 
-        # Get retirement settings
+        # Get retirement settings from profile
         retirement_enabled = self.retirement_enabled_var.get()
-        try:
-            current_age = int(self.current_age_var.get())
-            retirement_age = int(self.retirement_age_var.get())
-            monthly_withdrawal = float(self.monthly_withdrawal_var.get())
-        except ValueError:
-            current_age = 30
-            retirement_age = 65
-            monthly_withdrawal = 5000
+        profile_values = self._load_profile_values()
+        current_age = profile_values['current_age']
+        retirement_age = profile_values['retirement_age']
+        monthly_withdrawal = profile_values['monthly_withdrawal']
+
+        # Handle missing profile data
+        if current_age is None:
+            current_age = 30  # Default if birthday not set
+
+        # Yield error margin disabled (set to 0)
+        yield_error_pct = 0
 
         # Calculate months until retirement
         months_to_retirement = max(0, (retirement_age - current_age) * 12)
@@ -537,10 +572,15 @@ class ForecastTab:
         # Check if contributions should scale with inflation
         scale_contributions = self.scale_contributions_var.get()
 
-        # Calculate projections for each asset using REAL (inflation-adjusted) rates
-        # All values are in "today's dollars" throughout
+        # Calculate projections for each asset
+        # Nominal values: calculated with nominal rates (independent of inflation setting)
+        # Adjusted values: calculated with real rates (dependent on inflation setting)
         projections = {}
         total_projection_adjusted = np.zeros(months + 1)
+        total_projection_nominal = np.zeros(months + 1)
+        # Error margin projections (optimistic/pessimistic)
+        total_projection_high = np.zeros(months + 1)
+        total_projection_low = np.zeros(months + 1)
 
         for asset in self.asset_data:
             try:
@@ -548,11 +588,21 @@ class ForecastTab:
             except ValueError:
                 monthly_contrib_base = 0
 
+            # Get extra annual payment settings
+            extra_enabled = asset.get('extra_enabled_var', tk.BooleanVar(value=False)).get()
+            try:
+                extra_count = int(asset.get('extra_count_var', tk.StringVar(value="0")).get()) if extra_enabled else 0
+            except ValueError:
+                extra_count = 0
+
             # Get nominal rate from rate_var if available, otherwise use stored rate
             try:
                 nominal_rate = float(asset.get('rate_var', tk.StringVar(value=str(asset['rate']))).get())
             except (ValueError, AttributeError):
                 nominal_rate = asset['rate']
+
+            # Monthly nominal rate (for nominal calculations - independent of inflation)
+            monthly_nominal_rate = (nominal_rate / 100) / 12
 
             # Convert nominal rate to real rate (inflation-adjusted)
             # Real rate = (1 + nominal) / (1 + inflation) - 1
@@ -564,154 +614,270 @@ class ForecastTab:
                 loan_nominal_rate = nominal_rate / 100
                 loan_real_rate = ((1 + loan_nominal_rate) / (1 + inflation)) - 1
                 monthly_real_rate = loan_real_rate / 12
+                monthly_nominal_rate = loan_nominal_rate / 12
 
-            # Project values in inflation-adjusted (today's dollars) terms
+            # Error margin rates
+            rate_high = monthly_nominal_rate * (1 + yield_error_pct)
+            rate_low = monthly_nominal_rate * (1 - yield_error_pct)
+            real_rate_high = monthly_real_rate * (1 + yield_error_pct)
+            real_rate_low = monthly_real_rate * (1 - yield_error_pct)
+
+            # Project values in both nominal and inflation-adjusted terms
             adjusted_values = np.zeros(months + 1)
-            adjusted_values[0] = asset['current_value']  # Current value is already in today's dollars
+            nominal_values = np.zeros(months + 1)
+            high_values = np.zeros(months + 1)
+            low_values = np.zeros(months + 1)
+            adjusted_values[0] = asset['current_value']
+            nominal_values[0] = asset['current_value']
+            high_values[0] = asset['current_value']
+            low_values[0] = asset['current_value']
+
+            # Track loan payoff month (when balance reaches 0)
+            payoff_month = None
 
             for i in range(1, months + 1):
-                # Calculate contribution for this month
-                # If scaling with inflation: contribution grows with inflation, so in today's dollars
-                # it's the same each month. If NOT scaling: fixed nominal contribution, which means
-                # in today's dollars it decreases over time
+                # Calculate contributions for this month
+                # Adjusted: if scaling, same purchasing power; otherwise fixed nominal decreases in real terms
                 if scale_contributions:
-                    # Contribution scales with inflation - same purchasing power each month
-                    monthly_contrib = monthly_contrib_base
+                    monthly_contrib_adj = monthly_contrib_base
+                    monthly_contrib_nom = monthly_contrib_base * inflation_multipliers[i]
                 else:
-                    # Fixed nominal contribution - divide by inflation to get today's dollars
-                    monthly_contrib = monthly_contrib_base / inflation_multipliers[i]
+                    monthly_contrib_adj = monthly_contrib_base / inflation_multipliers[i]
+                    monthly_contrib_nom = monthly_contrib_base
+
+                # Add extra annual payments at year end (every 12 months)
+                if extra_count > 0 and i % 12 == 0:
+                    extra_payment_adj = monthly_contrib_base * extra_count if scale_contributions else (monthly_contrib_base * extra_count) / inflation_multipliers[i]
+                    extra_payment_nom = (monthly_contrib_base * extra_count * inflation_multipliers[i]) if scale_contributions else (monthly_contrib_base * extra_count)
+                    monthly_contrib_adj += extra_payment_adj
+                    monthly_contrib_nom += extra_payment_nom
 
                 if asset['type'] == 'loan':
-                    # Loans: reduce by payment, increase by real interest
+                    # Loans: reduce by payment, increase by interest
+                    # Adjusted values (real terms)
                     real_interest = adjusted_values[i-1] * monthly_real_rate
-                    adjusted_values[i] = adjusted_values[i-1] + real_interest + monthly_contrib
-                    # Cap at 0 (paid off)
+                    adjusted_values[i] = adjusted_values[i-1] + real_interest + monthly_contrib_adj
+                    # Nominal values (independent of inflation setting)
+                    nom_interest = nominal_values[i-1] * monthly_nominal_rate
+                    nominal_values[i] = nominal_values[i-1] + nom_interest + monthly_contrib_nom
+                    # Error bands (use adjusted rates for consistency with chart)
+                    high_interest = high_values[i-1] * real_rate_high
+                    high_values[i] = high_values[i-1] + high_interest + monthly_contrib_adj
+                    low_interest = low_values[i-1] * real_rate_low
+                    low_values[i] = low_values[i-1] + low_interest + monthly_contrib_adj
+                    # Cap at 0 (paid off) and track payoff month
                     if adjusted_values[i] > 0:
+                        if payoff_month is None:
+                            payoff_month = i  # First month where loan is paid off
                         adjusted_values[i] = 0
+                    if nominal_values[i] > 0:
+                        nominal_values[i] = 0
+                    if high_values[i] > 0:
+                        high_values[i] = 0
+                    if low_values[i] > 0:
+                        low_values[i] = 0
                 else:
-                    # Assets: grow by real interest, add contributions (in today's dollars)
-                    adjusted_values[i] = adjusted_values[i-1] * (1 + monthly_real_rate) + monthly_contrib
-
-            # Calculate nominal values for tooltip display (convert from today's $ to future $)
-            nominal_values = adjusted_values * inflation_multipliers
+                    # Assets: grow by interest, add contributions
+                    # Adjusted values (real terms)
+                    adjusted_values[i] = adjusted_values[i-1] * (1 + monthly_real_rate) + monthly_contrib_adj
+                    # Nominal values (independent of inflation setting)
+                    nominal_values[i] = nominal_values[i-1] * (1 + monthly_nominal_rate) + monthly_contrib_nom
+                    # Error bands
+                    high_values[i] = high_values[i-1] * (1 + real_rate_high) + monthly_contrib_adj
+                    low_values[i] = low_values[i-1] * (1 + real_rate_low) + monthly_contrib_adj
 
             projections[asset['name']] = {
-                'values': nominal_values,  # Nominal values for tooltip
-                'adjusted_values': adjusted_values,  # Inflation-adjusted (today's $) for everything else
+                'values': nominal_values,  # Nominal values (true balance, independent of inflation)
+                'adjusted_values': adjusted_values,  # Inflation-adjusted (today's $) for chart
+                'high_values': high_values,  # Optimistic projection
+                'low_values': low_values,  # Pessimistic projection
                 'type': asset['type'],
                 'color': asset.get('color', self._get_type_color(asset['type'])),
-                'real_rate': annual_real_rate * 100  # Store real rate for retirement calc
+                'real_rate': annual_real_rate * 100,  # Store real rate for retirement calc
+                'nominal_rate': nominal_rate,  # Store nominal rate
+                'payoff_month': payoff_month  # Month when loan is paid off (None for non-loans)
             }
             total_projection_adjusted += adjusted_values
+            total_projection_nominal += nominal_values
+            total_projection_high += high_values
+            total_projection_low += low_values
 
         # Calculate retirement withdrawals if enabled
         # All calculations in inflation-adjusted (today's $) terms
         withdrawal_projection = np.zeros(months + 1)  # Nominal withdrawals
         withdrawal_real = np.zeros(months + 1)  # Real withdrawals (today's dollars)
         net_worth_adjusted = total_projection_adjusted.copy()
+        net_worth_high = total_projection_high.copy()  # Optimistic retirement scenario
+        net_worth_low = total_projection_low.copy()    # Pessimistic retirement scenario
         end_month = months  # Track where to end the chart
+        end_month_high = months  # Optimistic depletion
+        end_month_low = months   # Pessimistic depletion
 
         if retirement_enabled and months_to_retirement < months:
-            # Build list of non-loan assets sorted by REAL interest rate (lowest first)
-            # This prioritizes depleting low-growth assets before high-growth ones
+            # Helper function to simulate retirement for a given rate multiplier
+            def simulate_retirement(starting_values, rate_multiplier=1.0):
+                """Simulate retirement withdrawals and return net worth array and depletion month"""
+                # Build list of non-loan assets sorted by REAL interest rate (lowest first)
+                retirement_assets = []
+                for asset in self.asset_data:
+                    if asset['type'] != 'loan':
+                        # Get the value at retirement start from the provided starting values
+                        initial_value = starting_values[asset['name']][months_to_retirement]
+                        if initial_value > 0:
+                            real_rate = projections[asset['name']]['real_rate'] * rate_multiplier
+                            retirement_assets.append({
+                                'name': asset['name'],
+                                'real_rate': real_rate,
+                                'monthly_real_rate': real_rate / 100 / 12,
+                                'balance': initial_value
+                            })
+
+                # Sort by real interest rate (lowest first)
+                retirement_assets.sort(key=lambda x: x['real_rate'])
+
+                result = np.zeros(months + 1)
+                result[:months_to_retirement + 1] = [
+                    sum(starting_values[a['name']][i] for a in self.asset_data if a['type'] != 'loan')
+                    + sum(projections[a['name']]['adjusted_values'][i] for a in self.asset_data if a['type'] == 'loan')
+                    for i in range(months_to_retirement + 1)
+                ]
+
+                current_asset_idx = 0
+                depletion_month = months
+
+                for i in range(months_to_retirement + 1, months + 1):
+                    # Apply interest growth
+                    for asset in retirement_assets:
+                        if asset['balance'] > 0:
+                            asset['balance'] *= (1 + asset['monthly_real_rate'])
+
+                    # Withdraw
+                    real_withdrawal = monthly_withdrawal
+                    remaining = real_withdrawal
+                    while remaining > 0 and current_asset_idx < len(retirement_assets):
+                        curr = retirement_assets[current_asset_idx]
+                        if curr['balance'] >= remaining:
+                            curr['balance'] -= remaining
+                            remaining = 0
+                        else:
+                            remaining -= curr['balance']
+                            curr['balance'] = 0
+                            current_asset_idx += 1
+
+                    # Calculate total
+                    total = sum(a['balance'] for a in retirement_assets)
+                    for name, data in projections.items():
+                        if data['type'] == 'loan':
+                            total += data['adjusted_values'][i]
+
+                    result[i] = max(0, total)
+
+                    if total <= 0 or current_asset_idx >= len(retirement_assets):
+                        depletion_month = i
+                        break
+
+                return result, depletion_month
+
+            # Build starting values dictionaries for each scenario
+            base_starting = {asset['name']: projections[asset['name']]['adjusted_values'].copy()
+                           for asset in self.asset_data if asset['type'] != 'loan'}
+            high_starting = {asset['name']: projections[asset['name']]['high_values'].copy()
+                           for asset in self.asset_data if asset['type'] != 'loan'}
+            low_starting = {asset['name']: projections[asset['name']]['low_values'].copy()
+                          for asset in self.asset_data if asset['type'] != 'loan'}
+
+            # Simulate base scenario (with original retirement_assets logic for backward compatibility)
             retirement_assets = []
             for asset in self.asset_data:
                 if asset['type'] != 'loan':
-                    # Get the inflation-adjusted value at retirement start
                     initial_value = projections[asset['name']]['adjusted_values'][months_to_retirement]
                     if initial_value > 0:
-                        # Get the real rate we calculated earlier
                         real_rate = projections[asset['name']]['real_rate']
                         retirement_assets.append({
                             'name': asset['name'],
                             'real_rate': real_rate,
                             'monthly_real_rate': real_rate / 100 / 12,
-                            'balance': initial_value  # In today's dollars
+                            'balance': initial_value
                         })
 
-            # Sort by real interest rate (lowest first - deplete these first)
             retirement_assets.sort(key=lambda x: x['real_rate'])
-
-            # Track which asset we're currently withdrawing from
             current_asset_idx = 0
 
-            # Simulate withdrawals starting at retirement
-            # monthly_withdrawal is in TODAY'S dollars - we maintain purchasing power
-            # So the nominal withdrawal amount increases with inflation each month
             for i in range(months_to_retirement, months + 1):
                 if i == months_to_retirement:
-                    # Initialize with starting balances
                     net_worth_adjusted[i] = total_projection_adjusted[i]
                 else:
-                    # First, apply REAL interest growth to all remaining assets
                     for asset in retirement_assets:
                         if asset['balance'] > 0:
                             asset['balance'] *= (1 + asset['monthly_real_rate'])
 
-                    # Calculate the inflation-adjusted withdrawal for this specific month
-                    # monthly_withdrawal is in today's dollars, but we need to withdraw
-                    # the equivalent purchasing power, which means more nominal dollars over time
-                    # Since balances are in today's dollars, we withdraw monthly_withdrawal directly
-                    # The nominal amount withdrawn = monthly_withdrawal * inflation_multipliers[i]
-                    real_withdrawal = monthly_withdrawal  # In today's dollars
-
-                    # Withdraw from lowest-rate asset first
+                    real_withdrawal = monthly_withdrawal
                     remaining_withdrawal = real_withdrawal
                     while remaining_withdrawal > 0 and current_asset_idx < len(retirement_assets):
                         current_asset = retirement_assets[current_asset_idx]
-
                         if current_asset['balance'] >= remaining_withdrawal:
-                            # This asset can cover the full withdrawal
                             current_asset['balance'] -= remaining_withdrawal
                             remaining_withdrawal = 0
                         else:
-                            # This asset is depleted, take what's left and move to next
                             remaining_withdrawal -= current_asset['balance']
                             current_asset['balance'] = 0
                             current_asset_idx += 1
 
-                    # Calculate total remaining net worth (in today's dollars)
                     total_assets = sum(a['balance'] for a in retirement_assets)
-                    # Add back any loan balances (they're negative, in adjusted values)
                     for name, data in projections.items():
                         if data['type'] == 'loan':
                             total_assets += data['adjusted_values'][i]
 
                     net_worth_adjusted[i] = total_assets
-                    # Store the actual withdrawal made this month (in today's dollars)
                     actual_withdrawal_real = real_withdrawal - remaining_withdrawal
-                    # Store real withdrawal (today's dollars) for consistent plotting
                     withdrawal_real[i] = actual_withdrawal_real
-                    # Store nominal withdrawal (inflation-adjusted for this month)
                     withdrawal_projection[i] = actual_withdrawal_real * inflation_multipliers[i]
 
-                    # Update individual asset projections with actual depleted values
                     for asset in retirement_assets:
                         if asset['name'] in projections:
-                            # Store adjusted value (today's dollars)
                             projections[asset['name']]['adjusted_values'][i] = asset['balance']
-                            # Convert back to nominal for tooltip
                             projections[asset['name']]['values'][i] = asset['balance'] * inflation_multipliers[i]
 
-                    # Check if funds are depleted
                     if total_assets <= 0 or current_asset_idx >= len(retirement_assets):
                         net_worth_adjusted[i] = max(0, total_assets)
                         end_month = i
                         break
 
-            # Trim all arrays to end_month
-            if end_month < months:
-                dates = dates[:end_month + 1]
-                inflation_multipliers = inflation_multipliers[:end_month + 1]
-                total_projection_adjusted = total_projection_adjusted[:end_month + 1]
-                withdrawal_projection = withdrawal_projection[:end_month + 1]
-                withdrawal_real = withdrawal_real[:end_month + 1]
-                net_worth_adjusted = net_worth_adjusted[:end_month + 1]
+            # Simulate high/low scenarios if error margin is enabled
+            if yield_error_pct > 0:
+                # High scenario (optimistic - higher yields)
+                net_worth_high, end_month_high = simulate_retirement(
+                    high_starting, rate_multiplier=(1 + yield_error_pct))
+                # Low scenario (pessimistic - lower yields)
+                net_worth_low, end_month_low = simulate_retirement(
+                    low_starting, rate_multiplier=(1 - yield_error_pct))
+
+                # Update the projection arrays for plotting
+                total_projection_high = net_worth_high
+                total_projection_low = net_worth_low
+
+            # Trim all arrays - use max end month to preserve error band data
+            # Use base end_month for primary arrays, but keep high/low up to their respective ends
+            max_end_month = max(end_month, end_month_high, end_month_low) if yield_error_pct > 0 else end_month
+            trim_month = max_end_month
+
+            if trim_month < months:
+                dates = dates[:trim_month + 1]
+                inflation_multipliers = inflation_multipliers[:trim_month + 1]
+                total_projection_adjusted = total_projection_adjusted[:trim_month + 1]
+                total_projection_nominal = total_projection_nominal[:trim_month + 1]
+                total_projection_high = total_projection_high[:trim_month + 1]
+                total_projection_low = total_projection_low[:trim_month + 1]
+                withdrawal_projection = withdrawal_projection[:trim_month + 1]
+                withdrawal_real = withdrawal_real[:trim_month + 1]
+                net_worth_adjusted = net_worth_adjusted[:trim_month + 1]
                 # Trim projections
                 for name in projections:
-                    projections[name]['values'] = projections[name]['values'][:end_month + 1]
-                    projections[name]['adjusted_values'] = projections[name]['adjusted_values'][:end_month + 1]
-                months = end_month
+                    projections[name]['values'] = projections[name]['values'][:trim_month + 1]
+                    projections[name]['adjusted_values'] = projections[name]['adjusted_values'][:trim_month + 1]
+                    projections[name]['high_values'] = projections[name]['high_values'][:trim_month + 1]
+                    projections[name]['low_values'] = projections[name]['low_values'][:trim_month + 1]
+                months = trim_month
 
         # Store projections for tooltip display
         self.asset_projections = projections
@@ -721,6 +887,9 @@ class ForecastTab:
         self.retirement_enabled = retirement_enabled
         self.months_to_retirement = months_to_retirement
         self.end_month = end_month
+        self.end_month_high = end_month_high if retirement_enabled else end_month
+        self.end_month_low = end_month_low if retirement_enabled else end_month
+        self.current_age = current_age
 
         # Plot stacked areas (using inflation-adjusted values)
         # Sort by type for better visualization
@@ -832,6 +1001,17 @@ class ForecastTab:
                            rotation=angle, rotation_mode='anchor',
                            bbox=dict(boxstyle='round,pad=0.2', facecolor=color, alpha=0.85))
 
+        # Plot error margin bands if yield variance is enabled
+        if yield_error_pct > 0:
+            # Plot optimistic/pessimistic bands
+            self.ax.fill_between(dates, total_projection_low, total_projection_high,
+                                alpha=0.15, color='cyan', label=f'Yield Variance ({int(yield_error_pct*100)}%)')
+            # Plot high/low boundary lines
+            self.ax.plot(dates, total_projection_high, color='cyan', linewidth=0.8,
+                        linestyle=':', alpha=0.5)
+            self.ax.plot(dates, total_projection_low, color='cyan', linewidth=0.8,
+                        linestyle=':', alpha=0.5)
+
         # Plot net worth line (with or without withdrawals)
         # All values are already in inflation-adjusted (today's $) terms
         if retirement_enabled and months_to_retirement < months:
@@ -859,14 +1039,61 @@ class ForecastTab:
         # Add zero line
         self.ax.axhline(y=0, color='gray', linestyle='-', linewidth=0.5, alpha=0.5)
 
+        # Add loan payoff markers
+        for name, data in projections.items():
+            if data['type'] == 'loan' and data.get('payoff_month') is not None:
+                payoff_idx = data['payoff_month']
+                if payoff_idx < len(dates):
+                    payoff_date = dates[payoff_idx]
+                    # Calculate time from today
+                    today = datetime.now()
+                    months_until = payoff_idx
+                    years_until = months_until // 12
+                    remaining_months = months_until % 12
+
+                    if years_until > 0:
+                        time_str = f"{years_until}y {remaining_months}m" if remaining_months else f"{years_until}y"
+                    else:
+                        time_str = f"{remaining_months}m"
+
+                    # Add marker at payoff point (on the zero line)
+                    self.ax.plot(payoff_date, 0, marker='o', markersize=8,
+                                color=data['color'], markeredgecolor='white',
+                                markeredgewidth=1.5, zorder=10)
+
+                    # Add annotation with date and time until payoff
+                    payoff_label = f"{name}\nPaid off: {payoff_date.strftime('%b %Y')}\n({time_str} from now)"
+                    self.ax.annotate(payoff_label, (payoff_date, 0),
+                                    xytext=(0, -30), textcoords='offset points',
+                                    fontsize=7, color='white', ha='center', va='top',
+                                    bbox=dict(boxstyle='round,pad=0.3', facecolor=data['color'],
+                                             edgecolor='white', alpha=0.9),
+                                    arrowprops=dict(arrowstyle='->', color='white', lw=1))
+
         # Styling
         actual_years = months // 12
         title = f"{actual_years}-Year Net Worth Projection (Inflation Adjusted)"
         if retirement_enabled:
             final_age = current_age + actual_years
             title += f" - Retire at {retirement_age}"
-            if end_month < (120 - current_age) * 12:
-                title += f" (Depleted at {final_age})"
+
+            # Calculate depletion ages
+            max_months = (120 - current_age) * 12
+            base_depletion_age = current_age + (end_month // 12) if end_month < max_months else None
+            high_depletion_age = current_age + (end_month_high // 12) if end_month_high < max_months else None
+            low_depletion_age = current_age + (end_month_low // 12) if end_month_low < max_months else None
+
+            # Show depletion info
+            if yield_error_pct > 0 and (low_depletion_age or high_depletion_age):
+                # Show range of depletion ages
+                if low_depletion_age and high_depletion_age:
+                    title += f" (Depletes: {low_depletion_age}-{high_depletion_age})"
+                elif low_depletion_age:
+                    title += f" (Pessimistic: depletes at {low_depletion_age})"
+                elif high_depletion_age:
+                    title += f" (Optimistic: depletes at {high_depletion_age})"
+            elif base_depletion_age:
+                title += f" (Depleted at {base_depletion_age})"
         self.ax.set_title(title, fontsize=12, fontweight='bold', color='white', pad=10)
         self.ax.set_xlabel("Date", color='wheat', fontsize=10)
         self.ax.set_ylabel("Value (Today's $)", color='wheat', fontsize=10)
@@ -891,14 +1118,22 @@ class ForecastTab:
 
         # Store data for hover tooltips
         # forecast_values = inflation-adjusted (today's $) for chart display
-        # forecast_values_real = nominal values for tooltip "Real Net Worth"
+        # forecast_values_nominal = nominal values calculated independently (same regardless of inflation)
+        # forecast_values_high/low = error margin bounds
         self.forecast_dates = dates
         if retirement_enabled and months_to_retirement < months:
             self.forecast_values = net_worth_adjusted.copy()  # Already inflation-adjusted
-            self.forecast_values_real = net_worth_adjusted * inflation_multipliers  # Convert to nominal
+            # For retirement scenario, nominal is more complex - use adjusted * inflation as approximation
+            self.forecast_values_nominal = net_worth_adjusted * inflation_multipliers
         else:
             self.forecast_values = total_projection_adjusted.copy()  # Already inflation-adjusted
-            self.forecast_values_real = total_projection_adjusted * inflation_multipliers  # Convert to nominal
+            # Use independently calculated nominal values (same regardless of inflation setting)
+            self.forecast_values_nominal = total_projection_nominal.copy()
+
+        # Store error margin bounds
+        self.forecast_values_high = total_projection_high.copy()
+        self.forecast_values_low = total_projection_low.copy()
+        self.yield_error_pct = yield_error_pct
 
         # Create hover annotation (hidden initially)
         # Use figure pixels for positioning so tooltip follows cursor exactly
@@ -929,19 +1164,48 @@ class ForecastTab:
             total_withdrawn = 0
 
         # Calculate total contributions in today's dollars
-        if scale_contributions:
-            # Contributions maintain purchasing power - simple sum
-            total_contrib = sum(
-                float(a['contribution_var'].get() or 0) * months
-                for a in self.asset_data
-            )
-        else:
-            # Fixed nominal contributions - sum their real values
-            total_contrib = sum(
-                sum(float(a['contribution_var'].get() or 0) / inflation_multipliers[i]
-                    for i in range(1, months + 1))
-                for a in self.asset_data
-            )
+        # For loans, only count contributions until payoff
+        total_contrib = 0
+        for a in self.asset_data:
+            monthly_contrib = float(a['contribution_var'].get() or 0)
+            if monthly_contrib == 0:
+                continue
+
+            # Get payoff month for loans (None for non-loans)
+            payoff_month = projections.get(a['name'], {}).get('payoff_month')
+
+            # Determine how many months to count contributions
+            if a['type'] == 'loan' and payoff_month is not None:
+                contrib_months = payoff_month  # Only count until loan is paid off
+            else:
+                contrib_months = months  # Count all months
+
+            # Get extra annual payment settings
+            extra_enabled = a.get('extra_enabled_var', tk.BooleanVar(value=False)).get()
+            try:
+                extra_count = int(a.get('extra_count_var', tk.StringVar(value="0")).get()) if extra_enabled else 0
+            except ValueError:
+                extra_count = 0
+
+            if scale_contributions:
+                # Contributions maintain purchasing power - simple sum
+                asset_contrib = monthly_contrib * contrib_months
+                # Add extra annual payments (one per year until payoff/end)
+                if extra_count > 0:
+                    years_contributing = (contrib_months + 11) // 12  # Ceiling division
+                    asset_contrib += monthly_contrib * extra_count * years_contributing
+            else:
+                # Fixed nominal contributions - sum their real values
+                asset_contrib = sum(
+                    monthly_contrib / inflation_multipliers[i]
+                    for i in range(1, contrib_months + 1)
+                )
+                # Add extra annual payments at year boundaries
+                if extra_count > 0:
+                    for year_month in range(12, contrib_months + 1, 12):
+                        asset_contrib += (monthly_contrib * extra_count) / inflation_multipliers[year_month]
+
+            total_contrib += asset_contrib
         total_growth = projected_net - current_net - total_contrib + total_withdrawn
 
         self.summary_labels['current_net_worth'].config(
@@ -991,12 +1255,18 @@ class ForecastTab:
             if min_dist < 30 * 24 * 3600:
                 date = self.forecast_dates[closest_idx]
                 net_worth_adjusted = self.forecast_values[closest_idx]
-                net_worth_real = self.forecast_values_real[closest_idx]
+                net_worth_nominal = self.forecast_values_nominal[closest_idx]
 
-                # Build tooltip text with both real and adjusted values
+                # Build tooltip text with both nominal and adjusted values
                 lines = [f"{date.strftime('%b %Y')}"]
-                lines.append(f"Nominal Net Worth: ${net_worth_real:,.0f}")
+                lines.append(f"Nominal Net Worth: ${net_worth_nominal:,.0f}")
                 lines.append(f"Adjusted (Today's $): ${net_worth_adjusted:,.0f}")
+
+                # Add error margin info if enabled
+                if hasattr(self, 'yield_error_pct') and self.yield_error_pct > 0:
+                    high_val = self.forecast_values_high[closest_idx]
+                    low_val = self.forecast_values_low[closest_idx]
+                    lines.append(f"Range ({int(self.yield_error_pct*100)}% var): ${low_val:,.0f} - ${high_val:,.0f}")
 
                 # Add retirement info if enabled
                 if hasattr(self, 'retirement_enabled') and self.retirement_enabled:
@@ -1047,7 +1317,46 @@ class ForecastTab:
         except Exception:
             pass
 
+    def _load_profile_values(self):
+        """Load retirement settings from user profile"""
+        profile = self.data_manager.get_user_profile()
+
+        # Calculate current age from birthday
+        birthday_str = profile.get('birthday', '')
+        current_age = None
+        if birthday_str:
+            try:
+                birthday = datetime.strptime(birthday_str, "%Y-%m-%d").date()
+                today = datetime.now().date()
+                current_age = today.year - birthday.year - (
+                    (today.month, today.day) < (birthday.month, birthday.day)
+                )
+                self.profile_age_var.set(str(current_age))
+            except ValueError:
+                self.profile_age_var.set("--")
+        else:
+            self.profile_age_var.set("--")
+
+        # Get retirement age
+        retirement_age = profile.get('retirement_age', '65')
+        self.profile_retire_age_var.set(retirement_age)
+
+        # Get monthly withdrawal
+        monthly_withdrawal = profile.get('monthly_withdrawal', '4000')
+        try:
+            withdrawal_float = float(monthly_withdrawal.replace(',', ''))
+            self.profile_withdrawal_var.set(f"${withdrawal_float:,.0f}")
+        except ValueError:
+            self.profile_withdrawal_var.set(f"${monthly_withdrawal}")
+
+        return {
+            'current_age': current_age,
+            'retirement_age': int(retirement_age) if retirement_age else 65,
+            'monthly_withdrawal': float(monthly_withdrawal.replace(',', '')) if monthly_withdrawal else 4000
+        }
+
     def refresh_data(self):
         """Refresh asset data and update forecast"""
+        self._load_profile_values()
         self._populate_assets_list()
         self._update_forecast()

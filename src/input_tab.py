@@ -74,6 +74,7 @@ class InputTab:
         # Transaction count variables
         self.total_count_var = tk.StringVar(value="Total: 0")
         self.filtered_count_var = tk.StringVar(value="Showing: 0")
+        self.filtered_sum_var = tk.StringVar(value="Sum: $0.00")
 
         # Transaction view toggle (All, Cash Flow, Net Worth)
         self.tx_view_var = tk.StringVar(value="All")
@@ -208,6 +209,7 @@ class InputTab:
         ttk.Button(filter_button_frame, text="Clear Filters", command=self.clear_filters).pack(side='left', padx=5)
         ttk.Label(filter_button_frame, textvariable=self.total_count_var).pack(side='left', padx=10)
         ttk.Label(filter_button_frame, textvariable=self.filtered_count_var).pack(side='left', padx=5)
+        ttk.Label(filter_button_frame, textvariable=self.filtered_sum_var).pack(side='left', padx=10)
 
     def _select_tx_view(self, view_type):
         """Handle transaction view button selection"""
@@ -884,6 +886,7 @@ class InputTab:
 
         total_count = len(all_transactions)
         filtered_count = 0
+        filtered_sum = 0.0
 
         # Update filter dropdowns with unique values
         categories = sorted(all_transactions['category'].dropna().unique().tolist())
@@ -933,6 +936,11 @@ class InputTab:
                 continue
 
             filtered_count += 1
+            # Calculate sum: Income adds, Expense subtracts, Contribution adds
+            if type_str == 'Expense':
+                filtered_sum -= amount_val
+            else:
+                filtered_sum += amount_val
 
             amount_str = f"${amount_val:.2f}"
             tag = "Income"
@@ -961,9 +969,14 @@ class InputTab:
                 description_str
             ), tags=(tag,))
 
-        # Update counts
+        # Update counts and sum
         self.total_count_var.set(f"Total: {total_count}")
         self.filtered_count_var.set(f"Showing: {filtered_count}")
+        # Format sum with sign indicator
+        if filtered_sum >= 0:
+            self.filtered_sum_var.set(f"Sum: ${filtered_sum:,.2f}")
+        else:
+            self.filtered_sum_var.set(f"Sum: -${abs(filtered_sum):,.2f}")
 
         self.transaction_tree.tag_configure('Income', background="#03310e")
         self.transaction_tree.tag_configure('Expense', background="#530b0b")
