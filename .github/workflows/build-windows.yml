@@ -1,0 +1,150 @@
+name: Build Windows App
+
+on:
+  workflow_dispatch:  # Manual trigger from GitHub Actions tab
+  push:
+    tags:
+      - 'v*'  # Also trigger on version tags
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller Pillow
+
+      - name: Build Windows executable
+        run: |
+          pyinstaller FinanceDashboard.spec --noconfirm
+
+      - name: Import Code Signing Certificate
+        if: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        shell: powershell
+        run: |
+          # Decode certificate from base64 and save to file
+          $certBytes = [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE)
+          $certPath = "certificate.pfx"
+          [IO.File]::WriteAllBytes($certPath, $certBytes)
+
+          # Import certificate to store
+          $securePassword = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          Import-PfxCertificate -FilePath $certPath -CertStoreLocation Cert:\CurrentUser\My -Password $securePassword
+
+          # Clean up certificate file
+          Remove-Item $certPath
+
+      - name: Sign Windows Executable
+        if: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+        shell: powershell
+        run: |
+          # Find signtool.exe from Windows SDK
+          $signtool = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "signtool.exe" |
+                      Where-Object { $_.FullName -match "x64" } |
+                      Select-Object -First 1 -ExpandProperty FullName
+
+          if (-not $signtool) {
+            Write-Error "SignTool not found"
+            exit 1
+          }
+
+          Write-Host "Using SignTool: $signtool"
+
+          # Sign the executable with timestamp
+          & $signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a "dist\FinanceDashboard.exe"
+
+          # Verify signature
+          & $signtool verify /pa "dist\FinanceDashboard.exe"
+
+      - name: Create installer with Inno Setup
+        shell: powershell
+        run: |
+          # Create Inno Setup script
+          $issContent = @"
+          [Setup]
+          AppName=Finance Dashboard
+          AppVersion=1.0.0
+          AppPublisher=Finance Dashboard
+          DefaultDirName={autopf}\FinanceDashboard
+          DefaultGroupName=Finance Dashboard
+          OutputDir=dist
+          OutputBaseFilename=FinanceDashboard-Setup
+          Compression=lzma2
+          SolidCompression=yes
+          SetupIconFile=dashImage.ico
+          UninstallDisplayIcon={app}\FinanceDashboard.exe
+          PrivilegesRequired=lowest
+
+          [Files]
+          Source: "dist\FinanceDashboard.exe"; DestDir: "{app}"; Flags: ignoreversion
+
+          [Icons]
+          Name: "{group}\Finance Dashboard"; Filename: "{app}\FinanceDashboard.exe"
+          Name: "{autodesktop}\Finance Dashboard"; Filename: "{app}\FinanceDashboard.exe"; Tasks: desktopicon
+
+          [Tasks]
+          Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"
+
+          [Run]
+          Filename: "{app}\FinanceDashboard.exe"; Description: "Launch Finance Dashboard"; Flags: nowait postinstall skipifsilent
+          "@
+
+          $issContent | Out-File -FilePath "setup.iss" -Encoding UTF8
+
+          # Build installer using Inno Setup (pre-installed on windows-latest)
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" setup.iss
+
+      - name: Sign Installer
+        if: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+        shell: powershell
+        run: |
+          $signtool = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "signtool.exe" |
+                      Where-Object { $_.FullName -match "x64" } |
+                      Select-Object -First 1 -ExpandProperty FullName
+
+          if ($signtool -and (Test-Path "dist\FinanceDashboard-Setup.exe")) {
+            & $signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a "dist\FinanceDashboard-Setup.exe"
+            & $signtool verify /pa "dist\FinanceDashboard-Setup.exe"
+          }
+
+      - name: Upload Windows Executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: FinanceDashboard-Windows-Portable
+          path: dist/FinanceDashboard.exe
+          retention-days: 30
+
+      - name: Upload Windows Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: FinanceDashboard-Windows-Installer
+          path: dist/FinanceDashboard-Setup.exe
+          retention-days: 30
+
+      - name: Upload to Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v1
+        with:
+          files: |
+            dist/FinanceDashboard.exe
+            dist/FinanceDashboard-Setup.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
