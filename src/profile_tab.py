@@ -33,15 +33,30 @@ class ProfileTab:
 
         # Create main frame
         self.frame = ttk.Frame(self.notebook)
-        self.notebook.add(self.frame, text="Profile")
+        self.notebook.add(self.frame, text="Your Profile")
 
         # Variables for user info
         self.name_var = tk.StringVar()
         self.birthday_var = tk.StringVar()
         self.age_var = tk.StringVar(value="--")
+        self.state_var = tk.StringVar(value="")
         self.retirement_age_var = tk.StringVar(value="65")
         self.monthly_withdrawal_var = tk.StringVar(value="4000")
         self.annual_withdrawal_var = tk.StringVar(value="48000")
+
+        # US States list
+        self.us_states = [
+            "", "Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado",
+            "Connecticut", "Delaware", "Florida", "Georgia", "Hawaii", "Idaho",
+            "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana",
+            "Maine", "Maryland", "Massachusetts", "Michigan", "Minnesota",
+            "Mississippi", "Missouri", "Montana", "Nebraska", "Nevada",
+            "New Hampshire", "New Jersey", "New Mexico", "New York",
+            "North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon",
+            "Pennsylvania", "Rhode Island", "South Carolina", "South Dakota",
+            "Tennessee", "Texas", "Utah", "Vermont", "Virginia", "Washington",
+            "West Virginia", "Wisconsin", "Wyoming", "District of Columbia"
+        ]
 
         # Category management variables
         self.selected_type_var = tk.StringVar(value="Expense")
@@ -56,52 +71,104 @@ class ProfileTab:
         self.load_profile()
 
     def _create_layout(self):
-        """Create the main layout with scrollable content"""
-        # Create canvas with scrollbar for scrollable content
-        canvas = tk.Canvas(self.frame)
-        scrollbar = ttk.Scrollbar(self.frame, orient="vertical", command=canvas.yview)
-        self.scrollable_frame = ttk.Frame(canvas)
+        """Create the main layout with two columns"""
+        # Create main container with two columns
+        main_container = ttk.Frame(self.frame)
+        main_container.pack(fill="both", expand=True, padx=10, pady=10)
 
-        self.scrollable_frame.bind(
+        # Configure grid weights for two equal columns
+        main_container.columnconfigure(0, weight=1)
+        main_container.columnconfigure(1, weight=1)
+        main_container.rowconfigure(0, weight=1)
+
+        # Left column frame (with scrolling)
+        left_frame = ttk.Frame(main_container)
+        left_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 5))
+
+        # Create canvas with scrollbar for left column
+        left_canvas = tk.Canvas(left_frame, highlightthickness=0)
+        left_scrollbar = ttk.Scrollbar(left_frame, orient="vertical", command=left_canvas.yview)
+        self.left_scrollable = ttk.Frame(left_canvas)
+
+        self.left_scrollable.bind(
             "<Configure>",
-            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+            lambda e: left_canvas.configure(scrollregion=left_canvas.bbox("all"))
         )
 
-        canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw")
-        canvas.configure(yscrollcommand=scrollbar.set)
+        left_canvas.create_window((0, 0), window=self.left_scrollable, anchor="nw")
+        left_canvas.configure(yscrollcommand=left_scrollbar.set)
 
-        # Enable mousewheel scrolling
-        def _on_mousewheel(event):
-            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-        canvas.bind_all("<MouseWheel>", _on_mousewheel)
+        # Make left_scrollable expand to canvas width
+        def _on_left_canvas_configure(event):
+            left_canvas.itemconfig(left_canvas.find_all()[0], width=event.width)
+        left_canvas.bind('<Configure>', _on_left_canvas_configure)
 
-        canvas.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y")
+        left_canvas.pack(side="left", fill="both", expand=True)
+        left_scrollbar.pack(side="right", fill="y")
 
-        # Create sections
+        # Right column frame (with scrolling)
+        right_frame = ttk.Frame(main_container)
+        right_frame.grid(row=0, column=1, sticky="nsew", padx=(5, 0))
+
+        # Create canvas with scrollbar for right column
+        right_canvas = tk.Canvas(right_frame, highlightthickness=0)
+        right_scrollbar = ttk.Scrollbar(right_frame, orient="vertical", command=right_canvas.yview)
+        self.right_scrollable = ttk.Frame(right_canvas)
+
+        self.right_scrollable.bind(
+            "<Configure>",
+            lambda e: right_canvas.configure(scrollregion=right_canvas.bbox("all"))
+        )
+
+        right_canvas.create_window((0, 0), window=self.right_scrollable, anchor="nw")
+        right_canvas.configure(yscrollcommand=right_scrollbar.set)
+
+        # Make right_scrollable expand to canvas width
+        def _on_right_canvas_configure(event):
+            right_canvas.itemconfig(right_canvas.find_all()[0], width=event.width)
+        right_canvas.bind('<Configure>', _on_right_canvas_configure)
+
+        right_canvas.pack(side="left", fill="both", expand=True)
+        right_scrollbar.pack(side="right", fill="y")
+
+        # Enable mousewheel scrolling for both columns
+        def _on_mousewheel_left(event):
+            left_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+        def _on_mousewheel_right(event):
+            right_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+        # Bind mousewheel to the canvas that contains the mouse
+        left_canvas.bind("<Enter>", lambda e: left_canvas.bind_all("<MouseWheel>", _on_mousewheel_left))
+        right_canvas.bind("<Enter>", lambda e: right_canvas.bind_all("<MouseWheel>", _on_mousewheel_right))
+
+        # Create sections in appropriate columns
+        # Left column: Personal Info, Retirement Goals, Action Buttons
         self._create_user_info_section()
         self._create_retirement_section()
-        self._create_category_section()
         self._create_action_buttons()
+
+        # Right column: Category Management
+        self._create_category_section()
 
     def _create_user_info_section(self):
         """Create the user information section"""
-        frame = ttk.LabelFrame(self.scrollable_frame, text="Personal Information", padding=15)
-        frame.pack(fill="x", padx=10, pady=10)
+        frame = ttk.LabelFrame(self.left_scrollable, text="Personal Information", padding=15)
+        frame.pack(fill="x", padx=5, pady=5)
 
         # Name
         row = ttk.Frame(frame)
         row.pack(fill="x", pady=5)
-        ttk.Label(row, text="Name:", width=20).pack(side="left")
-        ttk.Entry(row, textvariable=self.name_var, width=30).pack(side="left", padx=5)
+        ttk.Label(row, text="Name:", width=12).pack(side="left")
+        ttk.Entry(row, textvariable=self.name_var, width=25).pack(side="left", padx=5, fill="x", expand=True)
 
         # Birthday
         row = ttk.Frame(frame)
         row.pack(fill="x", pady=5)
-        ttk.Label(row, text="Birthday:", width=20).pack(side="left")
-        birthday_entry = ttk.Entry(row, textvariable=self.birthday_var, width=15)
+        ttk.Label(row, text="Birthday:", width=12).pack(side="left")
+        birthday_entry = ttk.Entry(row, textvariable=self.birthday_var, width=12)
         birthday_entry.pack(side="left", padx=5)
-        ttk.Label(row, text="(YYYY-MM-DD)", foreground="gray").pack(side="left")
+        ttk.Label(row, text="(YYYY-MM-DD)", foreground="gray", font=("TkDefaultFont", 8)).pack(side="left")
 
         # Bind birthday entry to calculate age
         self.birthday_var.trace_add("write", self._calculate_age)
@@ -109,38 +176,54 @@ class ProfileTab:
         # Age (calculated, read-only)
         row = ttk.Frame(frame)
         row.pack(fill="x", pady=5)
-        ttk.Label(row, text="Current Age:", width=20).pack(side="left")
+        ttk.Label(row, text="Current Age:", width=12).pack(side="left")
         age_label = ttk.Label(row, textvariable=self.age_var, font=("TkDefaultFont", 10, "bold"))
         age_label.pack(side="left", padx=5)
         ttk.Label(row, text="years", foreground="gray").pack(side="left")
 
+        # State
+        row = ttk.Frame(frame)
+        row.pack(fill="x", pady=5)
+        ttk.Label(row, text="State:", width=12).pack(side="left")
+        state_combo = ttk.Combobox(
+            row,
+            textvariable=self.state_var,
+            values=self.us_states,
+            state="readonly",
+            width=20
+        )
+        state_combo.pack(side="left", padx=5)
+        ttk.Label(row, text="(for tax calculations)", foreground="gray", font=("TkDefaultFont", 8)).pack(side="left")
+
     def _create_retirement_section(self):
         """Create the retirement goals section"""
-        frame = ttk.LabelFrame(self.scrollable_frame, text="Retirement Goals", padding=15)
-        frame.pack(fill="x", padx=10, pady=10)
+        frame = ttk.LabelFrame(self.left_scrollable, text="Retirement Goals", padding=15)
+        frame.pack(fill="x", padx=5, pady=5)
 
         # Retirement Age
         row = ttk.Frame(frame)
         row.pack(fill="x", pady=5)
-        ttk.Label(row, text="Target Retirement Age:", width=25).pack(side="left")
+        ttk.Label(row, text="Target Retirement Age:", width=22).pack(side="left")
         retirement_spin = ttk.Spinbox(
             row,
             textvariable=self.retirement_age_var,
             from_=50, to=80,
-            width=10
+            width=8
         )
         retirement_spin.pack(side="left", padx=5)
 
-        # Years until retirement (calculated)
+        # Years until retirement (calculated) - on its own row
         self.years_until_retirement_var = tk.StringVar(value="--")
-        ttk.Label(row, text="  Years until retirement:", foreground="gray").pack(side="left", padx=(20, 5))
+        row = ttk.Frame(frame)
+        row.pack(fill="x", pady=5)
+        ttk.Label(row, text="Years until retirement:", width=22).pack(side="left")
         ttk.Label(row, textvariable=self.years_until_retirement_var, font=("TkDefaultFont", 10, "bold")).pack(side="left")
 
         # Monthly Withdrawal Goal
         row = ttk.Frame(frame)
         row.pack(fill="x", pady=5)
-        ttk.Label(row, text="Monthly Withdrawal Goal:", width=25).pack(side="left")
-        ttk.Entry(row, textvariable=self.monthly_withdrawal_var, width=12).pack(side="left", padx=5)
+        ttk.Label(row, text="Monthly Withdrawal Goal:", width=22).pack(side="left")
+        ttk.Entry(row, textvariable=self.monthly_withdrawal_var, width=10).pack(side="left", padx=5)
         ttk.Label(row, text="$", foreground="gray").pack(side="left")
 
         # Bind to calculate annual
@@ -149,35 +232,34 @@ class ProfileTab:
         # Annual Withdrawal (calculated)
         row = ttk.Frame(frame)
         row.pack(fill="x", pady=5)
-        ttk.Label(row, text="Annual Withdrawal:", width=25).pack(side="left")
+        ttk.Label(row, text="Annual Withdrawal:", width=22).pack(side="left")
         ttk.Label(row, textvariable=self.annual_withdrawal_var, font=("TkDefaultFont", 10, "bold")).pack(side="left", padx=5)
-        ttk.Label(row, text="$ / year", foreground="gray").pack(side="left")
 
         # 4% Rule Calculator
         row = ttk.Frame(frame)
-        row.pack(fill="x", pady=(15, 5))
-        ttk.Label(row, text="Required Nest Egg (4% Rule):", width=25).pack(side="left")
+        row.pack(fill="x", pady=(10, 5))
+        ttk.Label(row, text="Required Nest Egg (4% Rule):", width=22).pack(side="left")
         self.nest_egg_var = tk.StringVar(value="--")
-        ttk.Label(row, textvariable=self.nest_egg_var, font=("TkDefaultFont", 11, "bold"), foreground="#2E8B57").pack(side="left", padx=5)
+        ttk.Label(row, textvariable=self.nest_egg_var, font=("TkDefaultFont", 10, "bold"), foreground="#2E8B57").pack(side="left", padx=5)
 
         # Bind retirement age to update years until retirement
         self.retirement_age_var.trace_add("write", self._update_retirement_calculations)
 
     def _create_category_section(self):
         """Create the category management section"""
-        frame = ttk.LabelFrame(self.scrollable_frame, text="Category Management", padding=15)
-        frame.pack(fill="x", padx=10, pady=10)
+        frame = ttk.LabelFrame(self.right_scrollable, text="Category Management", padding=15)
+        frame.pack(fill="both", expand=True, padx=5, pady=5)
 
         # Type selector
         type_frame = ttk.Frame(frame)
         type_frame.pack(fill="x", pady=5)
-        ttk.Label(type_frame, text="Transaction Type:", width=20).pack(side="left")
+        ttk.Label(type_frame, text="Transaction Type:").pack(side="left")
         type_combo = ttk.Combobox(
             type_frame,
             textvariable=self.selected_type_var,
             values=VALID_TRANSACTION_TYPES,
             state="readonly",
-            width=15
+            width=12
         )
         type_combo.pack(side="left", padx=5)
         type_combo.bind("<<ComboboxSelected>>", self._on_type_selected)
@@ -250,8 +332,8 @@ class ProfileTab:
 
     def _create_action_buttons(self):
         """Create save/reset buttons"""
-        button_frame = ttk.Frame(self.scrollable_frame)
-        button_frame.pack(fill="x", padx=10, pady=20)
+        button_frame = ttk.Frame(self.left_scrollable)
+        button_frame.pack(fill="x", padx=5, pady=15)
 
         ttk.Button(
             button_frame,
@@ -270,17 +352,51 @@ class ProfileTab:
         ).pack(side="left", padx=5)
 
     def _calculate_age(self, *args):
-        """Calculate age from birthday"""
+        """Calculate age from birthday in years, months, and days"""
         try:
             birthday_str = self.birthday_var.get()
             if len(birthday_str) == 10:  # YYYY-MM-DD format
                 birthday = datetime.strptime(birthday_str, "%Y-%m-%d").date()
                 today = date.today()
-                age = today.year - birthday.year - ((today.month, today.day) < (birthday.month, birthday.day))
-                self.age_var.set(str(age))
+
+                # Calculate years, months, days
+                years = today.year - birthday.year
+                months = today.month - birthday.month
+                days = today.day - birthday.day
+
+                # Adjust for negative days
+                if days < 0:
+                    months -= 1
+                    # Get days in previous month
+                    prev_month = today.month - 1 if today.month > 1 else 12
+                    prev_year = today.year if today.month > 1 else today.year - 1
+                    days_in_prev_month = (date(prev_year, prev_month + 1, 1) - date(prev_year, prev_month, 1)).days if prev_month < 12 else 31
+                    days += days_in_prev_month
+
+                # Adjust for negative months
+                if months < 0:
+                    years -= 1
+                    months += 12
+
+                # Store just years for calculations
+                self._current_age_years = years
+                self._birthday = birthday
+
+                # Format display string
+                parts = []
+                if years > 0:
+                    parts.append(f"{years} yr{'s' if years != 1 else ''}")
+                if months > 0:
+                    parts.append(f"{months} mo")
+                if days > 0 or (years == 0 and months == 0):
+                    parts.append(f"{days} day{'s' if days != 1 else ''}")
+
+                self.age_var.set(", ".join(parts))
                 self._update_retirement_calculations()
         except ValueError:
             self.age_var.set("--")
+            self._current_age_years = None
+            self._birthday = None
 
     def _calculate_annual_withdrawal(self, *args):
         """Calculate annual withdrawal from monthly"""
@@ -303,18 +419,63 @@ class ProfileTab:
             self.nest_egg_var.set("--")
 
     def _update_retirement_calculations(self, *args):
-        """Update years until retirement"""
+        """Update time until retirement in years, months, and days"""
         try:
-            current_age = int(self.age_var.get())
             retirement_age = int(self.retirement_age_var.get())
-            years = retirement_age - current_age
-            if years > 0:
-                self.years_until_retirement_var.set(f"{years} years")
-            elif years == 0:
-                self.years_until_retirement_var.set("This year!")
+
+            # Use stored birthday to calculate exact retirement date
+            if hasattr(self, '_birthday') and self._birthday:
+                birthday = self._birthday
+                today = date.today()
+
+                # Calculate retirement date (birthday + retirement_age years)
+                retirement_date = date(birthday.year + retirement_age, birthday.month, birthday.day)
+
+                if retirement_date <= today:
+                    self.years_until_retirement_var.set("Already retired!")
+                    return
+
+                # Calculate difference
+                years = retirement_date.year - today.year
+                months = retirement_date.month - today.month
+                days = retirement_date.day - today.day
+
+                # Adjust for negative days
+                if days < 0:
+                    months -= 1
+                    prev_month = today.month - 1 if today.month > 1 else 12
+                    prev_year = today.year if today.month > 1 else today.year - 1
+                    days_in_prev_month = (date(prev_year, prev_month + 1, 1) - date(prev_year, prev_month, 1)).days if prev_month < 12 else 31
+                    days += days_in_prev_month
+
+                # Adjust for negative months
+                if months < 0:
+                    years -= 1
+                    months += 12
+
+                # Format display string
+                parts = []
+                if years > 0:
+                    parts.append(f"{years} yr{'s' if years != 1 else ''}")
+                if months > 0:
+                    parts.append(f"{months} mo")
+                if days > 0 or (years == 0 and months == 0):
+                    parts.append(f"{days} day{'s' if days != 1 else ''}")
+
+                self.years_until_retirement_var.set(", ".join(parts))
             else:
-                self.years_until_retirement_var.set("Already eligible!")
-        except ValueError:
+                # Fallback to simple calculation if no birthday
+                if hasattr(self, '_current_age_years') and self._current_age_years is not None:
+                    years = retirement_age - self._current_age_years
+                    if years > 0:
+                        self.years_until_retirement_var.set(f"{years} years")
+                    elif years == 0:
+                        self.years_until_retirement_var.set("This year!")
+                    else:
+                        self.years_until_retirement_var.set("Already retired!")
+                else:
+                    self.years_until_retirement_var.set("--")
+        except (ValueError, Exception):
             self.years_until_retirement_var.set("--")
 
     def _on_type_selected(self, event=None):
@@ -547,6 +708,7 @@ class ProfileTab:
             profile_data = {
                 'name': self.name_var.get(),
                 'birthday': self.birthday_var.get(),
+                'state': self.state_var.get(),
                 'retirement_age': self.retirement_age_var.get(),
                 'monthly_withdrawal': self.monthly_withdrawal_var.get()
             }
@@ -569,6 +731,7 @@ class ProfileTab:
             if profile:
                 self.name_var.set(profile.get('name', ''))
                 self.birthday_var.set(profile.get('birthday', ''))
+                self.state_var.set(profile.get('state', ''))
                 self.retirement_age_var.set(profile.get('retirement_age', '65'))
                 self.monthly_withdrawal_var.set(profile.get('monthly_withdrawal', '4000'))
 

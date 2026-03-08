@@ -151,16 +151,14 @@ class InputTab:
 
         # Date range filter with calendar selectors
         ttk.Label(filter_frame, text="Date From:").grid(row=0, column=0, sticky='w', pady=2)
-        self.filter_date_start = DateEntry(filter_frame, width=10)
+        self.filter_date_start = DateEntry(filter_frame, width=12)
         self.filter_date_start.grid(row=0, column=1, sticky='w', padx=5)
-        #self.filter_date_start.entry.set(0, 'end')  # Clear default date
         self.filter_date_start.bind('<<DateEntrySelected>>', lambda e: self.apply_filters())
         self.filter_date_start.bind('<KeyRelease>', lambda e: self.apply_filters())
 
         ttk.Label(filter_frame, text="Date To:").grid(row=0, column=2, sticky='w', pady=2, padx=(10, 0))
-        self.filter_date_end = DateEntry(filter_frame, width=10)
+        self.filter_date_end = DateEntry(filter_frame, width=12)
         self.filter_date_end.grid(row=0, column=3, sticky='w', padx=5)
-       # self.filter_date_end.delete(0, 'end')  # Clear default date
         self.filter_date_end.bind('<<DateEntrySelected>>', lambda e: self.apply_filters())
         self.filter_date_end.bind('<KeyRelease>', lambda e: self.apply_filters())
 
@@ -842,13 +840,20 @@ class InputTab:
         date_end = None
         if filter_date_start:
             try:
-                date_start = filter_date_start.date()
-            except ValueError:
+                # get_date() returns a datetime object
+                if hasattr(filter_date_start, 'date'):
+                    date_start = filter_date_start.date()
+                else:
+                    date_start = filter_date_start
+            except (ValueError, AttributeError, Exception):
                 pass
         if filter_date_end:
             try:
-                date_end = filter_date_end.date()
-            except ValueError:
+                if hasattr(filter_date_end, 'date'):
+                    date_end = filter_date_end.date()
+                else:
+                    date_end = filter_date_end
+            except (ValueError, AttributeError, Exception):
                 pass
 
         # Parse amount filters

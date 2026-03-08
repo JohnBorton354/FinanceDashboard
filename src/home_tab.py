@@ -79,16 +79,18 @@ class HomeTab:
                       command=self._on_quick_range_selected).pack(side=tk.LEFT, padx=(0, 15))
 
         ttk.Label(ctrl_frame, text="Date From:").pack(side=tk.LEFT, padx=(0, 5))
-        self.filter_date_start = DateEntry(ctrl_frame, width=10)
+        self.filter_date_start = DateEntry(ctrl_frame, width=12)
         self.filter_date_start.pack(side=tk.LEFT, padx=(0, 10))
-        self.filter_date_start.entry.delete(0, 'end')  # Clear default date
         self.filter_date_start.bind('<<DateEntrySelected>>', lambda e: self.update_dashboard())
+        # Clear the entry after widget is fully initialized
+        self.filter_date_start.after(100, lambda: self._clear_date_entry(self.filter_date_start))
 
         ttk.Label(ctrl_frame, text="Date To:").pack(side=tk.LEFT, padx=(0, 5))
-        self.filter_date_end = DateEntry(ctrl_frame, width=10)
+        self.filter_date_end = DateEntry(ctrl_frame, width=12)
         self.filter_date_end.pack(side=tk.LEFT, padx=(0, 15))
-        self.filter_date_end.entry.delete(0, 'end')  # Clear default date
         self.filter_date_end.bind('<<DateEntrySelected>>', lambda e: self.update_dashboard())
+        # Clear the entry after widget is fully initialized
+        self.filter_date_end.after(100, lambda: self._clear_date_entry(self.filter_date_end))
 
         ttk.Button(ctrl_frame, text="Clear Filters", command=self._clear_date_filters).pack(side='left', padx=5)
         ttk.Button(ctrl_frame, text="Clear All Data", command=self.delete_all_data).pack(side='left', padx=5)
@@ -115,42 +117,59 @@ class HomeTab:
     def _on_quick_range_selected(self, selection):
         """Set date boxes based on quick range selection"""
         today = datetime.now()
-        today_str = today.strftime("%Y-%m-%d")
+        today_str = today.strftime("%m/%d/%Y")
 
         # Clear existing dates
-        self.filter_date_start.entry.delete(0, 'end')
-        self.filter_date_end.entry.delete(0, 'end')
+        self._clear_date_entry(self.filter_date_start)
+        self._clear_date_entry(self.filter_date_end)
 
         if selection == "All Time":
             # Leave both empty for all data
             pass
         elif selection == "Last 30 Days":
             start = today - pd.DateOffset(days=30)
-            self.filter_date_start.entry.insert(0, start.strftime("%Y-%m-%d"))
-            self.filter_date_end.entry.insert(0, today_str)
+            self._set_date_entry(self.filter_date_start, start.strftime("%m/%d/%Y"))
+            self._set_date_entry(self.filter_date_end, today_str)
         elif selection == "Last 90 Days":
             start = today - pd.DateOffset(days=90)
-            self.filter_date_start.entry.insert(0, start.strftime("%Y-%m-%d"))
-            self.filter_date_end.entry.insert(0, today_str)
+            self._set_date_entry(self.filter_date_start, start.strftime("%m/%d/%Y"))
+            self._set_date_entry(self.filter_date_end, today_str)
         elif selection == "Last 6 Months":
             start = today - pd.DateOffset(months=6)
-            self.filter_date_start.entry.insert(0, start.strftime("%Y-%m-%d"))
-            self.filter_date_end.entry.insert(0, today_str)
+            self._set_date_entry(self.filter_date_start, start.strftime("%m/%d/%Y"))
+            self._set_date_entry(self.filter_date_end, today_str)
         elif selection == "Last Year":
             start = today - pd.DateOffset(years=1)
-            self.filter_date_start.entry.insert(0, start.strftime("%Y-%m-%d"))
-            self.filter_date_end.entry.insert(0, today_str)
+            self._set_date_entry(self.filter_date_start, start.strftime("%m/%d/%Y"))
+            self._set_date_entry(self.filter_date_end, today_str)
         elif selection == "YTD":
             start = datetime(today.year, 1, 1)
-            self.filter_date_start.entry.insert(0, start.strftime("%Y-%m-%d"))
-            self.filter_date_end.entry.insert(0, today_str)
+            self._set_date_entry(self.filter_date_start, start.strftime("%m/%d/%Y"))
+            self._set_date_entry(self.filter_date_end, today_str)
 
         self.update_dashboard()
 
+    def _clear_date_entry(self, date_entry):
+        """Safely clear a DateEntry widget"""
+        try:
+            if hasattr(date_entry, 'entry'):
+                date_entry.entry.delete(0, 'end')
+        except Exception:
+            pass
+
+    def _set_date_entry(self, date_entry, date_str):
+        """Safely set a DateEntry widget value"""
+        try:
+            if hasattr(date_entry, 'entry'):
+                date_entry.entry.delete(0, 'end')
+                date_entry.entry.insert(0, date_str)
+        except Exception:
+            pass
+
     def _clear_date_filters(self):
         """Clear date filter fields and refresh"""
-        self.filter_date_start.entry.delete(0, 'end')
-        self.filter_date_end.entry.delete(0, 'end')
+        self._clear_date_entry(self.filter_date_start)
+        self._clear_date_entry(self.filter_date_end)
         self.quick_range_var.set("All Time")
         self.update_dashboard()
 
@@ -870,28 +889,43 @@ class HomeTab:
             foreground="white"
         )
 
+    def _get_date_entry_value(self, date_entry):
+        """Safely get value from a DateEntry widget"""
+        try:
+            if hasattr(date_entry, 'entry'):
+                return date_entry.entry.get().strip()
+        except Exception:
+            pass
+        return ""
+
     def _apply_filter(self, df):
         self.logger.debug("Entered")
         """Apply date range filter to dataframe"""
         # Get date filter values
-        start_str = self.filter_date_start.entry.get().strip()
-        end_str = self.filter_date_end.entry.get().strip()
+        start_str = self._get_date_entry_value(self.filter_date_start)
+        end_str = self._get_date_entry_value(self.filter_date_end)
 
         # Parse start date
         date_start = None
         if start_str:
             try:
-                date_start = pd.to_datetime(start_str)
-            except ValueError:
-                pass
+                date_start = pd.to_datetime(start_str, format='%m/%d/%Y')
+            except (ValueError, Exception):
+                try:
+                    date_start = pd.to_datetime(start_str)
+                except (ValueError, Exception):
+                    pass
 
         # Parse end date
         date_end = None
         if end_str:
             try:
-                date_end = pd.to_datetime(end_str)
-            except ValueError:
-                pass
+                date_end = pd.to_datetime(end_str, format='%m/%d/%Y')
+            except (ValueError, Exception):
+                try:
+                    date_end = pd.to_datetime(end_str)
+                except (ValueError, Exception):
+                    pass
 
         # Apply filters
         if date_start is not None:

@@ -164,6 +164,12 @@ class ForecastTab:
         ttk.Label(profile_info_frame, text="(Set in Profile tab)", foreground="gray",
                   font=("Arial", 8)).grid(row=3, column=0, columnspan=2, sticky='w', pady=(2, 0))
 
+        # Status label for retirement status
+        self.retirement_status_var = tk.StringVar(value="")
+        self.retirement_status_label = ttk.Label(profile_info_frame, textvariable=self.retirement_status_var,
+                  font=("Arial", 9, "italic"), foreground="orange")
+        self.retirement_status_label.grid(row=4, column=0, columnspan=2, sticky='w', pady=(5, 0))
+
         # Save button at bottom of left panel
         save_frame = ttk.Frame(left_panel)
         save_frame.pack(fill='x', padx=5, pady=10)
@@ -1019,11 +1025,12 @@ class ForecastTab:
             net_line, = self.ax.plot(dates, net_worth_adjusted, 'white', linewidth=2,
                                      label='Net Worth', linestyle='--')
 
-            # Add vertical line at retirement
-            retirement_date = dates[months_to_retirement] if months_to_retirement < len(dates) else dates[-1]
-            self.ax.axvline(x=retirement_date, color='yellow', linestyle=':', linewidth=1.5, alpha=0.8)
-            self.ax.annotate('Retirement', (retirement_date, self.ax.get_ylim()[1] * 0.9),
-                           fontsize=8, color='yellow', ha='center')
+            # Add vertical line at retirement (only if not already past retirement age)
+            if months_to_retirement > 0:
+                retirement_date = dates[months_to_retirement] if months_to_retirement < len(dates) else dates[-1]
+                self.ax.axvline(x=retirement_date, color='yellow', linestyle=':', linewidth=1.5, alpha=0.8)
+                self.ax.annotate('Retirement', (retirement_date, self.ax.get_ylim()[1] * 0.9),
+                               fontsize=8, color='yellow', ha='center')
 
             # Plot cumulative withdrawals in today's dollars (consistent with chart)
             # withdrawal_real is in today's dollars, so cumulative is also in today's dollars
@@ -1075,7 +1082,10 @@ class ForecastTab:
         title = f"{actual_years}-Year Net Worth Projection (Inflation Adjusted)"
         if retirement_enabled:
             final_age = current_age + actual_years
-            title += f" - Retire at {retirement_age}"
+            if current_age >= retirement_age:
+                title += f" - Already Retired (Age {current_age})"
+            else:
+                title += f" - Retire at {retirement_age}"
 
             # Calculate depletion ages
             max_months = (120 - current_age) * 12
@@ -1349,9 +1359,16 @@ class ForecastTab:
         except ValueError:
             self.profile_withdrawal_var.set(f"${monthly_withdrawal}")
 
+        # Update retirement status message
+        ret_age = int(retirement_age) if retirement_age else 65
+        if current_age is not None and current_age >= ret_age:
+            self.retirement_status_var.set(f"Already past retirement age! Simulation starts at age {current_age}.")
+        else:
+            self.retirement_status_var.set("")
+
         return {
             'current_age': current_age,
-            'retirement_age': int(retirement_age) if retirement_age else 65,
+            'retirement_age': ret_age,
             'monthly_withdrawal': float(monthly_withdrawal.replace(',', '')) if monthly_withdrawal else 4000
         }
 

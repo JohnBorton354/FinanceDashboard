@@ -62,6 +62,7 @@ from asset_tab import AssetTab
 from budget_tab import BudgetTab
 from forecast_tab import ForecastTab
 from profile_tab import ProfileTab
+from taxes_tab import TaxesTab
 from tutorial import run_tutorial_if_needed, show_tutorial
 
 class FinanceDashboard:
@@ -129,15 +130,16 @@ class FinanceDashboard:
         # Initialize tabs
         self.home_tab = HomeTab(self.sidebook, self.data_manager, self.refresh_all_tabs,
                                 tutorial_callback=self._show_tutorial)
+        self.profile_tab = ProfileTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
        # self.visualization_tab = VisualizationTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.budget_tab = BudgetTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.timeline_tab = TimelineTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
        # self.analysis_tab = AnalysisTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.asset_tab = AssetTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.forecast_tab = ForecastTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
+        self.taxes_tab = TaxesTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.input_tab = InputTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
         self.import_tab = ImportTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
-        self.profile_tab = ProfileTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
 
         # Initial refresh of all tabs
         self.refresh_all_tabs()
@@ -151,9 +153,46 @@ class FinanceDashboard:
         """Show the tutorial on demand."""
         show_tutorial(self.root, self.sidebook, self.data_manager, dashboard=self)
 
+    def _update_tab_titles_with_name(self):
+        """Update tab titles to include the user's name from profile"""
+        try:
+            profile = self.data_manager.get_user_profile()
+            name = profile.get('name', '').strip() if profile else ''
+
+            # Define tab titles - use possessive form if name exists
+            if name:
+                prefix = f"{name}'s "
+            else:
+                prefix = ""
+
+            # Update each tab's title
+            tab_titles = {
+                self.home_tab.frame: f"{prefix}Home" if prefix else "Home",
+                self.budget_tab.frame: f"{prefix}Budget" if prefix else "Budget",
+                self.timeline_tab.frame: f"{prefix}Timeline" if prefix else "Timeline",
+                self.asset_tab.frame: f"{prefix}Assets" if prefix else "Assets",
+                self.forecast_tab.frame: f"{prefix}Forecast" if prefix else "Forecast",
+                self.taxes_tab.frame: f"{prefix}Taxes" if prefix else "Taxes",
+                self.input_tab.frame: "Manage Transactions",
+                self.import_tab.frame: "Import",
+                self.profile_tab.frame: "Your Profile",
+            }
+
+            for tab_frame, title in tab_titles.items():
+                try:
+                    self.sidebook.tab(tab_frame, text=title)
+                except Exception:
+                    pass  # Tab may not exist yet
+
+        except Exception as e:
+            self.logger.error(f"Error updating tab titles: {e}")
+
     def refresh_all_tabs(self):
         self.logger.debug("Entered")
         """Refresh all tabs with updated data"""
+        # Update tab titles with user's name
+        self._update_tab_titles_with_name()
+
         # Refresh each tab individually to prevent one failure from stopping others
         try:
             self.input_tab.update_display()
@@ -184,6 +223,11 @@ class FinanceDashboard:
             self.forecast_tab.refresh_data()
         except Exception as e:
             self.logger.error(f"Error refreshing forecast_tab: {e}")
+
+        try:
+            self.taxes_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing taxes_tab: {e}")
 
         try:
             self.profile_tab.update_display()
