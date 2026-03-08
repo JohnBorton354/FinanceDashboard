@@ -1,8 +1,9 @@
 """
 Main Dashboard Controller
-Handles the primary application window and tab management.
+Handles the primary application window and sidebar navigation with sectioned tabs.
 """
 
+import tkinter as tk
 from tkinter import ttk
 import matplotlib.pyplot as plt
 import seaborn as sns
@@ -52,6 +53,7 @@ def get_logs_path(filename: str) -> str:
         os.makedirs(logs_folder)
 
     return os.path.join(logs_folder, filename)
+
 from input_tab import InputTab
 from import_tab import ImportTab
 from analysis_tab import AnalysisTab
@@ -65,31 +67,63 @@ from profile_tab import ProfileTab
 from taxes_tab import TaxesTab
 from tutorial import run_tutorial_if_needed, show_tutorial
 
+
 class FinanceDashboard:
-    """Main dashboard application class"""
-    
+    """Main dashboard application class with sidebar navigation"""
+
     def __init__(self, root):
         self.root = root
         self.root.title("Personal Finance Dashboard")
-        self.root.geometry("1280x960")
-        
+        self.root.geometry("1400x960")
+
         self.logger = Logger.get_instance()
         self.logger.debug("Entered")
+
         # Set seaborn style
         sns.set_style("darkgrid")
         sns.set_palette("husl")
         plt.style.use('seaborn-v0_8')
-        
+
         # Initialize data manager with proper database path
         db_path = get_data_path("finance_data.db")
         self.data_manager = DataManager(db_path)
-        
-        # Create main notebook for tabs
-        self.sidebook = ttk.Notebook(root)
-        self.sidebook.pack(side='left', fill='both', expand=True, padx=10, pady=10)
 
-        # Configure consistent styling
+        # Configure styling
+        self._configure_styles()
+
+        # Create main layout with sidebar
+        self._create_layout()
+
+        # Initialize all tabs
+        self._initialize_tabs()
+
+        # Initial refresh of all tabs
+        self.refresh_all_tabs()
+
+        # Select Home section by default
+        self._select_section("Home")
+
+        # Run tutorial for first-time users
+        run_tutorial_if_needed(root, self.section_notebooks["Home"], self.data_manager, dashboard=self, force_check=True)
+
+    def _configure_styles(self):
+        """Configure consistent styling for the application"""
         style = ttk.Style()
+
+        # Sidebar button styling
+        style.configure("Sidebar.TButton",
+                font=("Segoe UI", 11),
+                padding=(15, 12))
+
+        style.map("Sidebar.TButton",
+                background=[("active", "#457b9d"), ("selected", "#1d3557")],
+                foreground=[("active", "#f1faee")])
+
+        # Selected sidebar button
+        style.configure("SidebarSelected.TButton",
+                font=("Segoe UI", 11, "bold"),
+                padding=(15, 12),
+                background="#1d3557")
 
         # Tab styling - cleaner, more modern look
         style.configure("TNotebook.Tab",
@@ -126,32 +160,118 @@ class FinanceDashboard:
         style.configure("TLabelframe.Label",
                 font=("Segoe UI", 10, "bold"),
                 foreground="#a8dadc")
-        
-        # Initialize tabs
-        self.home_tab = HomeTab(self.sidebook, self.data_manager, self.refresh_all_tabs,
+
+    def _create_layout(self):
+        """Create the main layout with sidebar and content area"""
+        # Main container
+        self.main_container = ttk.Frame(self.root)
+        self.main_container.pack(fill='both', expand=True)
+
+        # Left sidebar
+        self.sidebar = ttk.Frame(self.main_container, width=180)
+        self.sidebar.pack(side='left', fill='y', padx=(10, 0), pady=10)
+        self.sidebar.pack_propagate(False)  # Prevent sidebar from shrinking
+
+        # Sidebar header
+        header_label = ttk.Label(self.sidebar, text="Finance Dashboard",
+                                font=("Segoe UI", 14, "bold"),
+                                foreground="#a8dadc")
+        header_label.pack(pady=(10, 20))
+
+        # Section buttons
+        self.section_buttons = {}
+        self.sections = ["Home", "Profile", "Forecast", "Taxes", "Data"]
+
+        section_icons = {
+            "Home": "🏠",
+            "Profile": "👤",
+            "Forecast": "📈",
+            "Taxes": "💰",
+            "Data": "📊"
+        }
+
+        for section in self.sections:
+            icon = section_icons.get(section, "")
+            btn = ttk.Button(
+                self.sidebar,
+                text=f"{icon}  {section}",
+                command=lambda s=section: self._select_section(s),
+                style="Sidebar.TButton",
+                width=16
+            )
+            btn.pack(fill='x', pady=2)
+            self.section_buttons[section] = btn
+
+        # Tutorial button at bottom
+        ttk.Separator(self.sidebar, orient='horizontal').pack(fill='x', pady=20)
+        tutorial_btn = ttk.Button(
+            self.sidebar,
+            text="📖  Tutorial",
+            command=self._show_tutorial,
+            style="Sidebar.TButton",
+            width=16
+        )
+        tutorial_btn.pack(fill='x', pady=2)
+
+        # Right content area
+        self.content_area = ttk.Frame(self.main_container)
+        self.content_area.pack(side='left', fill='both', expand=True, padx=10, pady=10)
+
+        # Create notebooks for each section
+        self.section_notebooks = {}
+        for section in self.sections:
+            notebook = ttk.Notebook(self.content_area)
+            self.section_notebooks[section] = notebook
+
+    def _initialize_tabs(self):
+        """Initialize all tabs and add them to their respective section notebooks"""
+        # Home section tabs
+        home_notebook = self.section_notebooks["Home"]
+        self.home_tab = HomeTab(home_notebook, self.data_manager, self.refresh_all_tabs,
                                 tutorial_callback=self._show_tutorial)
-        self.profile_tab = ProfileTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
-       # self.visualization_tab = VisualizationTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
-        self.budget_tab = BudgetTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
-        self.timeline_tab = TimelineTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
-       # self.analysis_tab = AnalysisTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
-        self.asset_tab = AssetTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
-        self.forecast_tab = ForecastTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
-        self.taxes_tab = TaxesTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
-        self.input_tab = InputTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
-        self.import_tab = ImportTab(self.sidebook, self.data_manager, self.refresh_all_tabs)
+        self.budget_tab = BudgetTab(home_notebook, self.data_manager, self.refresh_all_tabs)
+        self.timeline_tab = TimelineTab(home_notebook, self.data_manager, self.refresh_all_tabs)
+        self.asset_tab = AssetTab(home_notebook, self.data_manager, self.refresh_all_tabs)
 
-        # Initial refresh of all tabs
-        self.refresh_all_tabs()
-        self.sidebook.select(0)
+        # Profile section tabs
+        profile_notebook = self.section_notebooks["Profile"]
+        self.profile_tab = ProfileTab(profile_notebook, self.data_manager, self.refresh_all_tabs)
 
-        # Run tutorial for first-time users (only in frozen exe mode with no data)
-        # Set force_check=True to test tutorial in development mode
-        run_tutorial_if_needed(root, self.sidebook, self.data_manager, dashboard=self, force_check=True)
+        # Forecast section tabs
+        forecast_notebook = self.section_notebooks["Forecast"]
+        self.forecast_tab = ForecastTab(forecast_notebook, self.data_manager, self.refresh_all_tabs)
+
+        # Taxes section tabs
+        taxes_notebook = self.section_notebooks["Taxes"]
+        self.taxes_tab = TaxesTab(taxes_notebook, self.data_manager, self.refresh_all_tabs)
+
+        # Data Management section tabs
+        data_notebook = self.section_notebooks["Data"]
+        self.input_tab = InputTab(data_notebook, self.data_manager, self.refresh_all_tabs)
+        self.import_tab = ImportTab(data_notebook, self.data_manager, self.refresh_all_tabs)
+
+    def _select_section(self, section: str):
+        """Switch to a different section"""
+        # Hide all notebooks
+        for notebook in self.section_notebooks.values():
+            notebook.pack_forget()
+
+        # Show selected notebook
+        self.section_notebooks[section].pack(fill='both', expand=True)
+
+        # Update button styles
+        for name, btn in self.section_buttons.items():
+            if name == section:
+                btn.configure(style="SidebarSelected.TButton")
+            else:
+                btn.configure(style="Sidebar.TButton")
+
+        # Store current section
+        self.current_section = section
 
     def _show_tutorial(self):
         """Show the tutorial on demand."""
-        show_tutorial(self.root, self.sidebook, self.data_manager, dashboard=self)
+        show_tutorial(self.root, self.section_notebooks["Home"], self.data_manager, dashboard=self)
 
     def _update_tab_titles_with_name(self):
         """Update tab titles to include the user's name from profile"""
@@ -165,24 +285,49 @@ class FinanceDashboard:
             else:
                 prefix = ""
 
-            # Update each tab's title
+            # Update Home section tabs
+            home_notebook = self.section_notebooks["Home"]
             tab_titles = {
                 self.home_tab.frame: f"{prefix}Home" if prefix else "Home",
                 self.budget_tab.frame: f"{prefix}Budget" if prefix else "Budget",
                 self.timeline_tab.frame: f"{prefix}Timeline" if prefix else "Timeline",
                 self.asset_tab.frame: f"{prefix}Assets" if prefix else "Assets",
-                self.forecast_tab.frame: f"{prefix}Forecast" if prefix else "Forecast",
-                self.taxes_tab.frame: f"{prefix}Taxes" if prefix else "Taxes",
-                self.input_tab.frame: "Manage Transactions",
-                self.import_tab.frame: "Import",
-                self.profile_tab.frame: "Your Profile",
             }
 
             for tab_frame, title in tab_titles.items():
                 try:
-                    self.sidebook.tab(tab_frame, text=title)
+                    home_notebook.tab(tab_frame, text=title)
                 except Exception:
-                    pass  # Tab may not exist yet
+                    pass
+
+            # Update Forecast section
+            forecast_notebook = self.section_notebooks["Forecast"]
+            try:
+                forecast_notebook.tab(self.forecast_tab.frame, text=f"{prefix}Forecast" if prefix else "Forecast")
+            except Exception:
+                pass
+
+            # Update Taxes section
+            taxes_notebook = self.section_notebooks["Taxes"]
+            try:
+                taxes_notebook.tab(self.taxes_tab.frame, text=f"{prefix}Taxes" if prefix else "Taxes")
+            except Exception:
+                pass
+
+            # Profile section
+            profile_notebook = self.section_notebooks["Profile"]
+            try:
+                profile_notebook.tab(self.profile_tab.frame, text="Your Profile")
+            except Exception:
+                pass
+
+            # Data section
+            data_notebook = self.section_notebooks["Data"]
+            try:
+                data_notebook.tab(self.input_tab.frame, text="Manage Transactions")
+                data_notebook.tab(self.import_tab.frame, text="Import")
+            except Exception:
+                pass
 
         except Exception as e:
             self.logger.error(f"Error updating tab titles: {e}")
