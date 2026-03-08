@@ -64,6 +64,7 @@ from asset_tab import AssetTab
 from budget_tab import BudgetTab
 from forecast_tab import ForecastTab
 from profile_tab import ProfileTab
+from categories_tab import CategoriesTab
 from taxes_tab import TaxesTab
 from tutorial import run_tutorial_if_needed, show_tutorial
 
@@ -236,6 +237,7 @@ class FinanceDashboard:
         # Profile section tabs
         profile_notebook = self.section_notebooks["Profile"]
         self.profile_tab = ProfileTab(profile_notebook, self.data_manager, self.refresh_all_tabs)
+        self.categories_tab = CategoriesTab(profile_notebook, self.data_manager, self.refresh_all_tabs)
 
         # Forecast section tabs
         forecast_notebook = self.section_notebooks["Forecast"]
@@ -318,6 +320,7 @@ class FinanceDashboard:
             profile_notebook = self.section_notebooks["Profile"]
             try:
                 profile_notebook.tab(self.profile_tab.frame, text="Your Profile")
+                profile_notebook.tab(self.categories_tab.frame, text="Categories")
             except Exception:
                 pass
 
@@ -378,3 +381,8 @@ class FinanceDashboard:
             self.profile_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing profile_tab: {e}")
+
+        try:
+            self.categories_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing categories_tab: {e}")

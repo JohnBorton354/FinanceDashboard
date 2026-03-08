@@ -212,6 +212,18 @@ class DataManager:
                 )
             ''')
 
+            # Create hidden_categories table for tracking hidden default categories
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS hidden_categories (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    transaction_type TEXT NOT NULL CHECK(transaction_type IN ('Income', 'Expense', 'Contribution')),
+                    category TEXT NOT NULL,
+                    subcategory TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(transaction_type, category, subcategory)
+                )
+            ''')
+
             # Add budget_period column if it doesn't exist (migration)
             try:
                 cursor.execute('ALTER TABLE custom_categories ADD COLUMN budget_period TEXT DEFAULT "monthly"')
@@ -2675,3 +2687,238 @@ class DataManager:
                 })
 
         return sorted(categories, key=lambda x: x['category'])
+
+    # ============================================================
+    # HIDDEN CATEGORY METHODS
+    # ============================================================
+
+    def get_hidden_categories(self, transaction_type: str) -> List[str]:
+        """Get all hidden categories for a transaction type"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT DISTINCT category FROM hidden_categories
+                    WHERE transaction_type = ? AND subcategory IS NULL
+                    ORDER BY category
+                ''', (transaction_type,))
+                return [row['category'] for row in cursor.fetchall()]
+        except Exception as e:
+            self.logger.error(f"Error getting hidden categories: {e}")
+            return []
+
+    def hide_category(self, transaction_type: str, category: str) -> bool:
+        """Hide a default category"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    INSERT OR IGNORE INTO hidden_categories (transaction_type, category, subcategory)
+                    VALUES (?, ?, NULL)
+                ''', (transaction_type, category))
+                return True
+        except Exception as e:
+            self.logger.error(f"Error hiding category: {e}")
+            return False
+
+    def show_category(self, transaction_type: str, category: str) -> bool:
+        """Show (unhide) a previously hidden category"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    DELETE FROM hidden_categories
+                    WHERE transaction_type = ? AND category = ? AND subcategory IS NULL
+                ''', (transaction_type, category))
+                return True
+        except Exception as e:
+            self.logger.error(f"Error showing category: {e}")
+            return False
+
+    def get_hidden_subcategories(self, transaction_type: str, category: str) -> List[str]:
+        """Get all hidden subcategories for a category"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT subcategory FROM hidden_categories
+                    WHERE transaction_type = ? AND category = ? AND subcategory IS NOT NULL
+                    ORDER BY subcategory
+                ''', (transaction_type, category))
+                return [row['subcategory'] for row in cursor.fetchall()]
+        except Exception as e:
+            self.logger.error(f"Error getting hidden subcategories: {e}")
+            return []
+
+    def hide_subcategory(self, transaction_type: str, category: str, subcategory: str) -> bool:
+        """Hide a default subcategory"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    INSERT OR IGNORE INTO hidden_categories (transaction_type, category, subcategory)
+                    VALUES (?, ?, ?)
+                ''', (transaction_type, category, subcategory))
+                return True
+        except Exception as e:
+            self.logger.error(f"Error hiding subcategory: {e}")
+            return False
+
+    def show_subcategory(self, transaction_type: str, category: str, subcategory: str) -> bool:
+        """Show (unhide) a previously hidden subcategory"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    DELETE FROM hidden_categories
+                    WHERE transaction_type = ? AND category = ? AND subcategory = ?
+                ''', (transaction_type, category, subcategory))
+                return True
+        except Exception as e:
+            self.logger.error(f"Error showing subcategory: {e}")
+            return False
+
+    def clear_hidden_categories(self) -> bool:
+        """Clear all hidden categories (show all default categories)"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('DELETE FROM hidden_categories')
+                return True
+        except Exception as e:
+            self.logger.error(f"Error clearing hidden categories: {e}")
+            return False
+
+    def get_visible_categories(self, transaction_type: str) -> List[str]:
+        """Get all visible categories (default - hidden + custom) for a transaction type"""
+        self.logger.debug("Entered")
+        # Get default categories
+        if transaction_type == "Income":
+            default_cats = list(INCOME_CATEGORIES)
+        elif transaction_type == "Expense":
+            default_cats = list(EXPENSE_CATEGORIES)
+        else:
+            default_cats = list(CONTRIBUTION_CATEGORIES)
+
+        # Remove hidden categories
+        hidden_cats = self.get_hidden_categories(transaction_type)
+        visible_default = [c for c in default_cats if c not in hidden_cats]
+
+        # Add custom categories
+        custom_cats = self.get_custom_categories(transaction_type)
+        all_cats = visible_default + [c for c in custom_cats if c not in visible_default]
+        return sorted(all_cats)
+
+    def get_visible_subcategories(self, transaction_type: str, category: str) -> List[str]:
+        """Get all visible subcategories (default - hidden + custom) for a category"""
+        self.logger.debug("Entered")
+        # Get default subcategories
+        if transaction_type == "Income":
+            default_subcats = list(INCOME_SUBCATEGORIES.get(category, []))
+        elif transaction_type == "Expense":
+            default_subcats = list(EXPENSE_SUBCATEGORIES.get(category, []))
+        else:
+            default_subcats = list(CONTRIBUTION_SUBCATEGORIES.get(category, []))
+
+        # Remove hidden subcategories
+        hidden_subcats = self.get_hidden_subcategories(transaction_type, category)
+        visible_default = [s for s in default_subcats if s not in hidden_subcats]
+
+        # Add custom subcategories
+        custom_subcats = self.get_custom_subcategories(transaction_type, category)
+        all_subcats = visible_default + [s for s in custom_subcats if s not in visible_default]
+        return sorted(all_subcats)
+
+    def get_all_custom_categories_for_export(self) -> List[Dict]:
+        """Get all custom categories for export"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT transaction_type, category, subcategory, budget_period
+                    FROM custom_categories
+                    ORDER BY transaction_type, category, subcategory
+                ''')
+                return [dict(row) for row in cursor.fetchall()]
+        except Exception as e:
+            self.logger.error(f"Error getting custom categories for export: {e}")
+            return []
+
+    def get_all_hidden_categories_for_export(self) -> List[Dict]:
+        """Get all hidden categories for export"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT transaction_type, category, subcategory
+                    FROM hidden_categories
+                    ORDER BY transaction_type, category, subcategory
+                ''')
+                return [dict(row) for row in cursor.fetchall()]
+        except Exception as e:
+            self.logger.error(f"Error getting hidden categories for export: {e}")
+            return []
+
+    def import_custom_categories(self, categories: List[Dict]) -> int:
+        """Import custom categories from backup"""
+        self.logger.debug("Entered")
+        imported = 0
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                for cat in categories:
+                    try:
+                        cursor.execute('''
+                            INSERT OR IGNORE INTO custom_categories
+                            (transaction_type, category, subcategory, budget_period)
+                            VALUES (?, ?, ?, ?)
+                        ''', (
+                            cat.get('transaction_type'),
+                            cat.get('category'),
+                            cat.get('subcategory'),
+                            cat.get('budget_period', 'monthly')
+                        ))
+                        if cursor.rowcount > 0:
+                            imported += 1
+                    except Exception as e:
+                        self.logger.error(f"Error importing custom category: {e}")
+                return imported
+        except Exception as e:
+            self.logger.error(f"Error importing custom categories: {e}")
+            return imported
+
+    def import_hidden_categories(self, categories: List[Dict]) -> int:
+        """Import hidden categories from backup"""
+        self.logger.debug("Entered")
+        imported = 0
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                for cat in categories:
+                    try:
+                        cursor.execute('''
+                            INSERT OR IGNORE INTO hidden_categories
+                            (transaction_type, category, subcategory)
+                            VALUES (?, ?, ?)
+                        ''', (
+                            cat.get('transaction_type'),
+                            cat.get('category'),
+                            cat.get('subcategory')
+                        ))
+                        if cursor.rowcount > 0:
+                            imported += 1
+                    except Exception as e:
+                        self.logger.error(f"Error importing hidden category: {e}")
+                return imported
+        except Exception as e:
+            self.logger.error(f"Error importing hidden categories: {e}")
+            return imported

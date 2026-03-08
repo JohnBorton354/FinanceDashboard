@@ -393,7 +393,9 @@ class ImportTab:
             'POSSESSIONS': [],
             'TRANSACTIONS_INVESTMENTS': [],
             'TRANSACTIONS_SAVINGS': [],
-            'TRANSACTIONS_LOANS': []
+            'TRANSACTIONS_LOANS': [],
+            'CUSTOM_CATEGORIES': [],
+            'HIDDEN_CATEGORIES': []
         }
         current_section = None
         current_rows = []
@@ -671,6 +673,8 @@ class ImportTab:
             'loans': 0,
             'possessions': 0,
             'skipped': 0,
+            'custom_categories': 0,
+            'hidden_categories': 0,
             'errors': []
         }
 
@@ -984,6 +988,18 @@ class ImportTab:
             if self.data_manager.import_transactions(transactions_to_import):
                 results['transactions'] = len(transactions_to_import)
 
+        # Import custom categories
+        custom_cats = sections.get('CUSTOM_CATEGORIES', [])
+        if custom_cats:
+            update_progress(total_items, "Importing custom categories...")
+            results['custom_categories'] = self.data_manager.import_custom_categories(custom_cats)
+
+        # Import hidden categories
+        hidden_cats = sections.get('HIDDEN_CATEGORIES', [])
+        if hidden_cats:
+            update_progress(total_items, "Importing hidden categories...")
+            results['hidden_categories'] = self.data_manager.import_hidden_categories(hidden_cats)
+
         # Close progress dialog
         progress_dialog.destroy()
 
@@ -1263,6 +1279,10 @@ class ImportTab:
                 msg += f"Loans: {results['loans']}\n"
                 msg += f"Possessions: {results['possessions']}\n"
                 msg += f"Transactions: {results['transactions']}\n"
+                if results.get('custom_categories', 0) > 0:
+                    msg += f"Custom Categories: {results['custom_categories']}\n"
+                if results.get('hidden_categories', 0) > 0:
+                    msg += f"Hidden Categories: {results['hidden_categories']}\n"
 
                 total_skipped = results['skipped'] + results.get('transactions_skipped', 0)
                 if total_skipped > 0:

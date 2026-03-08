@@ -359,6 +359,35 @@ class HomeTab:
                     for _, tx in sorted_transactions.iterrows():
                         writer.writerow(format_tx_row(tx, tx_fields))
 
+                # --- CUSTOM CATEGORIES SECTION ---
+                custom_categories = self.transaction_manager.get_all_custom_categories_for_export()
+                if custom_categories:
+                    file.write("\n# SECTION: CUSTOM_CATEGORIES\n")
+                    cat_fields = ['transaction_type', 'category', 'subcategory', 'budget_period']
+                    writer = csv.DictWriter(file, fieldnames=cat_fields)
+                    writer.writeheader()
+                    for cat in custom_categories:
+                        writer.writerow({
+                            'transaction_type': cat.get('transaction_type', ''),
+                            'category': cat.get('category', ''),
+                            'subcategory': cat.get('subcategory', ''),
+                            'budget_period': cat.get('budget_period', 'monthly')
+                        })
+
+                # --- HIDDEN CATEGORIES SECTION ---
+                hidden_categories = self.transaction_manager.get_all_hidden_categories_for_export()
+                if hidden_categories:
+                    file.write("\n# SECTION: HIDDEN_CATEGORIES\n")
+                    hidden_fields = ['transaction_type', 'category', 'subcategory']
+                    writer = csv.DictWriter(file, fieldnames=hidden_fields)
+                    writer.writeheader()
+                    for cat in hidden_categories:
+                        writer.writerow({
+                            'transaction_type': cat.get('transaction_type', ''),
+                            'category': cat.get('category', ''),
+                            'subcategory': cat.get('subcategory', '')
+                        })
+
                 # --- CATEGORIES REFERENCE SECTION (ignored on import) ---
                 file.write("\n# REFERENCE: CATEGORIES\n")
                 file.write("# This section lists allowed categories and subcategories for reference.\n")
