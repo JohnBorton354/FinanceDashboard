@@ -10,6 +10,7 @@ import seaborn as sns
 import sys
 import os
 from Logger import *
+import threading
 
 from data_manager import DataManager
 
@@ -106,6 +107,16 @@ class FinanceDashboard:
 
         # Run tutorial for first-time users
         run_tutorial_if_needed(root, self.section_notebooks["Home"], self.data_manager, dashboard=self, force_check=True)
+
+        # Schedule a delayed refresh to ensure charts render after window is visible
+        self.root.after(200, self._delayed_initial_refresh)
+
+    def _delayed_initial_refresh(self):
+        """Refresh home tab after window is fully visible to ensure charts render properly"""
+        try:
+            self.home_tab.update_dashboard()
+        except Exception as e:
+            self.logger.error(f"Error in delayed refresh: {e}")
 
     def _configure_styles(self):
         """Configure consistent styling for the application"""
@@ -236,21 +247,21 @@ class FinanceDashboard:
 
         # Profile section tabs
         profile_notebook = self.section_notebooks["Profile"]
-        self.profile_tab = ProfileTab(profile_notebook, self.data_manager, self.refresh_all_tabs)
-        self.categories_tab = CategoriesTab(profile_notebook, self.data_manager, self.refresh_all_tabs)
+        self.profile_tab = ProfileTab(profile_notebook, self.data_manager, self.refresh_in_background)
+        self.categories_tab = CategoriesTab(profile_notebook, self.data_manager, self.refresh_in_background)
 
         # Forecast section tabs
         forecast_notebook = self.section_notebooks["Forecast"]
-        self.forecast_tab = ForecastTab(forecast_notebook, self.data_manager, self.refresh_all_tabs)
+        self.forecast_tab = ForecastTab(forecast_notebook, self.data_manager, self.refresh_in_background)
 
         # Taxes section tabs
         taxes_notebook = self.section_notebooks["Taxes"]
-        self.taxes_tab = TaxesTab(taxes_notebook, self.data_manager, self.refresh_all_tabs)
+        self.taxes_tab = TaxesTab(taxes_notebook, self.data_manager, self.refresh_in_background)
 
         # Data Management section tabs
         data_notebook = self.section_notebooks["Data"]
-        self.input_tab = InputTab(data_notebook, self.data_manager, self.refresh_all_tabs)
-        self.import_tab = ImportTab(data_notebook, self.data_manager, self.refresh_all_tabs)
+        self.input_tab = InputTab(data_notebook, self.data_manager, self.refresh_in_background)
+        self.import_tab = ImportTab(data_notebook, self.data_manager, self.refresh_in_background)
 
     def _select_section(self, section: str):
         """Switch to a different section"""
@@ -328,12 +339,17 @@ class FinanceDashboard:
             data_notebook = self.section_notebooks["Data"]
             try:
                 data_notebook.tab(self.input_tab.frame, text="Manage Transactions")
-                data_notebook.tab(self.import_tab.frame, text="Import")
+                data_notebook.tab(self.import_tab.frame, text="Import Transactions")
             except Exception:
                 pass
 
         except Exception as e:
             self.logger.error(f"Error updating tab titles: {e}")
+
+    def refresh_in_background(self):
+        """Run refresh callback in a background thread to avoid interrupting user entry"""
+        thread = threading.Thread(target=self.refresh_all_tabs, daemon=True)
+        thread.start()
 
     def refresh_all_tabs(self):
         self.logger.debug("Entered")

@@ -821,6 +821,9 @@ class InputTab:
     def update_display(self):
         self.logger.debug("Entered")
         """Update the transaction list display with filters applied"""
+        # Save current selection before clearing
+        selected_ids = list(self.transaction_tree.selection())
+
         # Clear existing items
         for item in self.transaction_tree.get_children():
             self.transaction_tree.delete(item)
@@ -987,3 +990,11 @@ class InputTab:
         self.transaction_tree.tag_configure('Expense', background="#530b0b")
         self.transaction_tree.tag_configure('Contribution', background="#1a3a52")
         self.transaction_tree.tag_configure('Orphaned', background="#8B4513", foreground="#FFD700")  # Brown bg, gold text
+
+        # Restore selection if items still exist
+        if selected_ids:
+            existing_items = set(self.transaction_tree.get_children())
+            items_to_select = [item_id for item_id in selected_ids if item_id in existing_items]
+            if items_to_select:
+                self.transaction_tree.selection_set(items_to_select)
+                self.transaction_tree.see(items_to_select[0])

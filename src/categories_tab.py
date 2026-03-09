@@ -6,6 +6,7 @@ Manages custom and default categories with visibility controls.
 import tkinter as tk
 from tkinter import ttk, messagebox
 from typing import Callable
+import threading
 from Logger import Logger
 from constants import (
     VALID_TRANSACTION_TYPES,
@@ -40,7 +41,7 @@ class CategoriesTab:
 
         # Initial load
         self._load_all_data()
-
+        
     def _create_layout(self):
         """Create the main layout"""
         # Main container
@@ -267,6 +268,13 @@ class CategoriesTab:
 
     def _load_default_categories(self):
         """Load default categories into treeview"""
+        # Save current selection before clearing
+        selected_category = None
+        selection = self.default_cat_tree.selection()
+        if selection:
+            item = self.default_cat_tree.item(selection[0])
+            selected_category = item['values'][0]
+
         # Clear existing
         for item in self.default_cat_tree.get_children():
             self.default_cat_tree.delete(item)
@@ -281,8 +289,25 @@ class CategoriesTab:
             status = "Hidden" if cat in hidden_cats else "Visible"
             self.default_cat_tree.insert('', 'end', values=(cat, status))
 
+        # Restore selection if the category still exists
+        if selected_category:
+            for item_id in self.default_cat_tree.get_children():
+                item = self.default_cat_tree.item(item_id)
+                if item['values'][0] == selected_category:
+                    self.default_cat_tree.selection_set(item_id)
+                    self.default_cat_tree.see(item_id)
+                    self._load_default_subcategories(selected_category)
+                    break
+
     def _load_default_subcategories(self, category: str):
         """Load default subcategories for selected category"""
+        # Save current selection before clearing
+        selected_subcategory = None
+        selection = self.default_subcat_tree.selection()
+        if selection:
+            item = self.default_subcat_tree.item(selection[0])
+            selected_subcategory = item['values'][0]
+
         for item in self.default_subcat_tree.get_children():
             self.default_subcat_tree.delete(item)
 
@@ -294,8 +319,24 @@ class CategoriesTab:
             status = "Hidden" if subcat in hidden_subcats else "Visible"
             self.default_subcat_tree.insert('', 'end', values=(subcat, status))
 
+        # Restore selection if the subcategory still exists
+        if selected_subcategory:
+            for item_id in self.default_subcat_tree.get_children():
+                item = self.default_subcat_tree.item(item_id)
+                if item['values'][0] == selected_subcategory:
+                    self.default_subcat_tree.selection_set(item_id)
+                    self.default_subcat_tree.see(item_id)
+                    break
+
     def _load_custom_categories(self):
         """Load custom categories into treeview"""
+        # Save current selection before clearing
+        selected_category = None
+        selection = self.custom_cat_tree.selection()
+        if selection:
+            item = self.custom_cat_tree.item(selection[0])
+            selected_category = item['values'][0]
+
         for item in self.custom_cat_tree.get_children():
             self.custom_cat_tree.delete(item)
         for item in self.custom_subcat_tree.get_children():
@@ -305,16 +346,34 @@ class CategoriesTab:
 
         if trans_type == "Expense":
             custom_cats = self.data_manager.get_custom_categories_with_budget_period(trans_type)
-            for item in custom_cats:
-                budget = item.get('budget_period', 'monthly').title()
-                self.custom_cat_tree.insert('', 'end', values=(item['category'], budget))
+            for cat_item in custom_cats:
+                budget = cat_item.get('budget_period', 'monthly').title()
+                self.custom_cat_tree.insert('', 'end', values=(cat_item['category'], budget))
         else:
             custom_cats = self.data_manager.get_custom_categories(trans_type)
             for cat in custom_cats:
                 self.custom_cat_tree.insert('', 'end', values=(cat, "N/A"))
 
+        # Restore selection if the category still exists
+        if selected_category:
+            for item_id in self.custom_cat_tree.get_children():
+                item = self.custom_cat_tree.item(item_id)
+                if item['values'][0] == selected_category:
+                    self.custom_cat_tree.selection_set(item_id)
+                    self.custom_cat_tree.see(item_id)
+                    self.selected_category_var.set(selected_category)
+                    self._load_custom_subcategories(selected_category)
+                    break
+
     def _load_custom_subcategories(self, category: str):
         """Load custom subcategories for selected category"""
+        # Save current selection before clearing
+        selected_subcategory = None
+        selection = self.custom_subcat_tree.selection()
+        if selection:
+            item = self.custom_subcat_tree.item(selection[0])
+            selected_subcategory = item['values'][0]
+
         for item in self.custom_subcat_tree.get_children():
             self.custom_subcat_tree.delete(item)
 
@@ -323,6 +382,15 @@ class CategoriesTab:
 
         for subcat in subcats:
             self.custom_subcat_tree.insert('', 'end', values=(subcat,))
+
+        # Restore selection if the subcategory still exists
+        if selected_subcategory:
+            for item_id in self.custom_subcat_tree.get_children():
+                item = self.custom_subcat_tree.item(item_id)
+                if item['values'][0] == selected_subcategory:
+                    self.custom_subcat_tree.selection_set(item_id)
+                    self.custom_subcat_tree.see(item_id)
+                    break
 
     def _on_default_category_selected(self, event=None):
         """Handle default category selection"""
