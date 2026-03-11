@@ -3,6 +3,8 @@ name: Build Windows App
 on:
   workflow_dispatch:  # Manual trigger from GitHub Actions tab
   push:
+    branches:
+      - main
     tags:
       - 'v*'  # Also trigger on version tags
 
@@ -30,7 +32,7 @@ jobs:
           pyinstaller FinanceDashboard.spec --noconfirm
 
       - name: Import Code Signing Certificate
-        if: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
+        if: env.WINDOWS_CERTIFICATE != ''
         env:
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
@@ -49,7 +51,7 @@ jobs:
           Remove-Item $certPath
 
       - name: Sign Windows Executable
-        if: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
+        if: env.WINDOWS_CERTIFICATE != ''
         env:
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
         shell: powershell
@@ -111,7 +113,7 @@ jobs:
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" setup.iss
 
       - name: Sign Installer
-        if: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
+        if: env.WINDOWS_CERTIFICATE != ''
         env:
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
         shell: powershell

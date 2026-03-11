@@ -3,6 +3,8 @@ name: Build macOS App
 on:
   workflow_dispatch:  # Manual trigger from GitHub Actions tab
   push:
+    branches:
+      - main
     tags:
       - 'v*'  # Also trigger on version tags
 

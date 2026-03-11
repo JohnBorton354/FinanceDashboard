@@ -4,10 +4,11 @@ Standalone tax calculator with user-entered income, deductions, and tax factors.
 """
 
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import json
+import csv
 import os
 from datetime import datetime
 from typing import Callable, Dict, List, Optional
@@ -211,7 +212,6 @@ class TaxesTab:
 
         btn_frame = ttk.Frame(year_frame)
         btn_frame.grid(row=0, column=2, padx=10)
-        ttk.Button(btn_frame, text="Save Year", command=self._add_year_entry, bootstyle="success-outline").pack(side="left", padx=2)
         ttk.Button(btn_frame, text="Load Year", command=self._load_year_data, bootstyle="info-outline").pack(side="left", padx=2)
         ttk.Button(btn_frame, text="Remove Year", command=self._remove_year_entry, bootstyle="danger-outline").pack(side="left", padx=2)
 
@@ -333,16 +333,21 @@ class TaxesTab:
         ttk.Label(credits_frame, text="Other Tax Credits:").grid(row=1, column=0, sticky='w', padx=5, pady=3)
         self.other_credits_var = tk.StringVar(value="0")
         ttk.Entry(credits_frame, textvariable=self.other_credits_var, width=12).grid(row=1, column=1, sticky='w', padx=5, pady=3)
-        ttk.Label(credits_frame, text="$ (education, energy, etc.)").grid(row=1, column=2, sticky='w')
+        ttk.Label(credits_frame, text="$").grid(row=1, column=2, sticky='w')
+        ttk.Label(credits_frame, text="(education, energy, etc.)").grid(row=1, column=3, sticky='w', padx=5)
 
         # Calculate button
         btn_frame = ttk.Frame(main_container)
         btn_frame.pack(fill="x", padx=5, pady=10)
 
-        ttk.Button(btn_frame, text="Calculate Taxes", command=self._calculate_and_save,
+        ttk.Button(btn_frame, text="Process Year", command=self._calculate_and_save,
                   bootstyle="primary").pack(side="left", padx=5)
         ttk.Button(btn_frame, text="Clear Form", command=self._clear_form,
                   bootstyle="secondary-outline").pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="Export to CSV", command=self._export_to_csv,
+                  bootstyle="info-outline").pack(side="left", padx=5)
+        ttk.Button(btn_frame, text="Import from CSV", command=self._import_from_csv,
+                  bootstyle="warning-outline").pack(side="left", padx=5)
 
     def _create_results_panel(self, parent):
         """Create the results and charts panel"""
@@ -380,12 +385,13 @@ class TaxesTab:
         tree_scroll.pack(side="right", fill="y")
 
         self.tax_tree.bind("<<TreeviewSelect>>", self._on_table_select)
+        self.tax_tree.bind("<Double-1>", self._load_year_data)
 
         # Bottom - Charts
-        chart_frame = ttk.LabelFrame(parent, text="Tax Distribution")
+        chart_frame = ttk.LabelFrame(parent, text="Tax & Income Breakdown")
         chart_frame.pack(fill="both", expand=True, padx=5, pady=5)
 
-        self.fig, (self.ax_pie, self.ax_bar) = plt.subplots(1, 2, figsize=(10, 4))
+        self.fig, (self.ax_pie, self.ax_income) = plt.subplots(1, 2, figsize=(10, 4))
         self.fig.patch.set_facecolor("#1e1e1e")
 
         self.canvas = FigureCanvasTkAgg(self.fig, chart_frame)
@@ -423,16 +429,25 @@ class TaxesTab:
             std = STANDARD_DEDUCTIONS.get(filing, 14600)
             self.standard_label.config(text=f"Standard: ${std:,} ({filing})")
 
-    def _load_year_data(self):
-        """Load saved data for the entered year"""
-        try:
-            year = int(self.year_var.get())
-        except ValueError:
-            messagebox.showwarning("Invalid Year", "Please enter a valid year.")
-            return
+    def _load_year_data(self, event=None):
+        """Load saved data for the selected year in the tree, or the entered year"""
+        # First check if there's a selection in the tree
+        selection = self.tax_tree.selection()
+        if selection:
+            item = self.tax_tree.item(selection[0])
+            year = int(item['values'][0])
+        else:
+            # Fall back to the year entry field
+            try:
+                year = int(self.year_var.get())
+            except ValueError:
+                messagebox.showwarning("No Selection", "Please select a year from the table or enter a valid year.")
+                return
 
         if year in self.tax_entries:
             data = self.tax_entries[year]
+            # Update the year entry to show which year is being edited
+            self.year_var.set(str(year))
             self.salary_var.set(str(data.get('salary', 0)))
             self.other_income_var.set(str(data.get('other_income', 0)))
             self.filing_status_var.set(data.get('filing_status', 'Single'))
@@ -450,9 +465,6 @@ class TaxesTab:
             self.other_itemized_var.set(str(data.get('other_itemized', 0)))
             self.other_credits_var.set(str(data.get('other_credits', 0)))
             self._toggle_deduction_fields()
-            messagebox.showinfo("Data Loaded", f"Tax data for {year} has been loaded.")
-        else:
-            messagebox.showinfo("No Data", f"No saved data found for {year}. Current form values retained.")
 
     def _add_year_entry(self):
         """Save current form data for the entered year"""
@@ -473,10 +485,11 @@ class TaxesTab:
             return
 
         if year in self.tax_entries:
+            if not messagebox.askyesno("Confirm Delete", f"Are you sure you want to delete tax data for {year}?"):
+                return
             del self.tax_entries[year]
             self._save_tax_data()
             self._calculate_all_taxes()
-            messagebox.showinfo("Year Removed", f"Tax data for {year} has been removed.")
         else:
             messagebox.showinfo("No Data", f"No saved data found for {year}.")
 
@@ -733,16 +746,16 @@ class TaxesTab:
         self.summary_labels['take_home'].config(text=f"${result['take_home']:,.0f}", foreground='#4361ee')
 
         # Update charts
-        self._update_charts(year, result)
+        self._update_charts(year, data, result)
 
-    def _update_charts(self, year: int, result: dict):
-        """Update pie and bar charts"""
+    def _update_charts(self, year: int, data: dict, result: dict):
+        """Update pie charts for tax breakdown and income allocation"""
         self.ax_pie.clear()
-        self.ax_bar.clear()
+        self.ax_income.clear()
         self.ax_pie.set_facecolor("#1e1e1e")
-        self.ax_bar.set_facecolor("#1e1e1e")
+        self.ax_income.set_facecolor("#1e1e1e")
 
-        # Pie chart - Tax breakdown
+        # Pie chart 1 - Tax breakdown
         tax_components = [
             result['federal_tax'],
             result['state_tax'],
@@ -756,7 +769,7 @@ class TaxesTab:
         non_zero = [(l, v, c) for l, v, c in zip(tax_labels, tax_components, colors) if v > 0]
         if non_zero:
             labels, values_pie, colors_pie = zip(*non_zero)
-            wedges, texts, autotexts = self.ax_pie.pie(
+            self.ax_pie.pie(
                 values_pie,
                 labels=labels,
                 colors=colors_pie,
@@ -768,27 +781,65 @@ class TaxesTab:
         else:
             self.ax_pie.text(0.5, 0.5, "No taxes", ha='center', va='center', fontsize=10, color='wheat')
 
-        # Bar chart - Income breakdown
-        categories = ['Gross\nIncome', 'Take\nHome', 'Total\nTaxes']
-        amounts = [result['gross_income'], result['take_home'], result['total_tax']]
-        bar_colors = ['#4cc9f0', '#4361ee', '#e63946']
+        # Pie chart 2 - Income allocation (where gross income goes)
+        income_components = []
+        income_labels = []
+        income_colors = []
 
-        bars = self.ax_bar.bar(categories, amounts, color=bar_colors)
-        self.ax_bar.set_ylabel('Amount ($)', color='wheat')
-        self.ax_bar.set_title(f'{year} Income Summary', color='white', fontsize=11, fontweight='bold')
-        self.ax_bar.tick_params(colors='wheat')
+        # Pre-tax deductions
+        if data.get('retirement_contrib', 0) > 0:
+            income_components.append(data['retirement_contrib'])
+            income_labels.append('401k/403b')
+            income_colors.append('#9b59b6')
+        if data.get('hsa_contrib', 0) > 0:
+            income_components.append(data['hsa_contrib'])
+            income_labels.append('HSA')
+            income_colors.append('#8e44ad')
+        if data.get('ira_contrib', 0) > 0:
+            income_components.append(data['ira_contrib'])
+            income_labels.append('IRA')
+            income_colors.append('#a569bd')
+        if data.get('other_pretax', 0) > 0:
+            income_components.append(data['other_pretax'])
+            income_labels.append('Other Pre-Tax')
+            income_colors.append('#bb8fce')
 
-        for bar, amount in zip(bars, amounts):
-            height = bar.get_height()
-            self.ax_bar.annotate(f'${amount:,.0f}',
-                               xy=(bar.get_x() + bar.get_width() / 2, height),
-                               xytext=(0, 3),
-                               textcoords="offset points",
-                               ha='center', va='bottom',
-                               color='white', fontsize=9)
+        # Taxes
+        if result['federal_tax'] > 0:
+            income_components.append(result['federal_tax'])
+            income_labels.append('Federal Tax')
+            income_colors.append('#e63946')
+        if result['state_tax'] > 0:
+            income_components.append(result['state_tax'])
+            income_labels.append('State Tax')
+            income_colors.append('#f4a261')
+        if result['social_security'] > 0:
+            income_components.append(result['social_security'])
+            income_labels.append('Soc. Security')
+            income_colors.append('#2a9d8f')
+        if result['medicare'] > 0:
+            income_components.append(result['medicare'])
+            income_labels.append('Medicare')
+            income_colors.append('#264653')
 
-        for spine in self.ax_bar.spines.values():
-            spine.set_color('wheat')
+        # Take home
+        if result['take_home'] > 0:
+            income_components.append(result['take_home'])
+            income_labels.append('Take Home')
+            income_colors.append('#4361ee')
+
+        if income_components:
+            self.ax_income.pie(
+                income_components,
+                labels=income_labels,
+                colors=income_colors,
+                autopct=lambda pct: f'${pct/100*sum(income_components):,.0f}\n({pct:.1f}%)',
+                startangle=90,
+                textprops={'color': 'white', 'fontsize': 8}
+            )
+            self.ax_income.set_title(f'{year} Income Allocation', color='white', fontsize=11, fontweight='bold')
+        else:
+            self.ax_income.text(0.5, 0.5, "No income data", ha='center', va='center', fontsize=10, color='wheat')
 
         self.fig.tight_layout()
         self.canvas.draw()
@@ -796,9 +847,9 @@ class TaxesTab:
     def _clear_charts(self):
         """Clear the charts"""
         self.ax_pie.clear()
-        self.ax_bar.clear()
+        self.ax_income.clear()
         self.ax_pie.set_facecolor("#1e1e1e")
-        self.ax_bar.set_facecolor("#1e1e1e")
+        self.ax_income.set_facecolor("#1e1e1e")
         self.ax_pie.text(0.5, 0.5, "Add tax data to see breakdown",
                         ha='center', va='center', fontsize=10, color='wheat',
                         transform=self.ax_pie.transAxes)
@@ -827,6 +878,122 @@ class TaxesTab:
         except Exception as e:
             self.logger.error(f"Error loading tax data: {e}")
             self.tax_entries = {}
+
+    def _export_to_csv(self):
+        """Export tax data to CSV file"""
+        if not self.tax_entries:
+            messagebox.showinfo("No Data", "There is no tax data to export.")
+            return
+
+        filename = filedialog.asksaveasfilename(
+            title="Export Tax Data to CSV",
+            defaultextension=".csv",
+            initialfile=f"tax_data_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")]
+        )
+
+        if not filename:
+            return
+
+        try:
+            # Define CSV fields
+            fields = [
+                'year', 'salary', 'other_income', 'filing_status', 'state', 'dependents',
+                'retirement_contrib', 'hsa_contrib', 'ira_contrib', 'other_pretax',
+                'deduction_type', 'mortgage_interest', 'salt', 'charitable', 'medical',
+                'other_itemized', 'other_credits'
+            ]
+
+            with open(filename, 'w', newline='', encoding='utf-8') as f:
+                writer = csv.DictWriter(f, fieldnames=fields)
+                writer.writeheader()
+
+                for year in sorted(self.tax_entries.keys()):
+                    data = self.tax_entries[year]
+                    row = {'year': year}
+                    for field in fields[1:]:  # Skip 'year' as we already added it
+                        row[field] = data.get(field, 0 if field not in ['filing_status', 'state', 'deduction_type'] else '')
+                    writer.writerow(row)
+
+            messagebox.showinfo("Export Successful",
+                              f"Tax data exported to:\n{filename}\n\n{len(self.tax_entries)} year(s) exported.")
+        except Exception as e:
+            self.logger.error(f"Error exporting tax data: {e}")
+            messagebox.showerror("Export Error", f"Failed to export tax data:\n{str(e)}")
+
+    def _import_from_csv(self):
+        """Import tax data from CSV file"""
+        filename = filedialog.askopenfilename(
+            title="Import Tax Data from CSV",
+            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")]
+        )
+
+        if not filename:
+            return
+
+        try:
+            imported_count = 0
+            updated_count = 0
+
+            with open(filename, 'r', encoding='utf-8') as f:
+                reader = csv.DictReader(f)
+
+                for row in reader:
+                    try:
+                        year = int(row.get('year', 0))
+                        if year <= 0:
+                            continue
+
+                        # Check if year exists
+                        is_update = year in self.tax_entries
+
+                        # Build data entry
+                        data = {
+                            'salary': float(row.get('salary', 0) or 0),
+                            'other_income': float(row.get('other_income', 0) or 0),
+                            'filing_status': row.get('filing_status', 'Single') or 'Single',
+                            'state': row.get('state', '') or '',
+                            'dependents': int(float(row.get('dependents', 0) or 0)),
+                            'retirement_contrib': float(row.get('retirement_contrib', 0) or 0),
+                            'hsa_contrib': float(row.get('hsa_contrib', 0) or 0),
+                            'ira_contrib': float(row.get('ira_contrib', 0) or 0),
+                            'other_pretax': float(row.get('other_pretax', 0) or 0),
+                            'deduction_type': row.get('deduction_type', 'standard') or 'standard',
+                            'mortgage_interest': float(row.get('mortgage_interest', 0) or 0),
+                            'salt': float(row.get('salt', 0) or 0),
+                            'charitable': float(row.get('charitable', 0) or 0),
+                            'medical': float(row.get('medical', 0) or 0),
+                            'other_itemized': float(row.get('other_itemized', 0) or 0),
+                            'other_credits': float(row.get('other_credits', 0) or 0)
+                        }
+
+                        self.tax_entries[year] = data
+
+                        if is_update:
+                            updated_count += 1
+                        else:
+                            imported_count += 1
+
+                    except (ValueError, KeyError) as e:
+                        self.logger.warning(f"Skipping invalid row: {row} - {e}")
+                        continue
+
+            if imported_count > 0 or updated_count > 0:
+                self._save_tax_data()
+                self._calculate_all_taxes()
+
+                message = f"Import complete!\n\n"
+                if imported_count > 0:
+                    message += f"New years imported: {imported_count}\n"
+                if updated_count > 0:
+                    message += f"Existing years updated: {updated_count}"
+                messagebox.showinfo("Import Successful", message)
+            else:
+                messagebox.showwarning("No Data Imported", "No valid tax data found in the CSV file.")
+
+        except Exception as e:
+            self.logger.error(f"Error importing tax data: {e}")
+            messagebox.showerror("Import Error", f"Failed to import tax data:\n{str(e)}")
 
     def update_display(self):
         """Refresh the display (called from dashboard)"""
