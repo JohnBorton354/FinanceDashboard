@@ -245,7 +245,7 @@ class FinanceDashboard:
         self.budget_tab = BudgetTab(home_notebook, self.data_manager, self.refresh_all_tabs)
         self.spending_tab = SpendingTab(home_notebook, self.data_manager, self.refresh_all_tabs)
         #self.visualization_tab = VisualizationTab(home_notebook, self.data_manager, self.refresh_all_tabs)
-        self.analysis_tab = AnalysisTab(home_notebook, self.data_manager, self.refresh_all_tabs)
+        #self.analysis_tab = AnalysisTab(home_notebook, self.data_manager, self.refresh_all_tabs)
         self.asset_tab = AssetTab(home_notebook, self.data_manager, self.refresh_all_tabs)
 
         # Profile section tabs

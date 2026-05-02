@@ -25,7 +25,7 @@ class SpendingTab:
 
         # Selection state
         self.selected_category = None
-        self.selected_subcategory = None
+        self.selected_subcategories = set()  # Allow multiple subcategory selection
         self.current_df = pd.DataFrame()
 
         # Store wedge references for click handling
@@ -136,7 +136,7 @@ class SpendingTab:
     def _clear_selection(self):
         """Clear category and subcategory selection"""
         self.selected_category = None
-        self.selected_subcategory = None
+        self.selected_subcategories = set()
         self.selection_label.config(text="")
         self.update_display()
 
@@ -311,10 +311,10 @@ class SpendingTab:
             autotext.set_fontweight('bold')
             autotext.set_fontsize(9)
 
-        # Highlight selected subcategory
-        if self.selected_subcategory:
+        # Highlight selected subcategories
+        if self.selected_subcategories:
             for i, subcat in enumerate(main_subcategories.index):
-                if subcat == self.selected_subcategory:
+                if subcat in self.selected_subcategories:
                     wedges[i].set_edgecolor('#FFD700')
                     wedges[i].set_linewidth(3)
 
@@ -338,8 +338,10 @@ class SpendingTab:
         legend.get_title().set_color('wheat')
 
         title = f"Subcategories - {self.selected_category}\n${subcategory_total:,.2f}"
-        if self.selected_subcategory:
-            title += f"\n(Click to filter trend)"
+        if self.selected_subcategories:
+            title += f"\n({len(self.selected_subcategories)} selected)"
+        else:
+            title += "\n(Click to select)"
         self.ax_subcategory.set_title(title, fontsize=12, fontweight='bold', color='wheat', pad=10)
 
         # Store for click handling
@@ -359,14 +361,18 @@ class SpendingTab:
             return
 
         # Determine what to show based on selection
-        if self.selected_subcategory and self.selected_category:
-            # Show only selected subcategory
+        if self.selected_subcategories and self.selected_category:
+            # Show selected subcategories
             filtered = expenses[
                 (expenses["category"] == self.selected_category) &
-                (expenses["subcategory"] == self.selected_subcategory)
+                (expenses["subcategory"].isin(self.selected_subcategories))
             ]
-            title_prefix = f"{self.selected_category} > {self.selected_subcategory}"
-            self._plot_single_trend(filtered, title_prefix)
+            if len(self.selected_subcategories) == 1:
+                title_prefix = f"{self.selected_category} > {list(self.selected_subcategories)[0]}"
+                self._plot_single_trend(filtered, title_prefix)
+            else:
+                # Multiple subcategories - plot each separately
+                self._plot_selected_subcategories(filtered, expenses)
 
         elif self.selected_category:
             # Show all subcategories for selected category
@@ -390,29 +396,102 @@ class SpendingTab:
         total_days = (data['date'].max() - data['date'].min()).days
         window_days = min(30, max(7, total_days // 10)) if total_days > 0 else 7
 
-        # Create daily sum and rolling average
+        # Create daily sum and rolling average, then convert to monthly rate
         data = data.set_index('date')
         daily_sum = data['amount'].resample('D').sum().fillna(0)
         rolling_avg = daily_sum.rolling(window=window_days, min_periods=1, center=True).mean()
+        # Convert daily average to monthly average (multiply by 30)
+        monthly_avg = rolling_avg * 30
 
         # Plot
-        mask = rolling_avg > 0
+        mask = monthly_avg > 0
         if mask.sum() > 0:
             self.ax_trend.fill_between(
-                rolling_avg.index[mask],
-                rolling_avg[mask],
+                monthly_avg.index[mask],
+                monthly_avg[mask],
                 alpha=0.3,
                 color='#FF6B6B'
             )
             self.ax_trend.plot(
-                rolling_avg.index[mask],
-                rolling_avg[mask],
+                monthly_avg.index[mask],
+                monthly_avg[mask],
                 linewidth=2.5,
                 color='#FF6B6B',
                 alpha=0.9
             )
 
+            # Add horizontal line for overall average
+            avg_monthly = monthly_avg[mask].mean()
+            self.ax_trend.axhline(
+                y=avg_monthly,
+                color='#FFD700',
+                linestyle='--',
+                linewidth=2,
+                alpha=0.8,
+                label=f'Avg: ${avg_monthly:,.0f}/mo'
+            )
+            # Add text label on the right side
+            self.ax_trend.text(
+                monthly_avg.index[mask][-1],
+                avg_monthly,
+                f'  ${avg_monthly:,.0f}/mo',
+                color='#FFD700',
+                fontsize=10,
+                fontweight='bold',
+                va='center'
+            )
+
         self._style_trend_chart(f"Spending Trend (Rolling {window_days}-Day Avg) - {title_prefix}")
+
+    def _plot_selected_subcategories(self, filtered_data, all_expenses):
+        """Plot trends for multiple selected subcategories"""
+        if filtered_data.empty:
+            self.ax_trend.text(0.5, 0.5, "No data for selection",
+                              ha="center", va="center", fontsize=11, color='wheat')
+            return
+
+        filtered_data = filtered_data.sort_values('date').copy()
+
+        # Calculate rolling window
+        total_days = (filtered_data['date'].max() - filtered_data['date'].min()).days
+        window_days = min(30, max(7, total_days // 10)) if total_days > 0 else 7
+
+        # Plot each selected subcategory
+        colors = plt.cm.tab10(np.linspace(0, 1, len(self.selected_subcategories)))
+
+        for i, subcategory in enumerate(self.selected_subcategories):
+            subcategory_data = filtered_data[filtered_data['subcategory'] == subcategory].copy()
+
+            if subcategory_data.empty:
+                continue
+
+            subcategory_data = subcategory_data.set_index('date')
+            daily_sum = subcategory_data['amount'].resample('D').sum().fillna(0)
+            rolling_avg = daily_sum.rolling(window=window_days, min_periods=1, center=True).mean()
+            monthly_avg = rolling_avg * 30
+
+            mask = monthly_avg > 0
+            if mask.sum() > 0:
+                self.ax_trend.plot(
+                    monthly_avg.index[mask],
+                    monthly_avg[mask],
+                    linewidth=2.5,
+                    label=subcategory,
+                    color=colors[i],
+                    alpha=0.9
+                )
+
+        self._style_trend_chart(f"Spending Trends (Rolling {window_days}-Day Avg) - {self.selected_category}")
+
+        # Add legend
+        legend = self.ax_trend.legend(
+            loc='upper left',
+            fontsize=9,
+            framealpha=0.9,
+            bbox_to_anchor=(1, 0, 0.5, 1)
+        )
+        for text in legend.get_texts():
+            text.set_color('wheat')
 
     def _plot_subcategory_trends(self, category_expenses):
         """Plot trends for all subcategories in selected category"""
@@ -445,16 +524,19 @@ class SpendingTab:
             subcategory_data = subcategory_data.set_index('date')
             daily_sum = subcategory_data['amount'].resample('D').sum().fillna(0)
             rolling_avg = daily_sum.rolling(window=window_days, min_periods=1, center=True).mean()
+            # Convert daily average to monthly average
+            monthly_avg = rolling_avg * 30
 
-            mask = rolling_avg > 0
+            mask = monthly_avg > 0
             if mask.sum() > 0:
-                # Highlight selected subcategory
-                alpha = 0.9 if subcategory == self.selected_subcategory else 0.7
-                linewidth = 3.5 if subcategory == self.selected_subcategory else 2.0
+                # Highlight selected subcategories
+                is_selected = subcategory in self.selected_subcategories
+                alpha = 0.9 if is_selected else 0.7
+                linewidth = 3.5 if is_selected else 2.0
 
                 self.ax_trend.plot(
-                    rolling_avg.index[mask],
-                    rolling_avg[mask],
+                    monthly_avg.index[mask],
+                    monthly_avg[mask],
                     linewidth=linewidth,
                     label=subcategory,
                     color=colors[i],
@@ -502,12 +584,14 @@ class SpendingTab:
             cat_data = cat_data.set_index('date')
             daily_sum = cat_data['amount'].resample('D').sum().fillna(0)
             rolling_avg = daily_sum.rolling(window=window_days, min_periods=1, center=True).mean()
+            # Convert daily average to monthly average
+            monthly_avg = rolling_avg * 30
 
-            mask = rolling_avg > 0
+            mask = monthly_avg > 0
             if mask.sum() > 0:
                 self.ax_trend.plot(
-                    rolling_avg.index[mask],
-                    rolling_avg[mask],
+                    monthly_avg.index[mask],
+                    monthly_avg[mask],
                     linewidth=2.0,
                     label=category,
                     color=colors[i],
@@ -530,7 +614,7 @@ class SpendingTab:
         """Apply consistent styling to trend chart"""
         self.ax_trend.set_title(title, fontsize=12, fontweight='bold', color='wheat', pad=10)
         self.ax_trend.set_xlabel("Date", fontsize=10, color='wheat')
-        self.ax_trend.set_ylabel("Daily Average ($)", fontsize=10, color='wheat')
+        self.ax_trend.set_ylabel("Monthly Average ($)", fontsize=10, color='wheat')
         self.ax_trend.tick_params(colors='white', labelsize=9)
         self.ax_trend.grid(True, alpha=0.3, linestyle='--', color='gray')
 
@@ -558,10 +642,10 @@ class SpendingTab:
                     # Toggle or select category
                     if self.selected_category == clicked_category:
                         # Clicking same category clears subcategory selection
-                        self.selected_subcategory = None
+                        self.selected_subcategories = set()
                     else:
                         self.selected_category = clicked_category
-                        self.selected_subcategory = None
+                        self.selected_subcategories = set()
 
                     self._update_selection_label()
                     self.update_display()
@@ -578,11 +662,11 @@ class SpendingTab:
                     if "Other" in clicked_subcategory:
                         return
 
-                    # Toggle subcategory selection
-                    if self.selected_subcategory == clicked_subcategory:
-                        self.selected_subcategory = None
+                    # Toggle subcategory in/out of selection set
+                    if clicked_subcategory in self.selected_subcategories:
+                        self.selected_subcategories.remove(clicked_subcategory)
                     else:
-                        self.selected_subcategory = clicked_subcategory
+                        self.selected_subcategories.add(clicked_subcategory)
 
                     self._update_selection_label()
                     self.update_display()
@@ -590,9 +674,13 @@ class SpendingTab:
 
     def _update_selection_label(self):
         """Update the selection indicator label"""
-        if self.selected_subcategory:
+        if self.selected_subcategories:
+            subcats = ", ".join(sorted(self.selected_subcategories))
+            # Truncate if too long
+            if len(subcats) > 40:
+                subcats = subcats[:37] + "..."
             self.selection_label.config(
-                text=f"Selected: {self.selected_category} > {self.selected_subcategory}"
+                text=f"Selected: {self.selected_category} > {subcats}"
             )
         elif self.selected_category:
             self.selection_label.config(text=f"Selected: {self.selected_category}")
