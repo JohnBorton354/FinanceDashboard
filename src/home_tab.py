@@ -79,14 +79,14 @@ class HomeTab:
                       command=self._on_quick_range_selected).pack(side=tk.LEFT, padx=(0, 15))
 
         ttk.Label(ctrl_frame, text="Date From:").pack(side=tk.LEFT, padx=(0, 5))
-        self.filter_date_start = DateEntry(ctrl_frame, width=12)
+        self.filter_date_start = DateEntry(ctrl_frame, width=12, dateformat='%Y-%m-%d')
         self.filter_date_start.pack(side=tk.LEFT, padx=(0, 10))
         self.filter_date_start.bind('<<DateEntrySelected>>', lambda e: self.update_dashboard())
         # Clear the entry after widget is fully initialized
         self.filter_date_start.after(100, lambda: self._clear_date_entry(self.filter_date_start))
 
         ttk.Label(ctrl_frame, text="Date To:").pack(side=tk.LEFT, padx=(0, 5))
-        self.filter_date_end = DateEntry(ctrl_frame, width=12)
+        self.filter_date_end = DateEntry(ctrl_frame, width=12, dateformat='%Y-%m-%d')
         self.filter_date_end.pack(side=tk.LEFT, padx=(0, 15))
         self.filter_date_end.bind('<<DateEntrySelected>>', lambda e: self.update_dashboard())
         # Clear the entry after widget is fully initialized
@@ -1361,6 +1361,28 @@ class HomeTab:
 
             display_df = display_df.sort_values('date').drop_duplicates(subset=['date'], keep='last')
 
+            # Always extend chart to today's date with current net worth for continuity
+            today = pd.Timestamp.now().normalize()
+            if not display_df.empty and not full_df.empty:
+                last_data_date = display_df['date'].max()
+                # Get the actual current net worth (the final cumulative value from all data)
+                current_row = full_df.iloc[-1]
+
+                # If we have a filter end date that's not today, or no filter, extend to today
+                if last_data_date < today:
+                    today_row = pd.DataFrame([{
+                        'date': today,
+                        'investment': 0, 'savings': 0, 'possession': 0, 'loan': 0,
+                        'cum_investment': current_row['cum_investment'],
+                        'cum_savings': current_row['cum_savings'],
+                        'cum_possession': current_row['cum_possession'],
+                        'cum_loan': current_row['cum_loan'],
+                        'cumulative_assets': current_row['cumulative_assets'],
+                        'cumulative_liabilities': current_row['cumulative_liabilities'],
+                        'net_worth': current_row['net_worth']
+                    }])
+                    display_df = pd.concat([display_df, today_row]).sort_values('date').drop_duplicates(subset=['date'], keep='last')
+
             if display_df.empty:
                 # If still empty but we have data, show interpolated value
                 if filter_start_date is not None and not full_df.empty:
@@ -1632,6 +1654,20 @@ class HomeTab:
                 # Update annotation - position at cursor location
                 self.tooltip_annot.xy = (event.xdata, event.ydata)
                 self.tooltip_annot.set_text(tooltip_text)
+
+                # Adjust tooltip offset to prevent floating off screen on the right
+                # Get figure dimensions and cursor position in pixels
+                fig_width = self.fig.get_figwidth() * self.fig.dpi
+                x_frac = event.x / fig_width if fig_width > 0 else 0
+
+                # If cursor is in the right 30% of the chart, position tooltip to the left
+                if x_frac > 0.7:
+                    self.tooltip_annot.set_anncoords("offset points")
+                    self.tooltip_annot.xyann = (-150, 10)  # Offset to the left
+                else:
+                    self.tooltip_annot.set_anncoords("offset points")
+                    self.tooltip_annot.xyann = (10, 10)  # Default offset to the right
+
                 self.tooltip_annot.set_visible(True)
             else:
                 self.tooltip_annot.set_visible(False)

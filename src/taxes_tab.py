@@ -4,7 +4,8 @@ Standalone tax calculator with user-entered income, deductions, and tax factors.
 """
 
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import messagebox, filedialog
+import ttkbootstrap as ttk
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import json
@@ -15,57 +16,252 @@ from typing import Callable, Dict, List, Optional
 from Logger import Logger
 
 
-# 2024 Federal Tax Brackets
-FEDERAL_TAX_BRACKETS = {
-    "Single": [
-        (11600, 0.10),
-        (47150, 0.12),
-        (100525, 0.22),
-        (191950, 0.24),
-        (243725, 0.32),
-        (609350, 0.35),
-        (float('inf'), 0.37)
-    ],
-    "Married Filing Jointly": [
-        (23200, 0.10),
-        (94300, 0.12),
-        (201050, 0.22),
-        (383900, 0.24),
-        (487450, 0.32),
-        (731200, 0.35),
-        (float('inf'), 0.37)
-    ],
-    "Married Filing Separately": [
-        (11600, 0.10),
-        (47150, 0.12),
-        (100525, 0.22),
-        (191950, 0.24),
-        (243725, 0.32),
-        (365600, 0.35),
-        (float('inf'), 0.37)
-    ],
-    "Head of Household": [
-        (16550, 0.10),
-        (63100, 0.12),
-        (100500, 0.22),
-        (191950, 0.24),
-        (243700, 0.32),
-        (609350, 0.35),
-        (float('inf'), 0.37)
-    ]
+# Federal Tax Brackets by Year (2017-2027)
+# Format: {year: {filing_status: [(bracket_limit, rate), ...]}}
+FEDERAL_TAX_BRACKETS_BY_YEAR = {
+    # 2017 - Pre-TCJA brackets
+    2017: {
+        "Single": [
+            (9325, 0.10), (37950, 0.15), (91900, 0.25), (191650, 0.28),
+            (416700, 0.33), (418400, 0.35), (float('inf'), 0.396)
+        ],
+        "Married Filing Jointly": [
+            (18650, 0.10), (75900, 0.15), (153100, 0.25), (233350, 0.28),
+            (416700, 0.33), (470700, 0.35), (float('inf'), 0.396)
+        ],
+        "Married Filing Separately": [
+            (9325, 0.10), (37950, 0.15), (76550, 0.25), (116675, 0.28),
+            (208350, 0.33), (235350, 0.35), (float('inf'), 0.396)
+        ],
+        "Head of Household": [
+            (13350, 0.10), (50800, 0.15), (131200, 0.25), (212500, 0.28),
+            (416700, 0.33), (444550, 0.35), (float('inf'), 0.396)
+        ]
+    },
+    # 2018 - First year of TCJA
+    2018: {
+        "Single": [
+            (9525, 0.10), (38700, 0.12), (82500, 0.22), (157500, 0.24),
+            (200000, 0.32), (500000, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Jointly": [
+            (19050, 0.10), (77400, 0.12), (165000, 0.22), (315000, 0.24),
+            (400000, 0.32), (600000, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Separately": [
+            (9525, 0.10), (38700, 0.12), (82500, 0.22), (157500, 0.24),
+            (200000, 0.32), (300000, 0.35), (float('inf'), 0.37)
+        ],
+        "Head of Household": [
+            (13600, 0.10), (51800, 0.12), (82500, 0.22), (157500, 0.24),
+            (200000, 0.32), (500000, 0.35), (float('inf'), 0.37)
+        ]
+    },
+    # 2019
+    2019: {
+        "Single": [
+            (9700, 0.10), (39475, 0.12), (84200, 0.22), (160725, 0.24),
+            (204100, 0.32), (510300, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Jointly": [
+            (19400, 0.10), (78950, 0.12), (168400, 0.22), (321450, 0.24),
+            (408200, 0.32), (612350, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Separately": [
+            (9700, 0.10), (39475, 0.12), (84200, 0.22), (160725, 0.24),
+            (204100, 0.32), (306175, 0.35), (float('inf'), 0.37)
+        ],
+        "Head of Household": [
+            (13850, 0.10), (52850, 0.12), (84200, 0.22), (160700, 0.24),
+            (204100, 0.32), (510300, 0.35), (float('inf'), 0.37)
+        ]
+    },
+    # 2020
+    2020: {
+        "Single": [
+            (9875, 0.10), (40125, 0.12), (85525, 0.22), (163300, 0.24),
+            (207350, 0.32), (518400, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Jointly": [
+            (19750, 0.10), (80250, 0.12), (171050, 0.22), (326600, 0.24),
+            (414700, 0.32), (622050, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Separately": [
+            (9875, 0.10), (40125, 0.12), (85525, 0.22), (163300, 0.24),
+            (207350, 0.32), (311025, 0.35), (float('inf'), 0.37)
+        ],
+        "Head of Household": [
+            (14100, 0.10), (53700, 0.12), (85500, 0.22), (163300, 0.24),
+            (207350, 0.32), (518400, 0.35), (float('inf'), 0.37)
+        ]
+    },
+    # 2021
+    2021: {
+        "Single": [
+            (9950, 0.10), (40525, 0.12), (86375, 0.22), (164925, 0.24),
+            (209425, 0.32), (523600, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Jointly": [
+            (19900, 0.10), (81050, 0.12), (172750, 0.22), (329850, 0.24),
+            (418850, 0.32), (628300, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Separately": [
+            (9950, 0.10), (40525, 0.12), (86375, 0.22), (164925, 0.24),
+            (209425, 0.32), (314150, 0.35), (float('inf'), 0.37)
+        ],
+        "Head of Household": [
+            (14200, 0.10), (54200, 0.12), (86350, 0.22), (164900, 0.24),
+            (209400, 0.32), (523600, 0.35), (float('inf'), 0.37)
+        ]
+    },
+    # 2022
+    2022: {
+        "Single": [
+            (10275, 0.10), (41775, 0.12), (89075, 0.22), (170050, 0.24),
+            (215950, 0.32), (539900, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Jointly": [
+            (20550, 0.10), (83550, 0.12), (178150, 0.22), (340100, 0.24),
+            (431900, 0.32), (647850, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Separately": [
+            (10275, 0.10), (41775, 0.12), (89075, 0.22), (170050, 0.24),
+            (215950, 0.32), (323925, 0.35), (float('inf'), 0.37)
+        ],
+        "Head of Household": [
+            (14650, 0.10), (55900, 0.12), (89050, 0.22), (170050, 0.24),
+            (215950, 0.32), (539900, 0.35), (float('inf'), 0.37)
+        ]
+    },
+    # 2023
+    2023: {
+        "Single": [
+            (11000, 0.10), (44725, 0.12), (95375, 0.22), (182100, 0.24),
+            (231250, 0.32), (578125, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Jointly": [
+            (22000, 0.10), (89450, 0.12), (190750, 0.22), (364200, 0.24),
+            (462500, 0.32), (693750, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Separately": [
+            (11000, 0.10), (44725, 0.12), (95375, 0.22), (182100, 0.24),
+            (231250, 0.32), (346875, 0.35), (float('inf'), 0.37)
+        ],
+        "Head of Household": [
+            (15700, 0.10), (59850, 0.12), (95350, 0.22), (182100, 0.24),
+            (231250, 0.32), (578100, 0.35), (float('inf'), 0.37)
+        ]
+    },
+    # 2024
+    2024: {
+        "Single": [
+            (11600, 0.10), (47150, 0.12), (100525, 0.22), (191950, 0.24),
+            (243725, 0.32), (609350, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Jointly": [
+            (23200, 0.10), (94300, 0.12), (201050, 0.22), (383900, 0.24),
+            (487450, 0.32), (731200, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Separately": [
+            (11600, 0.10), (47150, 0.12), (100525, 0.22), (191950, 0.24),
+            (243725, 0.32), (365600, 0.35), (float('inf'), 0.37)
+        ],
+        "Head of Household": [
+            (16550, 0.10), (63100, 0.12), (100500, 0.22), (191950, 0.24),
+            (243700, 0.32), (609350, 0.35), (float('inf'), 0.37)
+        ]
+    },
+    # 2025
+    2025: {
+        "Single": [
+            (11925, 0.10), (48475, 0.12), (103350, 0.22), (197300, 0.24),
+            (250525, 0.32), (626350, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Jointly": [
+            (23850, 0.10), (96950, 0.12), (206700, 0.22), (394600, 0.24),
+            (501050, 0.32), (751600, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Separately": [
+            (11925, 0.10), (48475, 0.12), (103350, 0.22), (197300, 0.24),
+            (250525, 0.32), (375800, 0.35), (float('inf'), 0.37)
+        ],
+        "Head of Household": [
+            (17000, 0.10), (64850, 0.12), (103350, 0.22), (197300, 0.24),
+            (250500, 0.32), (626350, 0.35), (float('inf'), 0.37)
+        ]
+    },
+    # 2026 (projected - assuming TCJA extension with inflation adjustments)
+    2026: {
+        "Single": [
+            (12250, 0.10), (49800, 0.12), (106200, 0.22), (202700, 0.24),
+            (257400, 0.32), (643500, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Jointly": [
+            (24500, 0.10), (99600, 0.12), (212400, 0.22), (405400, 0.24),
+            (514800, 0.32), (772200, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Separately": [
+            (12250, 0.10), (49800, 0.12), (106200, 0.22), (202700, 0.24),
+            (257400, 0.32), (386100, 0.35), (float('inf'), 0.37)
+        ],
+        "Head of Household": [
+            (17450, 0.10), (66650, 0.12), (106200, 0.22), (202700, 0.24),
+            (257400, 0.32), (643500, 0.35), (float('inf'), 0.37)
+        ]
+    },
+    # 2027 (projected - assuming TCJA extension with inflation adjustments)
+    2027: {
+        "Single": [
+            (12600, 0.10), (51175, 0.12), (109150, 0.22), (208350, 0.24),
+            (264550, 0.32), (661350, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Jointly": [
+            (25200, 0.10), (102350, 0.12), (218300, 0.22), (416700, 0.24),
+            (529100, 0.32), (793700, 0.35), (float('inf'), 0.37)
+        ],
+        "Married Filing Separately": [
+            (12600, 0.10), (51175, 0.12), (109150, 0.22), (208350, 0.24),
+            (264550, 0.32), (396850, 0.35), (float('inf'), 0.37)
+        ],
+        "Head of Household": [
+            (17950, 0.10), (68500, 0.12), (109150, 0.22), (208350, 0.24),
+            (264550, 0.32), (661350, 0.35), (float('inf'), 0.37)
+        ]
+    }
 }
 
-# 2024 Standard Deductions
-STANDARD_DEDUCTIONS = {
-    "Single": 14600,
-    "Married Filing Jointly": 29200,
-    "Married Filing Separately": 14600,
-    "Head of Household": 21900
+# Standard Deductions by Year (2017-2027)
+STANDARD_DEDUCTIONS_BY_YEAR = {
+    2017: {"Single": 6350, "Married Filing Jointly": 12700, "Married Filing Separately": 6350, "Head of Household": 9350},
+    2018: {"Single": 12000, "Married Filing Jointly": 24000, "Married Filing Separately": 12000, "Head of Household": 18000},
+    2019: {"Single": 12200, "Married Filing Jointly": 24400, "Married Filing Separately": 12200, "Head of Household": 18350},
+    2020: {"Single": 12400, "Married Filing Jointly": 24800, "Married Filing Separately": 12400, "Head of Household": 18650},
+    2021: {"Single": 12550, "Married Filing Jointly": 25100, "Married Filing Separately": 12550, "Head of Household": 18800},
+    2022: {"Single": 12950, "Married Filing Jointly": 25900, "Married Filing Separately": 12950, "Head of Household": 19400},
+    2023: {"Single": 13850, "Married Filing Jointly": 27700, "Married Filing Separately": 13850, "Head of Household": 20800},
+    2024: {"Single": 14600, "Married Filing Jointly": 29200, "Married Filing Separately": 14600, "Head of Household": 21900},
+    2025: {"Single": 15000, "Married Filing Jointly": 30000, "Married Filing Separately": 15000, "Head of Household": 22500},
+    2026: {"Single": 15400, "Married Filing Jointly": 30800, "Married Filing Separately": 15400, "Head of Household": 23100},
+    2027: {"Single": 15850, "Married Filing Jointly": 31700, "Married Filing Separately": 15850, "Head of Household": 23750}
 }
 
-# Social Security and Medicare rates (2024)
+# Social Security Wage Base by Year (2017-2027)
+SOCIAL_SECURITY_WAGE_BASE_BY_YEAR = {
+    2017: 127200,
+    2018: 128400,
+    2019: 132900,
+    2020: 137700,
+    2021: 142800,
+    2022: 147000,
+    2023: 160200,
+    2024: 168600,
+    2025: 176100,
+    2026: 183900,  # Projected
+    2027: 192000   # Projected
+}
+
+# Social Security and Medicare rates (constant)
 SOCIAL_SECURITY_RATE = 0.062
-SOCIAL_SECURITY_WAGE_BASE = 168600
 MEDICARE_RATE = 0.0145
 MEDICARE_ADDITIONAL_RATE = 0.009
 MEDICARE_ADDITIONAL_THRESHOLD = {
@@ -75,14 +271,47 @@ MEDICARE_ADDITIONAL_THRESHOLD = {
     "Head of Household": 200000
 }
 
-# Child Tax Credit (2024)
-CHILD_TAX_CREDIT = 2000
+# Child Tax Credit by Year
+CHILD_TAX_CREDIT_BY_YEAR = {
+    2017: 1000,  # Pre-TCJA
+    2018: 2000,  # TCJA increased it
+    2019: 2000,
+    2020: 2000,
+    2021: 3000,  # Temporarily increased (3600 for under 6)
+    2022: 2000,
+    2023: 2000,
+    2024: 2000,
+    2025: 2000,
+    2026: 2000,  # Projected
+    2027: 2000   # Projected
+}
+
 CHILD_TAX_CREDIT_PHASE_OUT = {
     "Single": 200000,
     "Married Filing Jointly": 400000,
     "Married Filing Separately": 200000,
     "Head of Household": 200000
 }
+
+# Helper functions to get year-specific values
+def get_federal_brackets(year: int, filing_status: str) -> list:
+    """Get federal tax brackets for a specific year and filing status."""
+    # Default to 2024 if year not found
+    year_data = FEDERAL_TAX_BRACKETS_BY_YEAR.get(year, FEDERAL_TAX_BRACKETS_BY_YEAR[2024])
+    return year_data.get(filing_status, year_data["Single"])
+
+def get_standard_deduction(year: int, filing_status: str) -> float:
+    """Get standard deduction for a specific year and filing status."""
+    year_data = STANDARD_DEDUCTIONS_BY_YEAR.get(year, STANDARD_DEDUCTIONS_BY_YEAR[2024])
+    return year_data.get(filing_status, year_data["Single"])
+
+def get_ss_wage_base(year: int) -> float:
+    """Get Social Security wage base for a specific year."""
+    return SOCIAL_SECURITY_WAGE_BASE_BY_YEAR.get(year, SOCIAL_SECURITY_WAGE_BASE_BY_YEAR[2024])
+
+def get_child_tax_credit(year: int) -> float:
+    """Get Child Tax Credit amount for a specific year."""
+    return CHILD_TAX_CREDIT_BY_YEAR.get(year, 2000)
 
 # State tax rates (simplified)
 STATE_TAX_RATES = {
@@ -178,7 +407,7 @@ class TaxesTab:
     def _create_layout(self):
         """Create the main layout"""
         # Main horizontal pane
-        main_paned = ttk.PanedWindow(self.frame, orient="horizontal")
+        main_paned = ttk.Panedwindow(self.frame, orient="horizontal")
         main_paned.pack(fill="both", expand=True, padx=5, pady=5)
 
         # Left panel - Input form (larger weight for more space)
@@ -209,6 +438,8 @@ class TaxesTab:
         self.year_var = tk.StringVar(value=str(current_year))
         year_entry = ttk.Entry(year_frame, textvariable=self.year_var, width=8)
         year_entry.grid(row=0, column=1, sticky='w', padx=5, pady=5)
+        year_entry.bind("<FocusOut>", lambda _: self._toggle_deduction_fields())
+        year_entry.bind("<Return>", lambda _: self._toggle_deduction_fields())
 
         btn_frame = ttk.Frame(year_frame)
         btn_frame.grid(row=0, column=2, padx=10)
@@ -238,11 +469,12 @@ class TaxesTab:
         filing_combo = ttk.Combobox(
             status_frame,
             textvariable=self.filing_status_var,
-            values=list(FEDERAL_TAX_BRACKETS.keys()),
+            values=["Single", "Married Filing Jointly", "Married Filing Separately", "Head of Household"],
             state="readonly",
             width=25
         )
         filing_combo.grid(row=0, column=1, sticky='w', padx=5, pady=3)
+        filing_combo.bind("<<ComboboxSelected>>", lambda e: self._toggle_deduction_fields())
 
         ttk.Label(status_frame, text="State:").grid(row=1, column=0, sticky='w', padx=5, pady=3)
         self.state_var = tk.StringVar(value="")
@@ -426,8 +658,12 @@ class TaxesTab:
         else:
             self.itemized_frame.grid_remove()
             filing = self.filing_status_var.get()
-            std = STANDARD_DEDUCTIONS.get(filing, 14600)
-            self.standard_label.config(text=f"Standard: ${std:,} ({filing})")
+            try:
+                year = int(self.year_var.get())
+            except (ValueError, AttributeError):
+                year = datetime.now().year
+            std = get_standard_deduction(year, filing)
+            self.standard_label.config(text=f"Standard: ${std:,} ({filing}, {year})")
 
     def _load_year_data(self, event=None):
         """Load saved data for the selected year in the tree, or the entered year"""
@@ -546,9 +782,9 @@ class TaxesTab:
         self._save_tax_data()
         self._calculate_all_taxes()
 
-    def _calculate_federal_tax(self, taxable_income: float, filing_status: str) -> float:
-        """Calculate federal income tax"""
-        brackets = FEDERAL_TAX_BRACKETS.get(filing_status, FEDERAL_TAX_BRACKETS["Single"])
+    def _calculate_federal_tax(self, taxable_income: float, filing_status: str, year: int) -> float:
+        """Calculate federal income tax using year-specific brackets"""
+        brackets = get_federal_brackets(year, filing_status)
 
         tax = 0
         prev_bracket = 0
@@ -586,10 +822,11 @@ class TaxesTab:
 
         return max(0, tax)
 
-    def _calculate_fica(self, gross_income: float, filing_status: str) -> tuple:
-        """Calculate Social Security and Medicare taxes"""
-        # Social Security
-        ss_taxable = min(gross_income, SOCIAL_SECURITY_WAGE_BASE)
+    def _calculate_fica(self, gross_income: float, filing_status: str, year: int) -> tuple:
+        """Calculate Social Security and Medicare taxes using year-specific wage base"""
+        # Social Security (use year-specific wage base)
+        ss_wage_base = get_ss_wage_base(year)
+        ss_taxable = min(gross_income, ss_wage_base)
         social_security = ss_taxable * SOCIAL_SECURITY_RATE
 
         # Medicare
@@ -600,12 +837,13 @@ class TaxesTab:
 
         return social_security, medicare
 
-    def _calculate_child_tax_credit(self, agi: float, dependents: int, filing_status: str) -> float:
-        """Calculate Child Tax Credit"""
+    def _calculate_child_tax_credit(self, agi: float, dependents: int, filing_status: str, year: int) -> float:
+        """Calculate Child Tax Credit using year-specific amount"""
         if dependents <= 0:
             return 0
 
-        credit = dependents * CHILD_TAX_CREDIT
+        credit_per_child = get_child_tax_credit(year)
+        credit = dependents * credit_per_child
         phase_out_threshold = CHILD_TAX_CREDIT_PHASE_OUT.get(filing_status, 200000)
 
         if agi > phase_out_threshold:
@@ -615,8 +853,8 @@ class TaxesTab:
 
         return credit
 
-    def _calculate_taxes_for_year(self, data: dict) -> dict:
-        """Calculate all taxes for a year's data"""
+    def _calculate_taxes_for_year(self, data: dict, year: int) -> dict:
+        """Calculate all taxes for a year's data using year-specific tax brackets and deductions"""
         gross_income = data['salary'] + data['other_income']
         filing_status = data['filing_status']
         state = data['state']
@@ -645,19 +883,20 @@ class TaxesTab:
                 data['other_itemized']
             )
         else:
-            deduction = STANDARD_DEDUCTIONS.get(filing_status, 14600)
+            # Use year-specific standard deduction
+            deduction = get_standard_deduction(year, filing_status)
 
         # Taxable income
         taxable_income = max(0, agi - deduction)
 
-        # Calculate taxes
-        federal_tax = self._calculate_federal_tax(taxable_income, filing_status)
+        # Calculate taxes using year-specific brackets and rates
+        federal_tax = self._calculate_federal_tax(taxable_income, filing_status, year)
         state_tax = self._calculate_state_tax(taxable_income, state)
-        social_security, medicare = self._calculate_fica(gross_income, filing_status)
+        social_security, medicare = self._calculate_fica(gross_income, filing_status, year)
         fica = social_security + medicare
 
-        # Tax credits
-        child_credit = self._calculate_child_tax_credit(agi, dependents, filing_status)
+        # Tax credits (using year-specific child tax credit)
+        child_credit = self._calculate_child_tax_credit(agi, dependents, filing_status, year)
         total_credits = child_credit + data['other_credits']
 
         # Federal tax after credits (can't go below 0)
@@ -697,7 +936,7 @@ class TaxesTab:
         # Calculate and display for each year
         for year in sorted(self.tax_entries.keys(), reverse=True):
             data = self.tax_entries[year]
-            result = self._calculate_taxes_for_year(data)
+            result = self._calculate_taxes_for_year(data, year)
 
             self.tax_tree.insert('', 'end', values=(
                 year,
@@ -735,7 +974,7 @@ class TaxesTab:
             return
 
         data = self.tax_entries[year]
-        result = self._calculate_taxes_for_year(data)
+        result = self._calculate_taxes_for_year(data, year)
 
         # Update summary
         self.summary_labels['gross'].config(text=f"${result['gross_income']:,.0f}", foreground='#4cc9f0')

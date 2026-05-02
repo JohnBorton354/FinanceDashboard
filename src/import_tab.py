@@ -631,16 +631,47 @@ class ImportTab:
                     parsed_date = date_parser.parse_date(tx.get('date', ''))
                     amount = float(tx.get('amount', 0))
                     if amount > 0:
+                        tx_type = tx.get('type', '')
+                        category = tx.get('category', '').strip()
+                        subcategory = tx.get('subcategory', '').strip()
+
+                        # Check if category or subcategory are missing
+                        needs_review = False
+                        status = 'Auto Identified'
+                        tag = 'identified'
+
+                        if not category or category == '???':
+                            needs_review = True
+                            category = '???' if not category else category
+
+                        if not subcategory or subcategory == '???':
+                            needs_review = True
+                            subcategory = '???' if not subcategory else subcategory
+
+                        # Also validate category/subcategory are valid for the type
+                        if not needs_review:
+                            validation_result = self.validateCategorySubcategory(tx_type, category, subcategory)
+                            if validation_result is not None:
+                                needs_review = True
+                                if validation_result == "Category":
+                                    category = '???'
+                                elif validation_result == "Subcategory":
+                                    subcategory = '???'
+
+                        if needs_review:
+                            status = 'Needs Review'
+                            tag = 'unidentified'
+
                         row = {
                             'date': parsed_date,
-                            'type': tx.get('type', ''),
-                            'category': tx.get('category', ''),
-                            'subcategory': tx.get('subcategory', ''),
+                            'type': tx_type,
+                            'category': category,
+                            'subcategory': subcategory,
                             'amount': str(amount),
                             'description': tx.get('description', ''),
-                            'status': 'OK',
-                            'tag': 'identified',
-                            'needs_review': False
+                            'status': status,
+                            'tag': tag,
+                            'needs_review': needs_review
                         }
                         self.csv_preview_data.append(row)
                 except Exception as e:
@@ -649,17 +680,25 @@ class ImportTab:
         # Update tree display
         self._refresh_preview_display()
 
-        # Count assets for status
+        # Update unidentified rows list
+        self.unidentified_rows = [row for row in self.csv_preview_data if row['needs_review']]
+
+        # Count assets and review items for status
         inv_count = len(sections.get('INVESTMENTS', []))
         sav_count = len(sections.get('SAVINGS_ACCOUNTS', []))
         loan_count = len(sections.get('LOANS', []))
         poss_count = len(sections.get('POSSESSIONS', []))
         tx_count = len(self.csv_preview_data)
+        review_count = len(self.unidentified_rows)
 
-        self.import_status_var.set(
+        status_msg = (
             f"Backup Preview: {inv_count} investments, {sav_count} savings, "
             f"{loan_count} loans, {poss_count} possessions, {tx_count} transactions"
         )
+        if review_count > 0:
+            status_msg += f" | {review_count} need review"
+
+        self.import_status_var.set(status_msg)
 
     def _import_backup_file(self, filepath):
         """Import a full backup file"""

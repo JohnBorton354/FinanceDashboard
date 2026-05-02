@@ -20,14 +20,16 @@ from constants import *
 
 class InputTab:
     """Handles transaction input interface"""
-    
-    def __init__(self, parent_notebook, data_manager, refresh_callback: Callable):
+
+    def __init__(self, parent_notebook, data_manager, refresh_callback: Callable,
+                 refresh_other_tabs_callback: Callable = None):
         self.logger = Logger.get_instance()
         self.logger.debug("Entered")
 
         self.parent_notebook = parent_notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
+        self.refresh_other_tabs_callback = refresh_other_tabs_callback or refresh_callback
 
         
         # Create the tab frame
@@ -101,7 +103,7 @@ class InputTab:
 
         # Date
         ttk.Label(form_frame, text="Date:").grid(row=0, column=0, sticky='w', pady=2)
-        self.date_entry = DateEntry(form_frame, width=12)
+        self.date_entry = DateEntry(form_frame, width=12, dateformat='%Y-%m-%d')
         self.date_entry.grid(row=0, column=1, sticky='w', padx=5)
 
         # Type
@@ -151,13 +153,13 @@ class InputTab:
 
         # Date range filter with calendar selectors
         ttk.Label(filter_frame, text="Date From:").grid(row=0, column=0, sticky='w', pady=2)
-        self.filter_date_start = DateEntry(filter_frame, width=12)
+        self.filter_date_start = DateEntry(filter_frame, width=12, dateformat='%Y-%m-%d')
         self.filter_date_start.grid(row=0, column=1, sticky='w', padx=5)
         self.filter_date_start.bind('<<DateEntrySelected>>', lambda e: self.apply_filters())
         self.filter_date_start.bind('<KeyRelease>', lambda e: self.apply_filters())
 
         ttk.Label(filter_frame, text="Date To:").grid(row=0, column=2, sticky='w', pady=2, padx=(10, 0))
-        self.filter_date_end = DateEntry(filter_frame, width=12)
+        self.filter_date_end = DateEntry(filter_frame, width=12, dateformat='%Y-%m-%d')
         self.filter_date_end.grid(row=0, column=3, sticky='w', padx=5)
         self.filter_date_end.bind('<<DateEntrySelected>>', lambda e: self.apply_filters())
         self.filter_date_end.bind('<KeyRelease>', lambda e: self.apply_filters())
@@ -526,7 +528,15 @@ class InputTab:
             if self.data_manager.update_transaction(original_id, new_date, new_amount, new_description, new_type, new_category, new_subcategory):
                 # Update all similar transactions with the same original description
                 self.data_manager.update_all_similar_transactions(original_description, new_type, new_category, new_subcategory)
-                self.refresh_callback()
+
+                # Update the tree items directly without full refresh
+                self._update_tree_items_after_edit(
+                    original_id, original_description,
+                    new_date, new_type, new_category, new_subcategory, new_amount, new_description
+                )
+
+                # Refresh other tabs but not this one to preserve user's place
+                self.refresh_other_tabs_callback()
                 show_info(dialog, "Success", "Transaction updated successfully!")
                 dialog.destroy()
             else:
@@ -540,7 +550,82 @@ class InputTab:
         x = (dialog.winfo_screenwidth() // 2) - (dialog.winfo_width() // 2)
         y = (dialog.winfo_screenheight() // 2) - (dialog.winfo_height() // 2)
         dialog.geometry(f"+{x}+{y}")
-    
+
+    def _update_tree_items_after_edit(self, edited_id, original_description,
+                                       new_date, new_type, new_category, new_subcategory,
+                                       new_amount, new_description):
+        """Update tree items after editing a transaction without full refresh."""
+        self.logger.debug("Entered")
+
+        def get_tag_for_type(tx_type, category, subcategory):
+            """Determine the appropriate tag for a transaction."""
+            if category == '???' or subcategory == '???':
+                return "Orphaned"
+            if tx_type == 'Income':
+                return "Income"
+            elif tx_type == 'Expense':
+                return "Expense"
+            elif tx_type == 'Contribution':
+                return "Contribution"
+            return "Income"
+
+        def format_amount(amount, tx_type):
+            """Format amount with sign based on type."""
+            if tx_type == 'Expense':
+                return f"-${amount:.2f}"
+            return f"${amount:.2f}"
+
+        # Update the edited transaction's row
+        try:
+            if self.transaction_tree.exists(edited_id):
+                tag = get_tag_for_type(new_type, new_category, new_subcategory)
+                amount_str = format_amount(new_amount, new_type)
+                self.transaction_tree.item(edited_id, values=(
+                    new_date,
+                    new_type,
+                    new_category,
+                    new_subcategory,
+                    amount_str,
+                    new_description
+                ), tags=(tag,))
+        except Exception as e:
+            self.logger.error(f"Error updating edited item: {e}")
+
+        # Update all similar transactions (same original description) with new type/category/subcategory
+        for item_id in self.transaction_tree.get_children():
+            if item_id == str(edited_id):
+                continue  # Already updated above
+
+            try:
+                values = self.transaction_tree.item(item_id, 'values')
+                # values = (date, type, category, subcategory, amount, description)
+                item_description = values[5] if len(values) > 5 else ""
+
+                if item_description == original_description:
+                    # This is a similar transaction - update type, category, subcategory
+                    item_date = values[0]
+                    item_amount_str = values[4]
+                    tag = get_tag_for_type(new_type, new_category, new_subcategory)
+
+                    # Reformat amount if type changed
+                    try:
+                        # Parse the amount value (remove $ and - signs)
+                        amount_val = float(item_amount_str.replace('$', '').replace('-', '').replace(',', ''))
+                        item_amount_str = format_amount(amount_val, new_type)
+                    except ValueError:
+                        pass
+
+                    self.transaction_tree.item(item_id, values=(
+                        item_date,
+                        new_type,
+                        new_category,
+                        new_subcategory,
+                        item_amount_str,
+                        item_description
+                    ), tags=(tag,))
+            except Exception as e:
+                self.logger.error(f"Error updating similar item {item_id}: {e}")
+
     def update_categories(self, event=None):
         self.logger.debug("Entered")
         """Update category dropdown based on transaction type (includes custom categories)"""

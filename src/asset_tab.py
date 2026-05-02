@@ -668,9 +668,9 @@ Return on Investment: {roi:.2f}%"""
         category_combo.grid(row=1, column=1, padx=5, pady=5)
         
         ttk.Label(dialog, text="Purchase Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
-        date_entry = DateEntry(dialog, width=27)
+        date_entry = DateEntry(dialog, width=27, dateformat='%Y-%m-%d')
         date_entry.grid(row=2, column=1, padx=5, pady=5)
-        
+
         ttk.Label(dialog, text="Purchase Price:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
         purchase_entry = ttk.Entry(dialog, width=30)
         purchase_entry.grid(row=3, column=1, padx=5, pady=5)
@@ -724,7 +724,7 @@ Return on Investment: {roi:.2f}%"""
         type_combo.grid(row=1, column=1, padx=5, pady=5)
 
         ttk.Label(dialog, text="Acquisition Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
-        date_entry = DateEntry(dialog, width=27)
+        date_entry = DateEntry(dialog, width=27, dateformat='%Y-%m-%d')
         date_entry.grid(row=2, column=1, padx=5, pady=5)
 
         ttk.Label(dialog, text="Initial Investment:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
@@ -782,7 +782,7 @@ Return on Investment: {roi:.2f}%"""
         bank_entry.grid(row=1, column=1, padx=5, pady=5)
 
         ttk.Label(dialog, text="Opened Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
-        date_entry = DateEntry(dialog, width=27)
+        date_entry = DateEntry(dialog, width=27, dateformat='%Y-%m-%d')
         date_entry.grid(row=2, column=1, padx=5, pady=5)
 
         ttk.Label(dialog, text="Balance:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
@@ -846,7 +846,7 @@ Return on Investment: {roi:.2f}%"""
         type_combo.grid(row=1, column=1, padx=5, pady=5)
 
         ttk.Label(dialog, text="Origination Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
-        date_entry = DateEntry(dialog, width=27)
+        date_entry = DateEntry(dialog, width=27, dateformat='%Y-%m-%d')
         date_entry.grid(row=2, column=1, padx=5, pady=5)
 
         ttk.Label(dialog, text="Original Amount:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
@@ -1038,7 +1038,7 @@ Return on Investment: {roi:.2f}%"""
 
         # Date field
         ttk.Label(frame, text="Date:").grid(row=0, column=0, sticky='w', pady=5)
-        date_entry = DateEntry(frame, width=15)
+        date_entry = DateEntry(frame, width=15, dateformat='%Y-%m-%d')
         date_entry.grid(row=0, column=1, sticky='w', pady=5, padx=5)
 
         # Amount field
@@ -1155,7 +1155,7 @@ Return on Investment: {roi:.2f}%"""
         category_combo.grid(row=1, column=1, padx=5, pady=5)
 
         ttk.Label(dialog, text="Purchase Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
-        date_entry = DateEntry(dialog, width=27)
+        date_entry = DateEntry(dialog, width=27, dateformat='%Y-%m-%d')
         date_entry.grid(row=2, column=1, padx=5, pady=5)
         if current['purchase_date']:
             date_entry.entry.delete(0, 'end')
@@ -1228,7 +1228,7 @@ Return on Investment: {roi:.2f}%"""
         type_combo.grid(row=1, column=1, padx=5, pady=5)
 
         ttk.Label(dialog, text="Acquisition Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
-        date_entry = DateEntry(dialog, width=27)
+        date_entry = DateEntry(dialog, width=27, dateformat='%Y-%m-%d')
         date_entry.grid(row=2, column=1, padx=5, pady=5)
         if current['acquisition_date']:
             date_entry.entry.delete(0, 'end')
@@ -1311,7 +1311,7 @@ Return on Investment: {roi:.2f}%"""
         bank_entry.insert(0, current['bank'] or '')
 
         ttk.Label(dialog, text="Opened Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
-        date_entry = DateEntry(dialog, width=27)
+        date_entry = DateEntry(dialog, width=27, dateformat='%Y-%m-%d')
         date_entry.grid(row=2, column=1, padx=5, pady=5)
         if current['opened_date']:
             date_entry.entry.delete(0, 'end')
@@ -1398,7 +1398,7 @@ Return on Investment: {roi:.2f}%"""
         type_combo.grid(row=1, column=1, padx=5, pady=5)
 
         ttk.Label(dialog, text="Origination Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
-        date_entry = DateEntry(dialog, width=27)
+        date_entry = DateEntry(dialog, width=27, dateformat='%Y-%m-%d')
         date_entry.grid(row=2, column=1, padx=5, pady=5)
         if current['origination_date']:
             date_entry.entry.delete(0, 'end')

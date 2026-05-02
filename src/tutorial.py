@@ -589,12 +589,15 @@ class TutorialStep:
     """Represents a single step in the tutorial."""
 
     def __init__(self, title: str, description: str, tab_index: Optional[int] = None,
-                 action: str = None, button_text: str = "Next"):
+                 action: str = None, button_text: str = "Next",
+                 section: str = None, interior_tab_index: Optional[int] = None):
         self.title = title
         self.description = description
         self.tab_index = tab_index
         self.action = action  # Special action: "open_budget_dialog", "wait_budget_saved"
         self.button_text = button_text
+        self.section = section  # Sidebar section: "Home", "Profile", "Forecast", "Taxes", "Data"
+        self.interior_tab_index = interior_tab_index  # For tabs within tabs (e.g., Assets sub-tabs)
 
 
 class Tutorial:
@@ -621,95 +624,215 @@ class Tutorial:
         self.back_btn = None
         self.next_btn = None
 
-        # Define tutorial steps
+        # Define tutorial steps - navigate through sidebar sections and interior tabs sequentially
         self.steps: List[TutorialStep] = [
+            # Welcome - Home Section
             TutorialStep(
                 "Welcome to Finance Dashboard!",
-                "This tutorial will guide you through the main features of the application "
-                "and help you get started.\n\n"
-                "We've created some sample data so you can see how everything works. "
+                "This tutorial will guide you through the application's features.\n\n"
+                "We've loaded sample data so you can see everything in action. "
                 "This demo data will be cleared when the tutorial ends.\n\n"
-                "Feel free to interact with the app while this tutorial is open!\n\n"
-                "Click 'Begin Tour' to start exploring!",
+                "Feel free to click around while this tutorial is open!\n\n"
+                "Click 'Begin Tour' to start exploring.",
+                section="Home",
                 tab_index=0,
                 button_text="Begin Tour"
             ),
+            # Home Section - Home Tab
             TutorialStep(
-                "Home Tab - Your Financial Overview",
-                "The Home tab shows your complete financial picture at a glance:\n\n"
-                "- Net Worth: Your total assets minus liabilities\n"
-                "- Monthly Cash Flow: Income vs expenses this month\n"
-                "- Asset Allocation: How your money is distributed\n"
-                "- Recent Transactions: Quick view of recent activity\n\n"
-                "Notice the sample data displayed - this is demo data for the tutorial.",
+                "Home Tab",
+                "Controls at the top:\n"
+                "- 'Net Worth' / 'Transactions' buttons toggle the main chart\n"
+                "- 'Quick Range' dropdown filters by preset date ranges\n"
+                "- Date pickers for custom date filtering\n"
+                "- 'Clear Filters' resets date range to all time\n"
+                "- 'Export All to CSV' saves your data\n\n"
+                "The main chart shows net worth history or transaction flow.\n"
+                "KPI cards display totals for income, expenses, and net worth.\n"
+                "The pie chart shows spending breakdown by category.",
+                section="Home",
                 tab_index=0
             ),
+            # Home Section - Budget Tab
             TutorialStep(
-                "Budget Tab - Track Your Spending",
-                "The Budget tab helps you manage your monthly spending.\n\n"
-                "To set a budget, click the 'Set Budget' button at the top.\n"
-                "You can set limits for each category like:\n"
-                "- Food: $500\n"
-                "- Entertainment: $200\n"
-                "- Transportation: $300\n\n"
-                "The tab shows:\n"
-                "- Color-coded months (green = on track, yellow = warning, red = over)\n"
-                "- Budget vs Actual comparison table\n"
-                "- Visual chart of your spending\n\n"
-                "Switch between Monthly and Yearly views using the buttons at the top.",
+                "Budget Tab",
+                "Controls at the top:\n"
+                "- 'Monthly' / 'Yearly' buttons switch budget view period\n"
+                "- 'Set Budget' opens dialog to set category limits\n"
+                "- Month/Year selectors filter the displayed period\n\n"
+                "The calendar shows color-coded months:\n"
+                "  Green = under budget, Yellow = near limit, Red = over budget\n\n"
+                "The table compares Budget vs Actual spending per category.\n"
+                "The bar chart visualizes budget vs actual amounts.",
+                section="Home",
                 tab_index=1
             ),
+            # Home Section - Timeline Tab
             TutorialStep(
-                "Timeline Tab - Transaction History",
-                "The Timeline tab shows all your transactions in chronological order.\n\n"
-                "You can see the sample transactions we created:\n"
-                "- Filter by date range using the controls\n"
-                "- Search for specific transactions\n"
-                "- View running balance over time\n\n"
-                "Each transaction is color-coded by type (income = green, expense = red).",
+                "Timeline Tab",
+                "Controls at the top:\n"
+                "- 'Monthly' / 'Yearly' buttons change grouping period\n"
+                "- Period selector (month/year dropdowns) filters data\n"
+                "- Search box filters transactions by description\n\n"
+                "The transaction table shows all entries with:\n"
+                "  Color coding: Green = income, Red = expense\n"
+                "  Double-click any row to edit that transaction\n\n"
+                "The chart displays running balance over time.",
+                section="Home",
                 tab_index=2
             ),
+            # Home Section - Assets Tab - Possessions
             TutorialStep(
-                "Assets Tab - Manage Your Wealth",
-                "The Assets tab tracks all your financial assets:\n\n"
-                "- Investments: Retirement accounts, stocks, bonds\n"
-                "- Savings: Bank accounts, emergency funds\n"
-                "- Loans: Debts you're paying off\n"
-                "- Possessions: Vehicles, property, valuables\n\n"
-                "Click on any item to see its value history chart. "
-                "You can edit items by double-clicking them.",
-                tab_index=3
+                "Assets - Possessions",
+                "Buttons at the top:\n"
+                "- 'Add Possession' creates a new item\n"
+                "- 'Edit Selected' modifies the highlighted row\n"
+                "- 'Delete Selected' removes the highlighted item\n\n"
+                "The table lists all possessions with purchase/current values.\n"
+                "Double-click any row to add a new value entry.\n\n"
+                "The dropdown above the chart selects which item to graph.\n"
+                "The chart shows value history over time.",
+                section="Home",
+                tab_index=3,
+                interior_tab_index=0
             ),
+            # Home Section - Assets Tab - Investments
             TutorialStep(
-                "Forecast Tab - Plan Your Future",
-                "The Forecast tab projects your financial future:\n\n"
-                "- Set monthly contributions for each asset\n"
-                "- Adjust expected interest/return rates\n"
-                "- Account for inflation\n"
-                "- Enable retirement simulation to see withdrawal scenarios\n\n"
-                "Hover over the chart to see detailed projections at any point in time.",
-                tab_index=4
+                "Assets - Investments",
+                "Buttons at the top:\n"
+                "- 'Add Investment' creates a new account\n"
+                "- 'Edit Selected' / 'Delete Selected' for modifications\n\n"
+                "The table shows name, type, initial value, current value,\n"
+                "return rate, and monthly contribution amount.\n\n"
+                "Double-click to record a contribution or value update.\n"
+                "The chart displays investment growth over time.\n"
+                "Use the dropdown to view individual or all investments.",
+                section="Home",
+                tab_index=3,
+                interior_tab_index=1
             ),
+            # Home Section - Assets Tab - Savings
             TutorialStep(
-                "Input Tab - Add Transactions",
-                "The Input tab is where you record your financial activity:\n\n"
-                "- Add income (salary, freelance, etc.)\n"
-                "- Record expenses with categories\n"
-                "- View and edit recent transactions\n"
-                "- Create custom categories\n\n"
-                "Regular data entry keeps your dashboard accurate and useful.",
-                tab_index=5
+                "Assets - Savings Accounts",
+                "Buttons at the top:\n"
+                "- 'Add Savings Account' creates a new account\n"
+                "- 'Edit Selected' / 'Delete Selected' for modifications\n\n"
+                "The table shows bank, balance, interest rate, and contributions.\n"
+                "Double-click to record a deposit or balance update.\n\n"
+                "The chart displays account balance history.\n"
+                "Use the dropdown to filter by specific account.",
+                section="Home",
+                tab_index=3,
+                interior_tab_index=2
             ),
+            # Home Section - Assets Tab - Loans
             TutorialStep(
-                "Import Tab - Bulk Data Import",
-                "The Import tab helps you bring in data from other sources:\n\n"
-                "- Import from CSV files (bank exports, spreadsheets)\n"
-                "- Restore from backup files\n"
-                "- Map columns to the correct fields\n"
-                "- Handle duplicates automatically\n\n"
-                "Click 'View CSV Format' to see how your exported data looks "
-                "and find a template.csv you can fill out.",
-                tab_index=6,
+                "Assets - Loans",
+                "Buttons at the top:\n"
+                "- 'Add Loan' creates a new loan entry\n"
+                "- 'Edit Selected' / 'Delete Selected' for modifications\n\n"
+                "The table shows original amount, remaining balance,\n"
+                "interest rate, and monthly payment.\n\n"
+                "Double-click to record a payment or balance update.\n"
+                "The chart shows remaining balance decreasing over time.",
+                section="Home",
+                tab_index=3,
+                interior_tab_index=3
+            ),
+            # Profile Section - Your Profile
+            TutorialStep(
+                "Profile - Your Profile",
+                "Personal Information section:\n"
+                "- Name field personalizes tab titles throughout the app\n"
+                "- Birthday auto-calculates your current age\n"
+                "- State selection affects tax calculations\n\n"
+                "Retirement Goals section:\n"
+                "- Target Retirement Age for forecast projections\n"
+                "- Monthly/Annual Withdrawal targets for retirement sim\n\n"
+                "Click 'Save Profile' to store your settings.",
+                section="Profile",
+                tab_index=0
+            ),
+            # Profile Section - Categories
+            TutorialStep(
+                "Profile - Categories",
+                "Transaction Type dropdown filters by Income/Expense/Contribution.\n\n"
+                "Left panel - Default Categories:\n"
+                "- Select a category and click 'Toggle Visibility' to hide/show\n"
+                "- Hidden categories won't appear in dropdowns\n"
+                "- Select category to see its subcategories below\n\n"
+                "Right panel - Custom Categories:\n"
+                "- Enter name and click 'Add Category' to create new ones\n"
+                "- Select parent category to add subcategories\n"
+                "- 'Delete Selected' removes custom categories\n\n"
+                "'Restore All Defaults' resets visibility settings.",
+                section="Profile",
+                tab_index=1
+            ),
+            # Forecast Section
+            TutorialStep(
+                "Forecast Tab",
+                "Controls at the top:\n"
+                "- 'Forecast Years' slider sets projection length (1-50 years)\n"
+                "- 'Inflation Rate' adjusts for purchasing power\n"
+                "- 'Show Retirement' checkbox enables withdrawal simulation\n\n"
+                "The asset table shows each item with:\n"
+                "- Editable monthly contribution amounts\n"
+                "- Editable expected return/interest rates\n"
+                "- Checkbox to include/exclude from forecast\n\n"
+                "The chart projects total net worth over time.\n"
+                "Hover over the line to see values at any point.",
+                section="Forecast",
+                tab_index=0
+            ),
+            # Taxes Section
+            TutorialStep(
+                "Taxes Tab",
+                "Left panel - Input Form:\n"
+                "- Year selector with 'Load Year' / 'Remove Year' buttons\n"
+                "- Income fields: Gross Salary, Other Income\n"
+                "- Filing Status and State dropdowns for tax rates\n"
+                "- Pre-tax deductions: 401(k), HSA, IRA contributions\n"
+                "- Standard vs Itemized deduction toggle\n"
+                "- 'Process Year' calculates and saves the entry\n\n"
+                "Right panel - Results:\n"
+                "- Tax breakdown table shows federal, state, FICA\n"
+                "- Pie chart visualizes tax distribution\n"
+                "- Multi-year comparison chart below",
+                section="Taxes",
+                tab_index=0
+            ),
+            # Data Section - Input Tab
+            TutorialStep(
+                "Data - Manage Transactions",
+                "Add Transaction section:\n"
+                "- Type dropdown: Income, Expense, or Contribution\n"
+                "- Category/Subcategory dropdowns filter by type\n"
+                "- Amount, Date, Description, and Notes fields\n"
+                "- 'Add Transaction' button saves the entry\n\n"
+                "Filter controls:\n"
+                "- Date range pickers and type filter\n"
+                "- 'Apply Filters' updates the table below\n\n"
+                "Transaction table:\n"
+                "- Double-click any row to edit\n"
+                "- Select row and click 'Delete Selected' to remove",
+                section="Data",
+                tab_index=0
+            ),
+            # Data Section - Import Tab
+            TutorialStep(
+                "Data - Import Transactions",
+                "Import options:\n"
+                "- 'Select CSV File' opens file browser\n"
+                "- Column mapping dropdowns match your CSV to app fields\n"
+                "- 'Preview Import' shows what will be imported\n"
+                "- 'Import Data' processes the file\n\n"
+                "Backup/Restore section:\n"
+                "- 'Export Backup' saves all data to a file\n"
+                "- 'Restore Backup' loads from a previous export\n\n"
+                "Click 'View CSV Format' to see the expected format.",
+                section="Data",
+                tab_index=1,
                 action="show_csv_preview",
                 button_text="View CSV Format"
             )
@@ -839,24 +962,41 @@ class Tutorial:
 
         step = self.steps[self.current_step]
 
-        # Switch to the appropriate tab if specified
-        if step.tab_index is not None:
+        # Switch to the appropriate sidebar section if specified
+        if step.section and self.dashboard:
             try:
-                self.notebook.select(step.tab_index)
-                # Refresh the tab
-                if self.dashboard:
-                    self.dashboard.refresh_all_tabs()
+                self.dashboard._select_section(step.section)
+            except Exception:
+                pass
 
-                    # Tab-specific configurations
-                    if step.tab_index == 2:  # Timeline tab - set to Yearly view
-                        if hasattr(self.dashboard, 'timeline_tab'):
-                            self.dashboard.timeline_tab.timeline_mode_var.set("Yearly")
-                            self.dashboard.timeline_tab._update_timeline_period_selector()
+        # Switch to the appropriate tab within the section
+        if step.tab_index is not None and self.dashboard:
+            try:
+                # Get the notebook for the current section
+                section = step.section or "Home"
+                if section in self.dashboard.section_notebooks:
+                    notebook = self.dashboard.section_notebooks[section]
+                    notebook.select(step.tab_index)
 
-                    elif step.tab_index == 5:  # Input tab - set filter defaults
-                        if hasattr(self.dashboard, 'input_tab'):
-                            self.dashboard.input_tab._set_filter_defaults()
-                            self.dashboard.input_tab.apply_filters()
+                # Refresh all tabs
+                self.dashboard.refresh_all_tabs()
+
+                # Handle interior tabs (e.g., Assets sub-tabs)
+                if step.interior_tab_index is not None:
+                    if section == "Home" and step.tab_index == 3:  # Assets tab
+                        if hasattr(self.dashboard, 'asset_tab') and hasattr(self.dashboard.asset_tab, 'asset_notebook'):
+                            self.dashboard.asset_tab.asset_notebook.select(step.interior_tab_index)
+
+                # Tab-specific configurations
+                if section == "Home" and step.tab_index == 2:  # Timeline tab - set to Yearly view
+                    if hasattr(self.dashboard, 'timeline_tab'):
+                        self.dashboard.timeline_tab.timeline_mode_var.set("Yearly")
+                        self.dashboard.timeline_tab._update_timeline_period_selector()
+
+                elif section == "Data" and step.tab_index == 0:  # Input tab - set filter defaults
+                    if hasattr(self.dashboard, 'input_tab'):
+                        self.dashboard.input_tab._set_filter_defaults()
+                        self.dashboard.input_tab.apply_filters()
             except tk.TclError:
                 pass
 
@@ -1166,7 +1306,20 @@ class Tutorial:
             except tk.TclError:
                 pass
 
-        self.notebook.select(0)
+        # Return to Home section and first tab
+        if self.dashboard:
+            try:
+                self.dashboard._select_section("Home")
+                if "Home" in self.dashboard.section_notebooks:
+                    self.dashboard.section_notebooks["Home"].select(0)
+            except Exception:
+                pass
+        else:
+            # Fallback for legacy notebook reference
+            try:
+                self.notebook.select(0)
+            except Exception:
+                pass
 
         # Create completion dialog (non-modal)
         completion = tk.Toplevel(self.root)

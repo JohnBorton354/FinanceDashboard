@@ -158,11 +158,14 @@ class ForecastTab:
                   font=("Arial", 9, "bold")).grid(row=1, column=1, sticky='w')
 
         ttk.Label(profile_info_frame, text="Monthly Withdrawal:", width=18).grid(row=2, column=0, sticky='w')
-        ttk.Label(profile_info_frame, textvariable=self.profile_withdrawal_var,
-                  font=("Arial", 9, "bold")).grid(row=2, column=1, sticky='w')
-
-        ttk.Label(profile_info_frame, text="(Set in Profile tab)", foreground="gray",
-                  font=("Arial", 8)).grid(row=3, column=0, columnspan=2, sticky='w', pady=(2, 0))
+        withdrawal_frame = ttk.Frame(profile_info_frame)
+        withdrawal_frame.grid(row=2, column=1, sticky='w')
+        ttk.Label(withdrawal_frame, text="$", font=("Arial", 9)).pack(side='left')
+        self.withdrawal_entry = ttk.Entry(withdrawal_frame, textvariable=self.profile_withdrawal_var,
+                  font=("Arial", 9, "bold"), width=10)
+        self.withdrawal_entry.pack(side='left')
+        self.withdrawal_entry.bind('<KeyRelease>', self._on_withdrawal_changed)
+        self.withdrawal_entry.bind('<FocusOut>', self._save_withdrawal_to_profile)
 
         # Status label for retirement status
         self.retirement_status_var = tk.StringVar(value="")
@@ -515,8 +518,13 @@ class ForecastTab:
         # Refresh to ensure UI matches database
         self.refresh_callback()
 
-    def _update_forecast(self):
-        """Calculate and update the forecast chart"""
+    def _update_forecast(self, skip_withdrawal_reload=False):
+        """Calculate and update the forecast chart
+
+        Args:
+            skip_withdrawal_reload: If True, don't reload withdrawal from database
+                                   (used when user is actively editing the value)
+        """
         # Remove old hover annotation if it exists (it's a figure text, not an axes artist)
         if self.hover_annotation is not None:
             try:
@@ -544,7 +552,7 @@ class ForecastTab:
 
         # Get retirement settings from profile
         retirement_enabled = self.retirement_enabled_var.get()
-        profile_values = self._load_profile_values()
+        profile_values = self._load_profile_values(skip_withdrawal_reload=skip_withdrawal_reload)
         current_age = profile_values['current_age']
         retirement_age = profile_values['retirement_age']
         monthly_withdrawal = profile_values['monthly_withdrawal']
@@ -1327,8 +1335,13 @@ class ForecastTab:
         except Exception:
             pass
 
-    def _load_profile_values(self):
-        """Load retirement settings from user profile"""
+    def _load_profile_values(self, skip_withdrawal_reload=False):
+        """Load retirement settings from user profile
+
+        Args:
+            skip_withdrawal_reload: If True, don't overwrite the withdrawal entry field
+                                   (used when user is actively editing the value)
+        """
         profile = self.data_manager.get_user_profile()
 
         # Calculate current age from birthday
@@ -1351,13 +1364,22 @@ class ForecastTab:
         retirement_age = profile.get('retirement_age', '65')
         self.profile_retire_age_var.set(retirement_age)
 
-        # Get monthly withdrawal
-        monthly_withdrawal = profile.get('monthly_withdrawal', '4000')
-        try:
-            withdrawal_float = float(monthly_withdrawal.replace(',', ''))
-            self.profile_withdrawal_var.set(f"${withdrawal_float:,.0f}")
-        except ValueError:
-            self.profile_withdrawal_var.set(f"${monthly_withdrawal}")
+        # Get monthly withdrawal - either from entry field or database
+        if skip_withdrawal_reload:
+            # User is editing - read from entry field instead of overwriting
+            withdrawal_str = self.profile_withdrawal_var.get().replace('$', '').replace(',', '').strip()
+            try:
+                monthly_withdrawal = str(float(withdrawal_str))
+            except ValueError:
+                monthly_withdrawal = profile.get('monthly_withdrawal', '4000')
+        else:
+            # Normal load - get from database and update entry field
+            monthly_withdrawal = profile.get('monthly_withdrawal', '4000')
+            try:
+                withdrawal_float = float(monthly_withdrawal.replace(',', ''))
+                self.profile_withdrawal_var.set(f"{withdrawal_float:,.0f}")
+            except ValueError:
+                self.profile_withdrawal_var.set(monthly_withdrawal)
 
         # Update retirement status message
         ret_age = int(retirement_age) if retirement_age else 65
@@ -1371,6 +1393,31 @@ class ForecastTab:
             'retirement_age': ret_age,
             'monthly_withdrawal': float(monthly_withdrawal.replace(',', '')) if monthly_withdrawal else 4000
         }
+
+    def _on_withdrawal_changed(self, event=None):
+        """Handle withdrawal entry changes - update forecast in real-time"""
+        self._update_forecast(skip_withdrawal_reload=True)
+
+    def _save_withdrawal_to_profile(self, event=None):
+        """Save the monthly withdrawal value to the user profile"""
+        try:
+            # Get current value and clean it
+            withdrawal_str = self.profile_withdrawal_var.get().replace('$', '').replace(',', '').strip()
+            if not withdrawal_str:
+                return
+
+            # Validate it's a number
+            withdrawal_value = float(withdrawal_str)
+
+            # Get current profile and update monthly_withdrawal
+            profile = self.data_manager.get_user_profile()
+            profile['monthly_withdrawal'] = str(int(withdrawal_value))
+            self.data_manager.save_user_profile(profile)
+
+            # Trigger refresh to update other tabs
+            self.refresh_callback()
+        except (ValueError, Exception) as e:
+            self.logger.error(f"Error saving withdrawal to profile: {e}")
 
     def refresh_data(self):
         """Refresh asset data and update forecast"""

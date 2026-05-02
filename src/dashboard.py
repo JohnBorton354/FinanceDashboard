@@ -66,6 +66,7 @@ from budget_tab import BudgetTab
 from forecast_tab import ForecastTab
 from profile_tab import ProfileTab
 from categories_tab import CategoriesTab
+from spending_tab import SpendingTab
 from taxes_tab import TaxesTab
 from tutorial import run_tutorial_if_needed, show_tutorial
 
@@ -242,7 +243,9 @@ class FinanceDashboard:
         self.home_tab = HomeTab(home_notebook, self.data_manager, self.refresh_all_tabs,
                                 tutorial_callback=self._show_tutorial)
         self.budget_tab = BudgetTab(home_notebook, self.data_manager, self.refresh_all_tabs)
-        self.timeline_tab = TimelineTab(home_notebook, self.data_manager, self.refresh_all_tabs)
+        self.spending_tab = SpendingTab(home_notebook, self.data_manager, self.refresh_all_tabs)
+        #self.visualization_tab = VisualizationTab(home_notebook, self.data_manager, self.refresh_all_tabs)
+        self.analysis_tab = AnalysisTab(home_notebook, self.data_manager, self.refresh_all_tabs)
         self.asset_tab = AssetTab(home_notebook, self.data_manager, self.refresh_all_tabs)
 
         # Profile section tabs
@@ -260,7 +263,8 @@ class FinanceDashboard:
 
         # Data Management section tabs
         data_notebook = self.section_notebooks["Data"]
-        self.input_tab = InputTab(data_notebook, self.data_manager, self.refresh_in_background)
+        self.input_tab = InputTab(data_notebook, self.data_manager, self.refresh_in_background,
+                                  self.refresh_tabs_except_input)
         self.import_tab = ImportTab(data_notebook, self.data_manager, self.refresh_in_background)
 
     def _select_section(self, section: str):
@@ -351,17 +355,15 @@ class FinanceDashboard:
         thread = threading.Thread(target=self.refresh_all_tabs, daemon=True)
         thread.start()
 
-    def refresh_all_tabs(self):
-        self.logger.debug("Entered")
-        """Refresh all tabs with updated data"""
-        # Update tab titles with user's name
-        self._update_tab_titles_with_name()
+    def refresh_tabs_except_input(self):
+        """Refresh all tabs except input_tab (used when editing transactions to avoid losing selection)"""
+        thread = threading.Thread(target=self._refresh_all_except_input, daemon=True)
+        thread.start()
 
-        # Refresh each tab individually to prevent one failure from stopping others
-        try:
-            self.input_tab.update_display()
-        except Exception as e:
-            self.logger.error(f"Error refreshing input_tab: {e}")
+    def _refresh_all_except_input(self):
+        """Refresh all tabs except input_tab"""
+        self.logger.debug("Entered")
+        self._update_tab_titles_with_name()
 
         try:
             self.timeline_tab._update_timeline()
@@ -372,6 +374,11 @@ class FinanceDashboard:
             self.budget_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing budget_tab: {e}")
+
+        try:
+            self.spending_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing spending_tab: {e}")
 
         try:
             self.home_tab.update_dashboard()
@@ -402,3 +409,70 @@ class FinanceDashboard:
             self.categories_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing categories_tab: {e}")
+
+        try:
+            self.visualization_tab.update_all_visualizations()
+        except Exception as e:
+            self.logger.error(f"Error refreshing visualization_tab: {e}")
+
+    def refresh_all_tabs(self):
+        self.logger.debug("Entered")
+        """Refresh all tabs with updated data"""
+        # Update tab titles with user's name
+        self._update_tab_titles_with_name()
+
+        # Refresh each tab individually to prevent one failure from stopping others
+        try:
+            self.input_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing input_tab: {e}")
+
+        try:
+            self.timeline_tab._update_timeline()
+        except Exception as e:
+            self.logger.error(f"Error refreshing timeline_tab: {e}")
+
+        try:
+            self.budget_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing budget_tab: {e}")
+
+        try:
+            self.spending_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing spending_tab: {e}")
+
+        try:
+            self.home_tab.update_dashboard()
+        except Exception as e:
+            self.logger.error(f"Error refreshing home_tab: {e}")
+
+        try:
+            self.asset_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing asset_tab: {e}")
+
+        try:
+            self.forecast_tab.refresh_data()
+        except Exception as e:
+            self.logger.error(f"Error refreshing forecast_tab: {e}")
+
+        try:
+            self.taxes_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing taxes_tab: {e}")
+
+        try:
+            self.profile_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing profile_tab: {e}")
+
+        try:
+            self.categories_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing categories_tab: {e}")
+
+        try:
+            self.visualization_tab.update_all_visualizations()
+        except Exception as e:
+            self.logger.error(f"Error refreshing visualization_tab: {e}")
