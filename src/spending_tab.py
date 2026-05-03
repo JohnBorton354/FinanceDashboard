@@ -456,6 +456,13 @@ class SpendingTab:
         total_days = (filtered_data['date'].max() - filtered_data['date'].min()).days
         window_days = min(30, max(7, total_days // 10)) if total_days > 0 else 7
 
+        # Calculate combined monthly average for selected subcategories
+        combined_indexed = filtered_data.set_index('date')
+        combined_daily_sum = combined_indexed['amount'].resample('D').sum().fillna(0)
+        total_spending = combined_daily_sum.sum()
+        num_days = len(combined_daily_sum)
+        combined_avg = (total_spending / num_days) * 30 if num_days > 0 else 0
+
         # Plot each selected subcategory
         colors = plt.cm.tab10(np.linspace(0, 1, len(self.selected_subcategories)))
 
@@ -480,6 +487,26 @@ class SpendingTab:
                     color=colors[i],
                     alpha=0.9
                 )
+
+        # Add horizontal line for combined average
+        if combined_avg > 0:
+            self.ax_trend.axhline(
+                y=combined_avg,
+                color='#FFD700',
+                linestyle='--',
+                linewidth=2,
+                alpha=0.8
+            )
+            xlim = self.ax_trend.get_xlim()
+            self.ax_trend.text(
+                xlim[1],
+                combined_avg,
+                f'  ${combined_avg:,.0f}/mo',
+                color='#FFD700',
+                fontsize=10,
+                fontweight='bold',
+                va='center'
+            )
 
         self._style_trend_chart(f"Spending Trends (Rolling {window_days}-Day Avg) - {self.selected_category}")
 
@@ -512,6 +539,14 @@ class SpendingTab:
         total_days = (category_expenses['date'].max() - category_expenses['date'].min()).days
         window_days = min(30, max(7, total_days // 10)) if total_days > 0 else 7
 
+        # Calculate combined category monthly average for the horizontal line
+        # True monthly average = total spending / number of days * 30
+        cat_indexed = category_expenses.set_index('date')
+        cat_daily_sum = cat_indexed['amount'].resample('D').sum().fillna(0)
+        total_spending = cat_daily_sum.sum()
+        num_days = len(cat_daily_sum)
+        combined_avg = (total_spending / num_days) * 30 if num_days > 0 else 0
+
         # Plot each subcategory
         colors = plt.cm.tab10(np.linspace(0, 1, len(subcategories)))
 
@@ -542,6 +577,27 @@ class SpendingTab:
                     color=colors[i],
                     alpha=alpha
                 )
+
+        # Add horizontal line for combined category average
+        if combined_avg > 0:
+            self.ax_trend.axhline(
+                y=combined_avg,
+                color='#FFD700',
+                linestyle='--',
+                linewidth=2,
+                alpha=0.8
+            )
+            # Add text label on the right side
+            xlim = self.ax_trend.get_xlim()
+            self.ax_trend.text(
+                xlim[1],
+                combined_avg,
+                f'  ${combined_avg:,.0f}/mo',
+                color='#FFD700',
+                fontsize=10,
+                fontweight='bold',
+                va='center'
+            )
 
         self._style_trend_chart(f"Spending Trends (Rolling {window_days}-Day Avg) - {self.selected_category}")
 
@@ -639,10 +695,14 @@ class SpendingTab:
                     if "Other" in clicked_category:
                         return
 
-                    # Toggle or select category
-                    if self.selected_category == clicked_category:
-                        # Clicking same category clears subcategory selection
+                    # Double-click on selected category deselects it
+                    if event.dblclick and self.selected_category == clicked_category:
+                        self.selected_category = None
                         self.selected_subcategories = set()
+                    # Single click on same category clears subcategory selection
+                    elif self.selected_category == clicked_category:
+                        self.selected_subcategories = set()
+                    # Click on different category selects it
                     else:
                         self.selected_category = clicked_category
                         self.selected_subcategories = set()
