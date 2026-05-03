@@ -12,7 +12,7 @@ import numpy as np
 from typing import Callable
 from Logger import Logger
 
-
+AVG_WINDOW = 30
 class SpendingTab:
     """Tab for interactive spending analysis by category and subcategory"""
 
@@ -54,7 +54,7 @@ class SpendingTab:
 
         # Quick date range presets
         ttk.Label(ctrl_frame, text="Date Range:").pack(side=tk.LEFT, padx=(0, 5))
-        preset_options = ["All Time", "Last 30 Days", "Last 90 Days",
+        preset_options = ["All Time", "Last AVG_WINDOW Days", "Last 90 Days",
                          "Last 6 Months", "Last Year", "YTD"]
         self.preset_var = tk.StringVar(value="All Time")
         ttk.OptionMenu(ctrl_frame, self.preset_var, preset_options[0], *preset_options,
@@ -118,8 +118,8 @@ class SpendingTab:
         today = pd.Timestamp.today()
         preset = self.preset_var.get()
 
-        if preset == "Last 30 Days":
-            start = today - pd.Timedelta(days=30)
+        if preset == "Last AVG_WINDOW Days":
+            start = today - pd.Timedelta(days=AVG_WINDOW)
         elif preset == "Last 90 Days":
             start = today - pd.Timedelta(days=90)
         elif preset == "Last 6 Months":
@@ -392,53 +392,63 @@ class SpendingTab:
 
         data = data.sort_values('date').copy()
 
-        # Calculate rolling window
-        total_days = (data['date'].max() - data['date'].min()).days
-        window_days = min(30, max(7, total_days // 10)) if total_days > 0 else 7
+        # Use fixed AVG_WINDOW-day rolling window
+        window_days = AVG_WINDOW
 
-        # Create daily sum and rolling average, then convert to monthly rate
+        # Create full date range from first data point to today
+        full_date_range = pd.date_range(
+            start=data['date'].min(),
+            end=pd.Timestamp.today().normalize(),
+            freq='D'
+        )
+
+        # Create daily sum and reindex to full date range
         data = data.set_index('date')
-        daily_sum = data['amount'].resample('D').sum().fillna(0)
+        daily_sum = data['amount'].resample('D').sum()
+        daily_sum = daily_sum.reindex(full_date_range, fill_value=0)
         rolling_avg = daily_sum.rolling(window=window_days, min_periods=1, center=True).mean()
-        # Convert daily average to monthly average (multiply by 30)
-        monthly_avg = rolling_avg * 30
+        # Convert daily average to monthly average (multiply by AVG_WINDOW)
+        monthly_avg = rolling_avg * AVG_WINDOW
 
-        # Plot
-        mask = monthly_avg > 0
-        if mask.sum() > 0:
-            self.ax_trend.fill_between(
-                monthly_avg.index[mask],
-                monthly_avg[mask],
-                alpha=0.3,
-                color='#FF6B6B'
-            )
-            self.ax_trend.plot(
-                monthly_avg.index[mask],
-                monthly_avg[mask],
-                linewidth=2.5,
-                color='#FF6B6B',
-                alpha=0.9
-            )
+        # Calculate true monthly average for horizontal line
+        total_spending = daily_sum.sum()
+        num_days = len(daily_sum)
+        avg_monthly = (total_spending / num_days) * AVG_WINDOW if num_days > 0 else 0
 
-            # Add horizontal line for overall average
-            avg_monthly = monthly_avg[mask].mean()
+        # Plot the full line
+        self.ax_trend.fill_between(
+            monthly_avg.index,
+            monthly_avg,
+            alpha=0.3,
+            color='#FF6B6B'
+        )
+        self.ax_trend.plot(
+            monthly_avg.index,
+            monthly_avg,
+            linewidth=2.5,
+            color='#FF6B6B',
+            alpha=0.9
+        )
+
+        # Add horizontal line for overall average
+        if avg_monthly > 0:
             self.ax_trend.axhline(
                 y=avg_monthly,
                 color='#FFD700',
                 linestyle='--',
                 linewidth=2,
-                alpha=0.8,
-                label=f'Avg: ${avg_monthly:,.0f}/mo'
+                alpha=0.8
             )
-            # Add text label on the right side
+            # Add text label on the right side of the plot (outside axes)
             self.ax_trend.text(
-                monthly_avg.index[mask][-1],
+                1.02,
                 avg_monthly,
-                f'  ${avg_monthly:,.0f}/mo',
+                f'${avg_monthly:,.0f}/mo',
                 color='#FFD700',
                 fontsize=10,
                 fontweight='bold',
-                va='center'
+                va='center',
+                transform=self.ax_trend.get_yaxis_transform()
             )
 
         self._style_trend_chart(f"Spending Trend (Rolling {window_days}-Day Avg) - {title_prefix}")
@@ -452,16 +462,22 @@ class SpendingTab:
 
         filtered_data = filtered_data.sort_values('date').copy()
 
-        # Calculate rolling window
-        total_days = (filtered_data['date'].max() - filtered_data['date'].min()).days
-        window_days = min(30, max(7, total_days // 10)) if total_days > 0 else 7
+        # Use fixed AVG_WINDOW-day rolling window
+        window_days = AVG_WINDOW
+
+        # Create full date range from first data point to today
+        full_date_range = pd.date_range(
+            start=filtered_data['date'].min(),
+            end=pd.Timestamp.today().normalize(),
+            freq='D'
+        )
 
         # Calculate combined monthly average for selected subcategories
         combined_indexed = filtered_data.set_index('date')
         combined_daily_sum = combined_indexed['amount'].resample('D').sum().fillna(0)
         total_spending = combined_daily_sum.sum()
         num_days = len(combined_daily_sum)
-        combined_avg = (total_spending / num_days) * 30 if num_days > 0 else 0
+        combined_avg = (total_spending / num_days) * AVG_WINDOW if num_days > 0 else 0
 
         # Plot each selected subcategory
         colors = plt.cm.tab10(np.linspace(0, 1, len(self.selected_subcategories)))
@@ -470,23 +486,26 @@ class SpendingTab:
             subcategory_data = filtered_data[filtered_data['subcategory'] == subcategory].copy()
 
             if subcategory_data.empty:
-                continue
+                # Plot zeros for subcategories with no data in this range
+                daily_sum = pd.Series(0, index=full_date_range)
+            else:
+                subcategory_data = subcategory_data.set_index('date')
+                daily_sum = subcategory_data['amount'].resample('D').sum()
+                # Reindex to full date range, filling missing dates with 0
+                daily_sum = daily_sum.reindex(full_date_range, fill_value=0)
 
-            subcategory_data = subcategory_data.set_index('date')
-            daily_sum = subcategory_data['amount'].resample('D').sum().fillna(0)
             rolling_avg = daily_sum.rolling(window=window_days, min_periods=1, center=True).mean()
-            monthly_avg = rolling_avg * 30
+            monthly_avg = rolling_avg * AVG_WINDOW
 
-            mask = monthly_avg > 0
-            if mask.sum() > 0:
-                self.ax_trend.plot(
-                    monthly_avg.index[mask],
-                    monthly_avg[mask],
-                    linewidth=2.5,
-                    label=subcategory,
-                    color=colors[i],
-                    alpha=0.9
-                )
+            # Plot the full line (including zeros after smoothing)
+            self.ax_trend.plot(
+                monthly_avg.index,
+                monthly_avg,
+                linewidth=2.5,
+                label=subcategory,
+                color=colors[i],
+                alpha=0.9
+            )
 
         # Add horizontal line for combined average
         if combined_avg > 0:
@@ -497,25 +516,26 @@ class SpendingTab:
                 linewidth=2,
                 alpha=0.8
             )
-            xlim = self.ax_trend.get_xlim()
+            # Add text label on the right side of the plot (outside axes)
             self.ax_trend.text(
-                xlim[1],
+                1.02,
                 combined_avg,
-                f'  ${combined_avg:,.0f}/mo',
+                f'${combined_avg:,.0f}/mo',
                 color='#FFD700',
                 fontsize=10,
                 fontweight='bold',
-                va='center'
+                va='center',
+                transform=self.ax_trend.get_yaxis_transform()
             )
 
         self._style_trend_chart(f"Spending Trends (Rolling {window_days}-Day Avg) - {self.selected_category}")
 
         # Add legend
         legend = self.ax_trend.legend(
-            loc='upper left',
+            loc='lower left',
             fontsize=9,
             framealpha=0.9,
-            bbox_to_anchor=(1, 0, 0.5, 1)
+            bbox_to_anchor=(1, 0)
         )
         for text in legend.get_texts():
             text.set_color('wheat')
@@ -535,17 +555,23 @@ class SpendingTab:
                               ha="center", va="center", fontsize=11, color='wheat')
             return
 
-        # Calculate rolling window
-        total_days = (category_expenses['date'].max() - category_expenses['date'].min()).days
-        window_days = min(30, max(7, total_days // 10)) if total_days > 0 else 7
+        # Use fixed AVG_WINDOW-day rolling window
+        window_days = AVG_WINDOW
+
+        # Create full date range from first data point to today
+        full_date_range = pd.date_range(
+            start=category_expenses['date'].min(),
+            end=pd.Timestamp.today().normalize(),
+            freq='D'
+        )
 
         # Calculate combined category monthly average for the horizontal line
-        # True monthly average = total spending / number of days * 30
+        # True monthly average = total spending / number of days * AVG_WINDOW
         cat_indexed = category_expenses.set_index('date')
         cat_daily_sum = cat_indexed['amount'].resample('D').sum().fillna(0)
         total_spending = cat_daily_sum.sum()
         num_days = len(cat_daily_sum)
-        combined_avg = (total_spending / num_days) * 30 if num_days > 0 else 0
+        combined_avg = (total_spending / num_days) * AVG_WINDOW if num_days > 0 else 0
 
         # Plot each subcategory
         colors = plt.cm.tab10(np.linspace(0, 1, len(subcategories)))
@@ -554,29 +580,32 @@ class SpendingTab:
             subcategory_data = category_expenses[category_expenses['subcategory'] == subcategory].copy()
 
             if subcategory_data.empty:
-                continue
+                # Plot zeros for subcategories with no data
+                daily_sum = pd.Series(0, index=full_date_range)
+            else:
+                subcategory_data = subcategory_data.set_index('date')
+                daily_sum = subcategory_data['amount'].resample('D').sum()
+                # Reindex to full date range, filling missing dates with 0
+                daily_sum = daily_sum.reindex(full_date_range, fill_value=0)
 
-            subcategory_data = subcategory_data.set_index('date')
-            daily_sum = subcategory_data['amount'].resample('D').sum().fillna(0)
             rolling_avg = daily_sum.rolling(window=window_days, min_periods=1, center=True).mean()
             # Convert daily average to monthly average
-            monthly_avg = rolling_avg * 30
+            monthly_avg = rolling_avg * AVG_WINDOW
 
-            mask = monthly_avg > 0
-            if mask.sum() > 0:
-                # Highlight selected subcategories
-                is_selected = subcategory in self.selected_subcategories
-                alpha = 0.9 if is_selected else 0.7
-                linewidth = 3.5 if is_selected else 2.0
+            # Highlight selected subcategories
+            is_selected = subcategory in self.selected_subcategories
+            alpha = 0.9 if is_selected else 0.7
+            linewidth = 3.5 if is_selected else 2.0
 
-                self.ax_trend.plot(
-                    monthly_avg.index[mask],
-                    monthly_avg[mask],
-                    linewidth=linewidth,
-                    label=subcategory,
-                    color=colors[i],
-                    alpha=alpha
-                )
+            # Plot the full line (including zeros after smoothing)
+            self.ax_trend.plot(
+                monthly_avg.index,
+                monthly_avg,
+                linewidth=linewidth,
+                label=subcategory,
+                color=colors[i],
+                alpha=alpha
+            )
 
         # Add horizontal line for combined category average
         if combined_avg > 0:
@@ -587,26 +616,26 @@ class SpendingTab:
                 linewidth=2,
                 alpha=0.8
             )
-            # Add text label on the right side
-            xlim = self.ax_trend.get_xlim()
+            # Add text label on the right side of the plot (outside axes)
             self.ax_trend.text(
-                xlim[1],
+                1.02,
                 combined_avg,
-                f'  ${combined_avg:,.0f}/mo',
+                f'${combined_avg:,.0f}/mo',
                 color='#FFD700',
                 fontsize=10,
                 fontweight='bold',
-                va='center'
+                va='center',
+                transform=self.ax_trend.get_yaxis_transform()
             )
 
         self._style_trend_chart(f"Spending Trends (Rolling {window_days}-Day Avg) - {self.selected_category}")
 
         # Add legend
         legend = self.ax_trend.legend(
-            loc='upper left',
+            loc='lower left',
             fontsize=9,
             framealpha=0.9,
-            bbox_to_anchor=(1, 0, 0.5, 1)
+            bbox_to_anchor=(1, 0)
         )
         for text in legend.get_texts():
             text.set_color('wheat')
@@ -621,9 +650,8 @@ class SpendingTab:
                               ha="center", va="center", fontsize=11, color='wheat')
             return
 
-        # Calculate rolling window
-        total_days = (expenses['date'].max() - expenses['date'].min()).days
-        window_days = min(30, max(7, total_days // 10)) if total_days > 0 else 7
+        # Use fixed 31-day rolling window
+        window_days = 31
 
         # Get top categories by total amount
         cat_totals = expenses.groupby('category')['amount'].sum().sort_values(ascending=False)
@@ -641,7 +669,7 @@ class SpendingTab:
             daily_sum = cat_data['amount'].resample('D').sum().fillna(0)
             rolling_avg = daily_sum.rolling(window=window_days, min_periods=1, center=True).mean()
             # Convert daily average to monthly average
-            monthly_avg = rolling_avg * 30
+            monthly_avg = rolling_avg * AVG_WINDOW
 
             mask = monthly_avg > 0
             if mask.sum() > 0:
@@ -658,10 +686,10 @@ class SpendingTab:
 
         # Add legend
         legend = self.ax_trend.legend(
-            loc='upper left',
+            loc='lower left',
             fontsize=9,
             framealpha=0.9,
-            bbox_to_anchor=(1, 0, 0.5, 1)
+            bbox_to_anchor=(1, 0)
         )
         for text in legend.get_texts():
             text.set_color('wheat')
