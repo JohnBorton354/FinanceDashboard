@@ -367,12 +367,19 @@ class SpendingTab:
                 (expenses["category"] == self.selected_category) &
                 (expenses["subcategory"].isin(self.selected_subcategories))
             ]
+            # Get category's date range for consistent averaging across subcategories
+            category_expenses = expenses[expenses["category"] == self.selected_category]
+            category_date_range = pd.date_range(
+                start=category_expenses['date'].min(),
+                end=pd.Timestamp.today().normalize(),
+                freq='D'
+            )
             if len(self.selected_subcategories) == 1:
                 title_prefix = f"{self.selected_category} > {list(self.selected_subcategories)[0]}"
-                self._plot_single_trend(filtered, title_prefix)
+                self._plot_single_trend(filtered, title_prefix, category_date_range)
             else:
                 # Multiple subcategories - plot each separately
-                self._plot_selected_subcategories(filtered, expenses)
+                self._plot_selected_subcategories(filtered, expenses, category_date_range)
 
         elif self.selected_category:
             # Show all subcategories for selected category
@@ -383,7 +390,7 @@ class SpendingTab:
             # Show all categories
             self._plot_category_trends(expenses)
 
-    def _plot_single_trend(self, data, title_prefix):
+    def _plot_single_trend(self, data, title_prefix, date_range=None):
         """Plot trend for a single selection"""
         if data.empty:
             self.ax_trend.text(0.5, 0.5, "No data for selection",
@@ -395,12 +402,15 @@ class SpendingTab:
         # Use fixed AVG_WINDOW-day rolling window
         window_days = AVG_WINDOW
 
-        # Create full date range from first data point to today
-        full_date_range = pd.date_range(
-            start=data['date'].min(),
-            end=pd.Timestamp.today().normalize(),
-            freq='D'
-        )
+        # Use provided date range or create from data's first date to today
+        if date_range is not None:
+            full_date_range = date_range
+        else:
+            full_date_range = pd.date_range(
+                start=data['date'].min(),
+                end=pd.Timestamp.today().normalize(),
+                freq='D'
+            )
 
         # Create daily sum and reindex to full date range
         data = data.set_index('date')
@@ -453,7 +463,7 @@ class SpendingTab:
 
         self._style_trend_chart(f"Spending Trend (Rolling {window_days}-Day Avg) - {title_prefix}")
 
-    def _plot_selected_subcategories(self, filtered_data, all_expenses):
+    def _plot_selected_subcategories(self, filtered_data, all_expenses, date_range=None):
         """Plot trends for multiple selected subcategories"""
         if filtered_data.empty:
             self.ax_trend.text(0.5, 0.5, "No data for selection",
@@ -465,16 +475,20 @@ class SpendingTab:
         # Use fixed AVG_WINDOW-day rolling window
         window_days = AVG_WINDOW
 
-        # Create full date range from first data point to today
-        full_date_range = pd.date_range(
-            start=filtered_data['date'].min(),
-            end=pd.Timestamp.today().normalize(),
-            freq='D'
-        )
+        # Use provided date range or create from data's first date to today
+        if date_range is not None:
+            full_date_range = date_range
+        else:
+            full_date_range = pd.date_range(
+                start=filtered_data['date'].min(),
+                end=pd.Timestamp.today().normalize(),
+                freq='D'
+            )
 
         # Calculate combined monthly average for selected subcategories
         combined_indexed = filtered_data.set_index('date')
         combined_daily_sum = combined_indexed['amount'].resample('D').sum().fillna(0)
+        combined_daily_sum = combined_daily_sum.reindex(full_date_range, fill_value=0)
         total_spending = combined_daily_sum.sum()
         num_days = len(combined_daily_sum)
         combined_avg = (total_spending / num_days) * AVG_WINDOW if num_days > 0 else 0
@@ -569,6 +583,7 @@ class SpendingTab:
         # True monthly average = total spending / number of days * AVG_WINDOW
         cat_indexed = category_expenses.set_index('date')
         cat_daily_sum = cat_indexed['amount'].resample('D').sum().fillna(0)
+        cat_daily_sum = cat_daily_sum.reindex(full_date_range, fill_value=0)
         total_spending = cat_daily_sum.sum()
         num_days = len(cat_daily_sum)
         combined_avg = (total_spending / num_days) * AVG_WINDOW if num_days > 0 else 0
