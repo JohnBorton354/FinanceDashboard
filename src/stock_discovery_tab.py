@@ -9,53 +9,316 @@ import ttkbootstrap as tb
 from ttkbootstrap.widgets import DateEntry
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+import numpy as np
 import pandas as pd
 from datetime import datetime
-from typing import Callable
+from typing import Callable, Dict, List
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import threading
 import yfinance as yf
 
 from Logger import Logger
 from utils import show_info, show_warning, show_error
 
 
-# Popular stocks for quick browsing
-POPULAR_STOCKS = [
-    ('AAPL', 'Apple Inc.'),
-    ('MSFT', 'Microsoft Corporation'),
-    ('GOOGL', 'Alphabet Inc.'),
-    ('AMZN', 'Amazon.com Inc.'),
-    ('NVDA', 'NVIDIA Corporation'),
-    ('META', 'Meta Platforms Inc.'),
-    ('TSLA', 'Tesla Inc.'),
-    ('BRK-B', 'Berkshire Hathaway'),
-    ('JPM', 'JPMorgan Chase'),
-    ('V', 'Visa Inc.'),
-    ('JNJ', 'Johnson & Johnson'),
-    ('WMT', 'Walmart Inc.'),
-    ('PG', 'Procter & Gamble'),
-    ('MA', 'Mastercard Inc.'),
-    ('HD', 'Home Depot Inc.'),
-    ('DIS', 'Walt Disney Co.'),
-    ('NFLX', 'Netflix Inc.'),
-    ('PYPL', 'PayPal Holdings'),
-    ('INTC', 'Intel Corporation'),
-    ('AMD', 'Advanced Micro Devices'),
-    ('CRM', 'Salesforce Inc.'),
-    ('CSCO', 'Cisco Systems'),
-    ('PEP', 'PepsiCo Inc.'),
-    ('KO', 'Coca-Cola Co.'),
-    ('MRK', 'Merck & Co.'),
-    ('VZ', 'Verizon Communications'),
-    ('T', 'AT&T Inc.'),
-    ('BA', 'Boeing Co.'),
-    ('NKE', 'Nike Inc.'),
-    ('SBUX', 'Starbucks Corp.'),
-    ('SPY', 'S&P 500 ETF'),
-    ('QQQ', 'Nasdaq 100 ETF'),
-    ('VOO', 'Vanguard S&P 500 ETF'),
-    ('VTI', 'Vanguard Total Stock Market ETF'),
-    ('IWM', 'iShares Russell 2000 ETF'),
+# GICS Sector mapping
+GICS_SECTOR_MAP = {
+    'Information Technology': 'Technology',
+    'Health Care': 'Healthcare',
+    'Financials': 'Finance',
+    'Consumer Discretionary': 'Consumer',
+    'Consumer Staples': 'Consumer',
+    'Energy': 'Energy',
+    'Industrials': 'Industrial',
+    'Communication Services': 'Communication',
+    'Materials': 'Materials',
+    'Utilities': 'Utilities',
+    'Real Estate': 'Real Estate',
+}
+
+# ETF data (static - these are useful for comparison)
+ETF_DATA = [
+    # ETFs - Index
+    ('SPY', 'SPDR S&P 500 ETF', 'Index', 'ETF', False),
+    ('VOO', 'Vanguard S&P 500 ETF', 'Index', 'ETF', False),
+    ('VTI', 'Vanguard Total Stock Market', 'Index', 'ETF', False),
+    ('QQQ', 'Invesco Nasdaq 100 ETF', 'Index', 'ETF', False),
+    ('IWM', 'iShares Russell 2000 ETF', 'Index', 'ETF', False),
+    ('DIA', 'SPDR Dow Jones ETF', 'Index', 'ETF', False),
+    ('IVV', 'iShares Core S&P 500 ETF', 'Index', 'ETF', False),
+    # ETFs - Sector
+    ('XLK', 'Technology Select Sector', 'Technology', 'ETF', False),
+    ('XLF', 'Financial Select Sector', 'Finance', 'ETF', False),
+    ('XLV', 'Health Care Select Sector', 'Healthcare', 'ETF', False),
+    ('XLE', 'Energy Select Sector', 'Energy', 'ETF', False),
+    ('XLY', 'Consumer Discretionary Sector', 'Consumer', 'ETF', False),
+    ('XLP', 'Consumer Staples Sector', 'Consumer', 'ETF', False),
+    ('XLI', 'Industrial Select Sector', 'Industrial', 'ETF', False),
+    ('XLU', 'Utilities Select Sector', 'Utilities', 'ETF', False),
+    ('XLRE', 'Real Estate Select Sector', 'Real Estate', 'ETF', False),
+    # ETFs - Bond/Fixed Income
+    ('BND', 'Vanguard Total Bond Market', 'Bonds', 'ETF', False),
+    ('AGG', 'iShares Core US Aggregate Bond', 'Bonds', 'ETF', False),
+    ('TLT', 'iShares 20+ Year Treasury', 'Bonds', 'ETF', False),
+    ('LQD', 'iShares Investment Grade Corp', 'Bonds', 'ETF', False),
+    # ETFs - International
+    ('VEA', 'Vanguard FTSE Developed Markets', 'International', 'ETF', False),
+    ('VWO', 'Vanguard FTSE Emerging Markets', 'International', 'ETF', False),
+    ('EFA', 'iShares MSCI EAFE ETF', 'International', 'ETF', False),
+    # ETFs - Thematic
+    ('ARKK', 'ARK Innovation ETF', 'Thematic', 'ETF', False),
+    ('SCHD', 'Schwab US Dividend Equity', 'Dividend', 'ETF', False),
+    ('VIG', 'Vanguard Dividend Appreciation', 'Dividend', 'ETF', False),
+    ('GLD', 'SPDR Gold Shares', 'Commodities', 'ETF', False),
+    ('SLV', 'iShares Silver Trust', 'Commodities', 'ETF', False),
 ]
+
+# Cache for fetched stock data
+_stock_data_cache: List[tuple] = []
+_stock_data_loaded = False
+
+
+def fetch_sp500_stocks() -> List[tuple]:
+    """Fetch S&P 500 components from Wikipedia"""
+    try:
+        url = 'https://en.wikipedia.org/wiki/List_of_S%26P_500_companies'
+        tables = pd.read_html(url)
+        df = tables[0]
+        stocks = []
+        for _, row in df.iterrows():
+            symbol = row['Symbol'].replace('.', '-')  # Handle BRK.B -> BRK-B
+            name = row['Security']
+            gics_sector = row.get('GICS Sector', 'Other')
+            sector = GICS_SECTOR_MAP.get(gics_sector, 'Other')
+            stocks.append((symbol, name, sector, 'Stock', True))
+        return stocks
+    except Exception as e:
+        Logger.get_instance().error(f"Error fetching S&P 500: {e}")
+        return []
+
+
+def fetch_nasdaq100_stocks() -> List[tuple]:
+    """Fetch Nasdaq 100 components from Wikipedia"""
+    try:
+        url = 'https://en.wikipedia.org/wiki/Nasdaq-100'
+        tables = pd.read_html(url)
+        # Find the table with Company and Ticker columns
+        for table in tables:
+            if 'Ticker' in table.columns or 'Symbol' in table.columns:
+                df = table
+                break
+        else:
+            return []
+
+        stocks = []
+        ticker_col = 'Ticker' if 'Ticker' in df.columns else 'Symbol'
+        name_col = 'Company' if 'Company' in df.columns else 'Security'
+
+        for _, row in df.iterrows():
+            symbol = str(row[ticker_col]).replace('.', '-')
+            name = row[name_col] if name_col in df.columns else symbol
+            # Most Nasdaq 100 are tech
+            stocks.append((symbol, name, 'Technology', 'Stock', False))
+        return stocks
+    except Exception as e:
+        Logger.get_instance().error(f"Error fetching Nasdaq 100: {e}")
+        return []
+
+
+def fetch_russell1000_stocks() -> List[tuple]:
+    """Fetch Russell 1000 components - largest 1000 US stocks"""
+    try:
+        # Russell 1000 from Wikipedia
+        url = 'https://en.wikipedia.org/wiki/Russell_1000_Index'
+        tables = pd.read_html(url)
+
+        stocks = []
+        for table in tables:
+            # Look for table with ticker/symbol column
+            cols = [c.lower() for c in table.columns]
+            if any('ticker' in c or 'symbol' in c for c in cols):
+                ticker_col = next((c for c in table.columns if 'ticker' in c.lower() or 'symbol' in c.lower()), None)
+                company_col = next((c for c in table.columns if 'company' in c.lower() or 'name' in c.lower()), None)
+
+                if ticker_col:
+                    for _, row in table.iterrows():
+                        symbol = str(row[ticker_col]).replace('.', '-').strip()
+                        if symbol and len(symbol) <= 5 and symbol.isalpha():
+                            name = row[company_col] if company_col else symbol
+                            stocks.append((symbol, str(name), 'Other', 'Stock', False))
+        return stocks
+    except Exception as e:
+        Logger.get_instance().error(f"Error fetching Russell 1000: {e}")
+        return []
+
+
+def fetch_additional_large_caps() -> List[tuple]:
+    """Fetch additional large cap stocks to reach ~2000 coverage"""
+    # Major companies often in Fortune 2000 but may not be in indices
+    additional = [
+        # Additional large tech
+        ('PLTR', 'Palantir Technologies', 'Technology', 'Stock', False),
+        ('SNOW', 'Snowflake Inc.', 'Technology', 'Stock', False),
+        ('UBER', 'Uber Technologies', 'Technology', 'Stock', False),
+        ('LYFT', 'Lyft Inc.', 'Technology', 'Stock', False),
+        ('DASH', 'DoorDash Inc.', 'Technology', 'Stock', False),
+        ('COIN', 'Coinbase Global', 'Finance', 'Stock', False),
+        ('HOOD', 'Robinhood Markets', 'Finance', 'Stock', False),
+        ('SQ', 'Block Inc.', 'Technology', 'Stock', False),
+        ('SHOP', 'Shopify Inc.', 'Technology', 'Stock', False),
+        ('SPOT', 'Spotify Technology', 'Communication', 'Stock', False),
+        ('ZM', 'Zoom Video', 'Technology', 'Stock', False),
+        ('DOCU', 'DocuSign Inc.', 'Technology', 'Stock', False),
+        ('CRWD', 'CrowdStrike Holdings', 'Technology', 'Stock', False),
+        ('ZS', 'Zscaler Inc.', 'Technology', 'Stock', False),
+        ('OKTA', 'Okta Inc.', 'Technology', 'Stock', False),
+        ('DDOG', 'Datadog Inc.', 'Technology', 'Stock', False),
+        ('NET', 'Cloudflare Inc.', 'Technology', 'Stock', False),
+        ('MDB', 'MongoDB Inc.', 'Technology', 'Stock', False),
+        ('TTD', 'Trade Desk Inc.', 'Technology', 'Stock', False),
+        ('ROKU', 'Roku Inc.', 'Communication', 'Stock', False),
+        # Additional consumer
+        ('ABNB', 'Airbnb Inc.', 'Consumer', 'Stock', False),
+        ('BKNG', 'Booking Holdings', 'Consumer', 'Stock', False),
+        ('EXPE', 'Expedia Group', 'Consumer', 'Stock', False),
+        ('MAR', 'Marriott International', 'Consumer', 'Stock', False),
+        ('HLT', 'Hilton Worldwide', 'Consumer', 'Stock', False),
+        ('CMG', 'Chipotle Mexican Grill', 'Consumer', 'Stock', False),
+        ('YUM', 'Yum! Brands', 'Consumer', 'Stock', False),
+        ('DPZ', 'Domino\'s Pizza', 'Consumer', 'Stock', False),
+        ('LULU', 'Lululemon Athletica', 'Consumer', 'Stock', False),
+        ('ROST', 'Ross Stores', 'Consumer', 'Stock', False),
+        ('TJX', 'TJX Companies', 'Consumer', 'Stock', False),
+        ('DLTR', 'Dollar Tree', 'Consumer', 'Stock', False),
+        ('DG', 'Dollar General', 'Consumer', 'Stock', False),
+        # Additional healthcare
+        ('MRNA', 'Moderna Inc.', 'Healthcare', 'Stock', False),
+        ('REGN', 'Regeneron Pharmaceuticals', 'Healthcare', 'Stock', False),
+        ('VRTX', 'Vertex Pharmaceuticals', 'Healthcare', 'Stock', False),
+        ('GILD', 'Gilead Sciences', 'Healthcare', 'Stock', False),
+        ('BIIB', 'Biogen Inc.', 'Healthcare', 'Stock', False),
+        ('ILMN', 'Illumina Inc.', 'Healthcare', 'Stock', False),
+        ('DXCM', 'DexCom Inc.', 'Healthcare', 'Stock', False),
+        ('ISRG', 'Intuitive Surgical', 'Healthcare', 'Stock', False),
+        ('ZTS', 'Zoetis Inc.', 'Healthcare', 'Stock', False),
+        ('IDXX', 'IDEXX Laboratories', 'Healthcare', 'Stock', False),
+        # Additional finance
+        ('SCHW', 'Charles Schwab', 'Finance', 'Stock', False),
+        ('CME', 'CME Group', 'Finance', 'Stock', False),
+        ('ICE', 'Intercontinental Exchange', 'Finance', 'Stock', False),
+        ('MCO', 'Moody\'s Corporation', 'Finance', 'Stock', False),
+        ('SPGI', 'S&P Global', 'Finance', 'Stock', False),
+        ('MSCI', 'MSCI Inc.', 'Finance', 'Stock', False),
+        ('CB', 'Chubb Limited', 'Finance', 'Stock', False),
+        ('AON', 'Aon PLC', 'Finance', 'Stock', False),
+        ('MMC', 'Marsh & McLennan', 'Finance', 'Stock', False),
+        ('TRV', 'Travelers Companies', 'Finance', 'Stock', False),
+        # Additional industrial
+        ('FDX', 'FedEx Corporation', 'Industrial', 'Stock', False),
+        ('CSX', 'CSX Corporation', 'Industrial', 'Stock', False),
+        ('UNP', 'Union Pacific', 'Industrial', 'Stock', False),
+        ('NSC', 'Norfolk Southern', 'Industrial', 'Stock', False),
+        ('WM', 'Waste Management', 'Industrial', 'Stock', False),
+        ('RSG', 'Republic Services', 'Industrial', 'Stock', False),
+        ('EMR', 'Emerson Electric', 'Industrial', 'Stock', False),
+        ('ETN', 'Eaton Corporation', 'Industrial', 'Stock', False),
+        ('ROK', 'Rockwell Automation', 'Industrial', 'Stock', False),
+        ('PCAR', 'PACCAR Inc.', 'Industrial', 'Stock', False),
+        # Additional energy
+        ('OXY', 'Occidental Petroleum', 'Energy', 'Stock', False),
+        ('PSX', 'Phillips 66', 'Energy', 'Stock', False),
+        ('VLO', 'Valero Energy', 'Energy', 'Stock', False),
+        ('MPC', 'Marathon Petroleum', 'Energy', 'Stock', False),
+        ('HAL', 'Halliburton Company', 'Energy', 'Stock', False),
+        ('BKR', 'Baker Hughes', 'Energy', 'Stock', False),
+        ('DVN', 'Devon Energy', 'Energy', 'Stock', False),
+        ('FANG', 'Diamondback Energy', 'Energy', 'Stock', False),
+        # Additional materials
+        ('FCX', 'Freeport-McMoRan', 'Materials', 'Stock', False),
+        ('NEM', 'Newmont Corporation', 'Materials', 'Stock', False),
+        ('NUE', 'Nucor Corporation', 'Materials', 'Stock', False),
+        ('DOW', 'Dow Inc.', 'Materials', 'Stock', False),
+        ('DD', 'DuPont de Nemours', 'Materials', 'Stock', False),
+        ('PPG', 'PPG Industries', 'Materials', 'Stock', False),
+        ('SHW', 'Sherwin-Williams', 'Materials', 'Stock', False),
+        ('ECL', 'Ecolab Inc.', 'Materials', 'Stock', False),
+        # Additional utilities
+        ('AEP', 'American Electric Power', 'Utilities', 'Stock', False),
+        ('D', 'Dominion Energy', 'Utilities', 'Stock', False),
+        ('EXC', 'Exelon Corporation', 'Utilities', 'Stock', False),
+        ('XEL', 'Xcel Energy', 'Utilities', 'Stock', False),
+        ('WEC', 'WEC Energy Group', 'Utilities', 'Stock', False),
+        ('ES', 'Eversource Energy', 'Utilities', 'Stock', False),
+        ('ED', 'Consolidated Edison', 'Utilities', 'Stock', False),
+        # Additional real estate
+        ('EQIX', 'Equinix Inc.', 'Real Estate', 'Stock', False),
+        ('DLR', 'Digital Realty Trust', 'Real Estate', 'Stock', False),
+        ('PSA', 'Public Storage', 'Real Estate', 'Stock', False),
+        ('SPG', 'Simon Property Group', 'Real Estate', 'Stock', False),
+        ('O', 'Realty Income Corp.', 'Real Estate', 'Stock', False),
+        ('WELL', 'Welltower Inc.', 'Real Estate', 'Stock', False),
+        ('AVB', 'AvalonBay Communities', 'Real Estate', 'Stock', False),
+        ('EQR', 'Equity Residential', 'Real Estate', 'Stock', False),
+    ]
+    return additional
+
+
+def load_stock_data() -> List[tuple]:
+    """Load comprehensive stock data from multiple sources"""
+    global _stock_data_cache, _stock_data_loaded
+
+    if _stock_data_loaded and _stock_data_cache:
+        return _stock_data_cache
+
+    logger = Logger.get_instance()
+    logger.info("Fetching stock data from online sources...")
+
+    all_stocks = {}  # Use dict to deduplicate by symbol
+
+    # Fetch from multiple sources
+    sp500 = fetch_sp500_stocks()
+    logger.info(f"Fetched {len(sp500)} S&P 500 stocks")
+    for stock in sp500:
+        all_stocks[stock[0]] = stock
+
+    nasdaq100 = fetch_nasdaq100_stocks()
+    logger.info(f"Fetched {len(nasdaq100)} Nasdaq 100 stocks")
+    for stock in nasdaq100:
+        if stock[0] not in all_stocks:
+            all_stocks[stock[0]] = stock
+
+    # Add additional large caps
+    additional = fetch_additional_large_caps()
+    for stock in additional:
+        if stock[0] not in all_stocks:
+            all_stocks[stock[0]] = stock
+
+    # Add ETFs
+    for etf in ETF_DATA:
+        all_stocks[etf[0]] = etf
+
+    _stock_data_cache = list(all_stocks.values())
+    _stock_data_loaded = True
+
+    logger.info(f"Total stocks loaded: {len(_stock_data_cache)}")
+    return _stock_data_cache
+
+
+def get_stock_data() -> List[tuple]:
+    """Get stock data, loading if necessary"""
+    global _stock_data_cache, _stock_data_loaded
+    if not _stock_data_loaded:
+        return load_stock_data()
+    return _stock_data_cache
+
+
+# Available sectors for filtering
+SECTORS = ['All', 'Technology', 'Healthcare', 'Finance', 'Consumer', 'Energy',
+           'Industrial', 'Communication', 'Materials', 'Utilities', 'Real Estate',
+           'Index', 'Bonds', 'International', 'Dividend', 'Thematic', 'Commodities', 'Other']
+
+# Asset types for filtering
+ASSET_TYPES = ['All', 'Stocks', 'ETFs', 'S&P 500']
 
 
 class StockDiscoveryTab:
@@ -75,15 +338,36 @@ class StockDiscoveryTab:
         # Cache
         self.info_cache = {}
         self.history_cache = {}
+        self.performance_cache = {}  # {symbol: {period: change_pct}}
+        self.price_history_cache = {}  # {symbol: DataFrame}
+
+        # Loading state
+        self.is_loading = False
+        self.loading_progress = 0
+        self.loading_total = 0
+        self.preload_complete = False
 
         # Selected stock
         self.selected_symbol = None
 
         # Period for chart
         self.period_var = tk.StringVar(value="3mo")
+        self.period_var.trace('w', self._on_period_change)
+
+        # Filter variables
+        self.sector_var = tk.StringVar(value="All")
+        self.type_var = tk.StringVar(value="All")
+        self.performance_period = None  # None, '1d', '5d', '1mo', '3mo'
+        self.performance_sort = None  # None, 'top', 'bottom'
+
+        # Industry view mode
+        self.industry_view_mode = False
 
         # Create UI
         self._create_layout()
+
+        # Start background preloading
+        self._start_preload()
 
     def _create_layout(self):
         """Create the tab layout"""
@@ -91,12 +375,17 @@ class StockDiscoveryTab:
         main_frame = ttk.Frame(self.frame, padding=10)
         main_frame.pack(fill='both', expand=True)
 
-        # Left panel - Stock list
-        left_panel = ttk.Frame(main_frame, width=300)
+        # Left panel - Stock list with filters
+        left_panel = ttk.Frame(main_frame, width=340)
         left_panel.pack(side='left', fill='y', padx=(0, 10))
         left_panel.pack_propagate(False)
 
+        # Loading indicator at top
+        self._create_loading_indicator(left_panel)
+
         self._create_search_section(left_panel)
+        self._create_filter_section(left_panel)
+        self._create_performance_section(left_panel)
         self._create_stock_list(left_panel)
 
         # Right panel - Stock details and chart
@@ -105,6 +394,20 @@ class StockDiscoveryTab:
 
         self._create_details_section(right_panel)
         self._create_chart_section(right_panel)
+
+    def _create_loading_indicator(self, parent):
+        """Create loading indicator"""
+        self.loading_frame = ttk.Frame(parent)
+        self.loading_frame.pack(fill='x', pady=(0, 5))
+
+        self.loading_label = ttk.Label(self.loading_frame, text="", foreground='#ffd93d')
+        self.loading_label.pack(side='left')
+
+        self.progress_bar = ttk.Progressbar(self.loading_frame, mode='determinate', length=200)
+        self.progress_bar.pack(side='left', padx=(10, 0), fill='x', expand=True)
+
+        # Hide initially
+        self.loading_frame.pack_forget()
 
     def _create_search_section(self, parent):
         """Create search input"""
@@ -125,33 +428,438 @@ class StockDiscoveryTab:
         # Bind Enter key
         search_entry.bind('<Return>', lambda e: self._search_stock())
 
-    def _create_stock_list(self, parent):
-        """Create list of popular stocks"""
-        list_frame = ttk.LabelFrame(parent, text="Popular Stocks", padding=5)
-        list_frame.pack(fill='both', expand=True)
+    def _create_filter_section(self, parent):
+        """Create filter dropdowns for sector and type"""
+        filter_frame = ttk.LabelFrame(parent, text="Filters", padding=5)
+        filter_frame.pack(fill='x', pady=(0, 5))
 
-        # Treeview
-        columns = ('symbol', 'name')
-        self.stock_list = ttk.Treeview(list_frame, columns=columns, show='headings', height=20)
+        # Type filter (Stocks/ETFs/S&P 500)
+        type_frame = ttk.Frame(filter_frame)
+        type_frame.pack(fill='x', pady=2)
+
+        ttk.Label(type_frame, text="Type:").pack(side='left', padx=(0, 5))
+        type_combo = ttk.Combobox(type_frame, textvariable=self.type_var,
+                                  values=ASSET_TYPES, state='readonly', width=15)
+        type_combo.pack(side='left', fill='x', expand=True)
+        type_combo.bind('<<ComboboxSelected>>', lambda e: self._apply_filters())
+
+        # Sector filter
+        sector_frame = ttk.Frame(filter_frame)
+        sector_frame.pack(fill='x', pady=2)
+
+        ttk.Label(sector_frame, text="Sector:").pack(side='left', padx=(0, 5))
+        self.sector_combo = ttk.Combobox(sector_frame, textvariable=self.sector_var,
+                                    values=SECTORS, state='readonly', width=15)
+        self.sector_combo.pack(side='left', fill='x', expand=True)
+        self.sector_combo.bind('<<ComboboxSelected>>', lambda e: self._apply_filters())
+
+        # Button row
+        btn_row = ttk.Frame(filter_frame)
+        btn_row.pack(fill='x', pady=(5, 0))
+
+        # Reset button
+        tb.Button(btn_row, text="Reset", command=self._reset_filters,
+                  bootstyle="secondary-outline", width=8).pack(side='left', padx=2)
+
+        # Industry chart button
+        self.industry_btn = tb.Button(btn_row, text="Industry Chart", command=self._show_industry_chart,
+                  bootstyle="info-outline", width=12)
+        self.industry_btn.pack(side='left', padx=2)
+
+    def _create_performance_section(self, parent):
+        """Create performance sorting buttons"""
+        perf_frame = ttk.LabelFrame(parent, text="Performance", padding=5)
+        perf_frame.pack(fill='x', pady=(0, 5))
+
+        # Top performers row
+        top_frame = ttk.Frame(perf_frame)
+        top_frame.pack(fill='x', pady=2)
+
+        ttk.Label(top_frame, text="Top:", foreground='#6bcf7f').pack(side='left', padx=(0, 5))
+        for label, period in [("1D", "1d"), ("1W", "5d"), ("1M", "1mo"), ("3M", "3mo")]:
+            btn = tb.Button(top_frame, text=label, width=4,
+                           command=lambda p=period: self._show_performers('top', p),
+                           bootstyle="success-outline")
+            btn.pack(side='left', padx=2)
+
+        # Bottom performers row
+        bottom_frame = ttk.Frame(perf_frame)
+        bottom_frame.pack(fill='x', pady=2)
+
+        ttk.Label(bottom_frame, text="Worst:", foreground='#ff6b6b').pack(side='left', padx=(0, 5))
+        for label, period in [("1D", "1d"), ("1W", "5d"), ("1M", "1mo"), ("3M", "3mo")]:
+            btn = tb.Button(bottom_frame, text=label, width=4,
+                           command=lambda p=period: self._show_performers('bottom', p),
+                           bootstyle="danger-outline")
+            btn.pack(side='left', padx=2)
+
+        # Clear performance filter
+        tb.Button(perf_frame, text="Clear Performance Sort", command=self._clear_performance,
+                  bootstyle="secondary-outline", width=20).pack(pady=(5, 0))
+
+    def _create_stock_list(self, parent):
+        """Create list of stocks"""
+        self.list_frame = ttk.LabelFrame(parent, text="Stocks", padding=5)
+        self.list_frame.pack(fill='both', expand=True)
+
+        # Treeview with additional columns for performance view
+        columns = ('symbol', 'name', 'change')
+        self.stock_list = ttk.Treeview(self.list_frame, columns=columns, show='headings', height=15)
 
         self.stock_list.heading('symbol', text='Symbol')
-        self.stock_list.heading('name', text='Company')
+        self.stock_list.heading('name', text='Name')
+        self.stock_list.heading('change', text='Change')
         self.stock_list.column('symbol', width=60, anchor='center')
-        self.stock_list.column('name', width=180, anchor='w')
+        self.stock_list.column('name', width=160, anchor='w')
+        self.stock_list.column('change', width=70, anchor='e')
+
+        # Configure tags for coloring
+        self.stock_list.tag_configure('gain', foreground='#6bcf7f')
+        self.stock_list.tag_configure('loss', foreground='#ff6b6b')
 
         # Scrollbar
-        scrollbar = ttk.Scrollbar(list_frame, orient='vertical', command=self.stock_list.yview)
+        scrollbar = ttk.Scrollbar(self.list_frame, orient='vertical', command=self.stock_list.yview)
         self.stock_list.configure(yscrollcommand=scrollbar.set)
 
         self.stock_list.pack(side='left', fill='both', expand=True)
         scrollbar.pack(side='right', fill='y')
 
-        # Populate with popular stocks
-        for symbol, name in POPULAR_STOCKS:
-            self.stock_list.insert('', 'end', iid=symbol, values=(symbol, name))
+        # Populate with all stocks initially
+        self._populate_stock_list()
 
         # Bind selection
         self.stock_list.bind('<<TreeviewSelect>>', self._on_stock_select)
+
+    def _populate_stock_list(self, stocks=None, show_change=False):
+        """Populate the stock list with optional performance data"""
+        # Clear existing items
+        for item in self.stock_list.get_children():
+            self.stock_list.delete(item)
+
+        if stocks is None:
+            # Use filtered stock data
+            stocks = self._get_filtered_stocks()
+
+        period = self.period_var.get()
+
+        for stock_info in stocks:
+            if len(stock_info) >= 5:
+                symbol, name, sector, stype, is_sp500 = stock_info[:5]
+                change = stock_info[5] if len(stock_info) > 5 else None
+            else:
+                symbol, name = stock_info[0], stock_info[1]
+                change = None
+
+            if show_change and change is not None:
+                # Use provided change value (for performance sort)
+                change_str = f"{change:+.1f}%"
+                tag = 'gain' if change >= 0 else 'loss'
+                self.stock_list.insert('', 'end', iid=symbol, values=(symbol, name, change_str), tags=(tag,))
+            elif self.preload_complete and not show_change:
+                # Show change based on current chart period
+                cached_change = self._get_cached_performance(symbol, period)
+                if cached_change is not None:
+                    change_str = f"{cached_change:+.1f}%"
+                    tag = 'gain' if cached_change >= 0 else 'loss'
+                    self.stock_list.insert('', 'end', iid=symbol, values=(symbol, name, change_str), tags=(tag,))
+                else:
+                    self.stock_list.insert('', 'end', iid=symbol, values=(symbol, name, ''))
+            else:
+                self.stock_list.insert('', 'end', iid=symbol, values=(symbol, name, ''))
+
+    def _get_filtered_stocks(self):
+        """Get stocks filtered by current settings"""
+        filtered = []
+        type_filter = self.type_var.get()
+        sector_filter = self.sector_var.get()
+
+        for symbol, name, sector, stype, is_sp500 in get_stock_data():
+            # Type filter
+            if type_filter == 'Stocks' and stype != 'Stock':
+                continue
+            elif type_filter == 'ETFs' and stype != 'ETF':
+                continue
+            elif type_filter == 'S&P 500' and not is_sp500:
+                continue
+
+            # Sector filter
+            if sector_filter != 'All' and sector != sector_filter:
+                continue
+
+            filtered.append((symbol, name, sector, stype, is_sp500))
+
+        return filtered
+
+    def _apply_filters(self):
+        """Apply current filters to the stock list"""
+        self.performance_period = None
+        self.performance_sort = None
+        self.list_frame.config(text="Stocks")
+        self._populate_stock_list()
+
+    def _reset_filters(self):
+        """Reset all filters to default"""
+        self.type_var.set('All')
+        self.sector_var.set('All')
+        self.performance_period = None
+        self.performance_sort = None
+        self.list_frame.config(text="Stocks")
+        self._populate_stock_list()
+
+    def _show_performers(self, sort_type: str, period: str):
+        """Show top or bottom performers for the given period"""
+        self.performance_sort = sort_type
+        self.performance_period = period
+        self.industry_view_mode = False
+
+        # Get filtered stocks
+        stocks = self._get_filtered_stocks()
+
+        # Update label
+        period_labels = {'1d': '1 Day', '5d': '1 Week', '1mo': '1 Month', '3mo': '3 Month'}
+        sort_label = 'Top' if sort_type == 'top' else 'Worst'
+        self.list_frame.config(text=f"{sort_label} Performers - {period_labels.get(period, period)}")
+
+        # Check if data is preloaded
+        if not self.preload_complete:
+            # Show loading and fetch in background
+            self._show_loading(f"Loading {period_labels.get(period, period)} data...")
+            threading.Thread(target=self._load_performers_async,
+                           args=(stocks, sort_type, period), daemon=True).start()
+            return
+
+        # Use cached data
+        stocks_with_perf = []
+        for symbol, name, sector, stype, is_sp500 in stocks:
+            change = self._get_cached_performance(symbol, period)
+            if change is not None:
+                # Filter: top performers only positive, worst performers only negative
+                if sort_type == 'top' and change <= 0:
+                    continue
+                if sort_type == 'bottom' and change >= 0:
+                    continue
+                stocks_with_perf.append((symbol, name, sector, stype, is_sp500, change))
+
+        # Sort by performance
+        if sort_type == 'top':
+            stocks_with_perf.sort(key=lambda x: x[5], reverse=True)
+        else:
+            stocks_with_perf.sort(key=lambda x: x[5])
+
+        # Show top/bottom 20
+        self._populate_stock_list(stocks_with_perf[:20], show_change=True)
+
+    def _load_performers_async(self, stocks, sort_type, period):
+        """Load performer data asynchronously"""
+        stocks_with_perf = []
+        total = len(stocks)
+
+        for i, (symbol, name, sector, stype, is_sp500) in enumerate(stocks):
+            change = self._get_performance(symbol, period)
+            if change is not None:
+                # Filter: top performers only positive, worst performers only negative
+                if sort_type == 'top' and change <= 0:
+                    pass  # Skip negative for top performers
+                elif sort_type == 'bottom' and change >= 0:
+                    pass  # Skip positive for worst performers
+                else:
+                    stocks_with_perf.append((symbol, name, sector, stype, is_sp500, change))
+
+            # Update progress
+            self.frame.after(0, lambda p=i+1, t=total: self._update_loading_progress(p, t))
+
+        # Sort by performance
+        if sort_type == 'top':
+            stocks_with_perf.sort(key=lambda x: x[5], reverse=True)
+        else:
+            stocks_with_perf.sort(key=lambda x: x[5])
+
+        # Update UI on main thread
+        self.frame.after(0, lambda: self._finish_loading_performers(stocks_with_perf[:20]))
+
+    def _finish_loading_performers(self, stocks_with_perf):
+        """Finish loading performers on main thread"""
+        self._hide_loading()
+        self._populate_stock_list(stocks_with_perf, show_change=True)
+
+    def _get_cached_performance(self, symbol: str, period: str) -> float:
+        """Get cached performance percentage"""
+        cache_key = f"{symbol}_{period}"
+        return self.performance_cache.get(cache_key)
+
+    def _get_performance(self, symbol: str, period: str) -> float:
+        """Get performance percentage for a symbol over a period"""
+        cache_key = f"{symbol}_{period}"
+        if cache_key in self.performance_cache:
+            return self.performance_cache[cache_key]
+
+        try:
+            ticker = yf.Ticker(symbol)
+            # For 1d period, use 2d to ensure we have previous day's close
+            fetch_period = '2d' if period == '1d' else period
+            hist = ticker.history(period=fetch_period)
+
+            if len(hist) >= 2:
+                start_price = hist['Close'].iloc[0]
+                end_price = hist['Close'].iloc[-1]
+                change = ((end_price - start_price) / start_price) * 100
+                self.performance_cache[cache_key] = change
+                return change
+            elif len(hist) == 1 and period == '1d':
+                # Fallback: use previous close from ticker info
+                info = ticker.info
+                prev_close = info.get('previousClose') or info.get('regularMarketPreviousClose')
+                current = info.get('currentPrice') or info.get('regularMarketPrice')
+                if prev_close and current:
+                    change = ((current - prev_close) / prev_close) * 100
+                    self.performance_cache[cache_key] = change
+                    return change
+        except Exception as e:
+            self.logger.error(f"Error getting performance for {symbol}: {e}")
+
+        return None
+
+    def _clear_performance(self):
+        """Clear performance sorting"""
+        self.performance_period = None
+        self.performance_sort = None
+        self.industry_view_mode = False
+        self.list_frame.config(text="Stocks")
+        self._apply_filters()
+
+    def _on_period_change(self, *args):
+        """Handle chart period change - update stock list and chart"""
+        # Update chart if a stock is selected
+        if self.selected_symbol and not self.industry_view_mode:
+            self._update_chart()
+        elif self.industry_view_mode:
+            # Refresh industry chart with new period
+            sector = self.sector_var.get()
+            if sector != 'All':
+                sector_stocks = [(s[0], s[1]) for s in get_stock_data() if s[2] == sector]
+                if sector_stocks:
+                    self._plot_industry_chart(sector, sector_stocks)
+
+        # Update stock list change % if not in performance sort mode
+        if self.performance_sort is None and self.preload_complete:
+            self._refresh_stock_list_change()
+
+    def _refresh_stock_list_change(self):
+        """Refresh the change % column in stock list based on current period"""
+        period = self.period_var.get()
+
+        # Update each item in the treeview
+        for item_id in self.stock_list.get_children():
+            symbol = self.stock_list.set(item_id, 'symbol')
+            change = self._get_cached_performance(symbol, period)
+
+            if change is not None:
+                change_str = f"{change:+.1f}%"
+                tag = 'gain' if change >= 0 else 'loss'
+                self.stock_list.set(item_id, 'change', change_str)
+                self.stock_list.item(item_id, tags=(tag,))
+            else:
+                self.stock_list.set(item_id, 'change', '')
+
+    # ============================================================
+    # PRELOADING METHODS
+    # ============================================================
+
+    def _start_preload(self):
+        """Start background preloading of stock data"""
+        self._show_loading("Fetching stock list...")
+        threading.Thread(target=self._preload_all_data, daemon=True).start()
+
+    def _preload_all_data(self):
+        """Preload performance data for all stocks in background"""
+        # First, fetch the stock list (this may take a moment)
+        stock_data = get_stock_data()
+        symbols = [s[0] for s in stock_data]
+
+        # Update UI to show stock list is loaded
+        self.frame.after(0, lambda: self._populate_stock_list())
+        self.frame.after(0, lambda: self.loading_label.config(text="Loading performance data..."))
+
+        periods = ['1d', '5d', '1mo', '3mo']
+        total_tasks = len(symbols) * len(periods)
+        completed = 0
+
+        def fetch_perf_data(symbol, period):
+            return (symbol, period, self._get_performance(symbol, period))
+
+        # Use ThreadPoolExecutor for parallel fetching
+        with ThreadPoolExecutor(max_workers=10) as executor:
+            futures = []
+            for symbol in symbols:
+                for period in periods:
+                    futures.append(executor.submit(fetch_perf_data, symbol, period))
+
+            for future in as_completed(futures):
+                try:
+                    symbol, period, change = future.result()
+                    # Cache is already updated in _get_performance
+                except Exception as e:
+                    self.logger.error(f"Error in preload: {e}")
+
+                completed += 1
+                # Update progress on main thread
+                self.frame.after(0, lambda c=completed, t=total_tasks:
+                               self._update_loading_progress(c, t))
+
+        self.preload_complete = True
+        self.frame.after(0, self._on_preload_complete)
+
+    def _on_preload_complete(self):
+        """Called when preload finishes - update UI"""
+        self._hide_loading()
+        self._refresh_stock_list_change()
+
+    def _show_loading(self, message: str):
+        """Show loading indicator"""
+        self.is_loading = True
+        self.loading_label.config(text=message)
+        self.progress_bar['value'] = 0
+        self.loading_frame.pack(fill='x', pady=(0, 5), before=self.loading_frame.master.winfo_children()[1])
+
+    def _update_loading_progress(self, current: int, total: int):
+        """Update loading progress"""
+        if total > 0:
+            progress = (current / total) * 100
+            self.progress_bar['value'] = progress
+            self.loading_label.config(text=f"Loading... {current}/{total}")
+
+    def _hide_loading(self):
+        """Hide loading indicator"""
+        self.is_loading = False
+        self.loading_frame.pack_forget()
+
+    # ============================================================
+    # INDUSTRY CHART METHODS
+    # ============================================================
+
+    def _show_industry_chart(self):
+        """Show chart comparing stocks in selected industry/sector"""
+        sector = self.sector_var.get()
+        if sector == 'All':
+            show_warning(self.frame, "Please select a specific sector to view industry chart.")
+            return
+
+        self.industry_view_mode = True
+        self.selected_symbol = None
+
+        # Get stocks in this sector
+        sector_stocks = [(s[0], s[1]) for s in get_stock_data() if s[2] == sector]
+
+        if not sector_stocks:
+            show_warning(self.frame, f"No stocks found in {sector} sector.")
+            return
+
+        # Update list frame title
+        self.list_frame.config(text=f"{sector} Stocks")
+        self._populate_stock_list([(s[0], s[1], sector, 'Stock', True) for s in sector_stocks])
+
+        # Plot industry chart
+        self._plot_industry_chart(sector, sector_stocks)
 
     def _create_details_section(self, parent):
         """Create stock details display"""
@@ -235,14 +943,24 @@ class StockDiscoveryTab:
     def _on_search_change(self, *args):
         """Filter stock list based on search input"""
         search_term = self.search_var.get().upper()
+        self.industry_view_mode = False
 
         # Clear and repopulate
         for item in self.stock_list.get_children():
             self.stock_list.delete(item)
 
-        for symbol, name in POPULAR_STOCKS:
+        # Get change for current chart period
+        period = self.period_var.get()
+
+        for symbol, name, sector, stype, is_sp500 in get_stock_data():
             if search_term in symbol or search_term in name.upper():
-                self.stock_list.insert('', 'end', iid=symbol, values=(symbol, name))
+                change = self._get_cached_performance(symbol, period)
+                if change is not None:
+                    change_str = f"{change:+.1f}%"
+                    tag = 'gain' if change >= 0 else 'loss'
+                    self.stock_list.insert('', 'end', iid=symbol, values=(symbol, name, change_str), tags=(tag,))
+                else:
+                    self.stock_list.insert('', 'end', iid=symbol, values=(symbol, name, ''))
 
     def _search_stock(self):
         """Search for a specific stock symbol"""
@@ -393,6 +1111,93 @@ class StockDiscoveryTab:
         self.ax.set_yticks([])
         for spine in self.ax.spines.values():
             spine.set_visible(False)
+        self.canvas.draw()
+
+    def _plot_industry_chart(self, sector: str, sector_stocks: List[tuple]):
+        """Plot industry chart showing individual stocks and sector average"""
+        period = self.period_var.get()
+
+        self.ax.clear()
+        self.ax.set_facecolor("#1e1e1e")
+
+        # Collect price history for all stocks in sector
+        all_histories = {}
+        common_dates = None
+
+        for symbol, name in sector_stocks:
+            try:
+                ticker = yf.Ticker(symbol)
+                hist = ticker.history(period=period)
+                if not hist.empty:
+                    # Normalize to percentage change from start
+                    start_price = hist['Close'].iloc[0]
+                    hist['Normalized'] = ((hist['Close'] - start_price) / start_price) * 100
+                    all_histories[symbol] = hist
+
+                    if common_dates is None:
+                        common_dates = set(hist.index)
+                    else:
+                        common_dates = common_dates.intersection(set(hist.index))
+            except Exception as e:
+                self.logger.error(f"Error fetching {symbol} for industry chart: {e}")
+
+        if not all_histories:
+            self._show_empty_chart(f"No data available for {sector} sector")
+            return
+
+        # Convert to sorted list
+        common_dates = sorted(list(common_dates))
+
+        if len(common_dates) < 2:
+            self._show_empty_chart(f"Insufficient data for {sector} sector")
+            return
+
+        # Plot individual stocks with transparency
+        colors = plt.cm.tab10(np.linspace(0, 1, len(all_histories)))
+
+        for i, (symbol, hist) in enumerate(all_histories.items()):
+            # Filter to common dates
+            hist_filtered = hist[hist.index.isin(common_dates)]
+            self.ax.plot(hist_filtered.index, hist_filtered['Normalized'],
+                        linewidth=1.5, alpha=0.5, color=colors[i], label=symbol)
+
+        # Calculate and plot sector average
+        avg_values = []
+        for date in common_dates:
+            daily_values = []
+            for symbol, hist in all_histories.items():
+                if date in hist.index:
+                    daily_values.append(hist.loc[date, 'Normalized'])
+            if daily_values:
+                avg_values.append(np.mean(daily_values))
+            else:
+                avg_values.append(0)
+
+        # Plot average line (thicker, more prominent)
+        self.ax.plot(common_dates, avg_values, linewidth=3, color='#ffd93d',
+                    label=f'{sector} Average', linestyle='-', alpha=1.0)
+
+        # Add horizontal line at 0%
+        self.ax.axhline(y=0, color='wheat', linestyle='--', linewidth=1, alpha=0.5)
+
+        # Styling
+        self.ax.set_xlabel("Date", fontsize=10, color='wheat')
+        self.ax.set_ylabel("% Change", fontsize=10, color='wheat')
+        self.ax.set_title(f"{sector} Sector Performance", fontsize=12, color='wheat', fontweight='bold')
+        self.ax.tick_params(colors='wheat', labelsize=9)
+        for spine in self.ax.spines.values():
+            spine.set_color('wheat')
+
+        # Legend
+        legend = self.ax.legend(loc='upper left', fontsize=8, framealpha=0.9, ncol=2)
+        for text in legend.get_texts():
+            text.set_color('wheat')
+
+        # Format y-axis as percentage
+        self.ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda x, p: f'{x:+.1f}%'))
+
+        self.fig.autofmt_xdate()
+        self.fig.tight_layout()
         self.canvas.draw()
 
     def _add_to_holdings(self):
