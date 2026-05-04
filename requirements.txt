@@ -13,6 +13,12 @@ ttkbootstrap>=1.10.0  # For modern themed widgets including date picker
 # Data processing
 python-dateutil>=2.8.0
 
+# Stock market data
+yfinance>=0.2.0  # For fetching stock price data
+
+# Statistical analysis
+statsmodels>=0.14.0  # For LOWESS smoothing
+
 # Optional for enhanced functionality
 openpyxl>=3.0.0  # For Excel file support
 xlsxwriter>=3.0.0  # For writing Excel files

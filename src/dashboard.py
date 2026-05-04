@@ -68,6 +68,9 @@ from profile_tab import ProfileTab
 from categories_tab import CategoriesTab
 from spending_tab import SpendingTab
 from taxes_tab import TaxesTab
+from stock_discovery_tab import StockDiscoveryTab
+from stock_holdings_tab import StockHoldingsTab
+from stock_management_tab import StockManagementTab
 from tutorial import run_tutorial_if_needed, show_tutorial
 
 
@@ -193,10 +196,11 @@ class FinanceDashboard:
 
         # Section buttons
         self.section_buttons = {}
-        self.sections = ["Home", "Profile", "Forecast", "Taxes", "Data"]
+        self.sections = ["Home", "Investments", "Profile", "Forecast", "Taxes", "Data"]
 
         section_icons = {
             "Home": "🏠",
+            "Investments": "💹",
             "Profile": "👤",
             "Forecast": "📈",
             "Taxes": "💰",
@@ -247,6 +251,12 @@ class FinanceDashboard:
         #self.visualization_tab = VisualizationTab(home_notebook, self.data_manager, self.refresh_all_tabs)
         #self.analysis_tab = AnalysisTab(home_notebook, self.data_manager, self.refresh_all_tabs)
         self.asset_tab = AssetTab(home_notebook, self.data_manager, self.refresh_all_tabs)
+
+        # Investments section tabs
+        investments_notebook = self.section_notebooks["Investments"]
+        self.stock_discovery_tab = StockDiscoveryTab(investments_notebook, self.data_manager, self.refresh_in_background)
+        self.stock_holdings_tab = StockHoldingsTab(investments_notebook, self.data_manager, self.refresh_in_background)
+        self.stock_management_tab = StockManagementTab(investments_notebook, self.data_manager, self.refresh_in_background)
 
         # Profile section tabs
         profile_notebook = self.section_notebooks["Profile"]
@@ -391,6 +401,21 @@ class FinanceDashboard:
             self.logger.error(f"Error refreshing asset_tab: {e}")
 
         try:
+            self.stock_discovery_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing stock_discovery_tab: {e}")
+
+        try:
+            self.stock_holdings_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing stock_holdings_tab: {e}")
+
+        try:
+            self.stock_management_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing stock_management_tab: {e}")
+
+        try:
             self.forecast_tab.refresh_data()
         except Exception as e:
             self.logger.error(f"Error refreshing forecast_tab: {e}")
@@ -451,6 +476,21 @@ class FinanceDashboard:
             self.asset_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing asset_tab: {e}")
+
+        try:
+            self.stock_discovery_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing stock_discovery_tab: {e}")
+
+        try:
+            self.stock_holdings_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing stock_holdings_tab: {e}")
+
+        try:
+            self.stock_management_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing stock_management_tab: {e}")
 
         try:
             self.forecast_tab.refresh_data()

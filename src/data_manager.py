@@ -150,6 +150,20 @@ class DataManager:
                 )
             ''')
 
+            # Create stock_holdings table for individual stock positions
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS stock_holdings (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    symbol TEXT NOT NULL,
+                    shares REAL NOT NULL DEFAULT 0,
+                    purchase_price REAL DEFAULT 0,
+                    purchase_date DATE,
+                    notes TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+
             # ============================================================
             # INDEXES FOR PERFORMANCE
             # ============================================================
@@ -1361,6 +1375,101 @@ class DataManager:
         except Exception as e:
             self.logger.error(f"Error getting total investments with contributions: {e}")
             return self.get_total_investments_value()
+
+    # ============================================================
+    # STOCK HOLDINGS MANAGEMENT
+    # ============================================================
+
+    def add_stock_holding(self, symbol: str, shares: float, purchase_price: float = 0,
+                          purchase_date: str = None, notes: str = None) -> Optional[int]:
+        """Add a new stock holding"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    INSERT INTO stock_holdings (symbol, shares, purchase_price, purchase_date, notes)
+                    VALUES (?, ?, ?, ?, ?)
+                ''', (symbol.upper(), shares, purchase_price, purchase_date, notes))
+                return cursor.lastrowid
+        except Exception as e:
+            self.logger.error(f"Error adding stock holding: {e}")
+            return None
+
+    def update_stock_holding(self, holding_id: int, symbol: str = None, shares: float = None,
+                             purchase_price: float = None, purchase_date: str = None,
+                             notes: str = None) -> bool:
+        """Update an existing stock holding"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                updates = []
+                values = []
+                if symbol is not None:
+                    updates.append("symbol = ?")
+                    values.append(symbol.upper())
+                if shares is not None:
+                    updates.append("shares = ?")
+                    values.append(shares)
+                if purchase_price is not None:
+                    updates.append("purchase_price = ?")
+                    values.append(purchase_price)
+                if purchase_date is not None:
+                    updates.append("purchase_date = ?")
+                    values.append(purchase_date)
+                if notes is not None:
+                    updates.append("notes = ?")
+                    values.append(notes)
+                if updates:
+                    updates.append("updated_at = CURRENT_TIMESTAMP")
+                    values.append(holding_id)
+                    cursor.execute(f'''
+                        UPDATE stock_holdings SET {", ".join(updates)} WHERE id = ?
+                    ''', values)
+                    return True
+                return False
+        except Exception as e:
+            self.logger.error(f"Error updating stock holding: {e}")
+            return False
+
+    def delete_stock_holding(self, holding_id: int) -> bool:
+        """Delete a stock holding"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('DELETE FROM stock_holdings WHERE id = ?', (holding_id,))
+                return cursor.rowcount > 0
+        except Exception as e:
+            self.logger.error(f"Error deleting stock holding: {e}")
+            return False
+
+    def get_stock_holdings_df(self) -> pd.DataFrame:
+        """Get all stock holdings as DataFrame"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                df = pd.read_sql_query('SELECT * FROM stock_holdings ORDER BY symbol', conn)
+                return df
+        except Exception as e:
+            self.logger.error(f"Error getting stock holdings: {e}")
+            return pd.DataFrame()
+
+    def get_stock_holding(self, holding_id: int) -> Optional[Dict]:
+        """Get a single stock holding by ID"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT * FROM stock_holdings WHERE id = ?', (holding_id,))
+                row = cursor.fetchone()
+                if row:
+                    return dict(row)
+                return None
+        except Exception as e:
+            self.logger.error(f"Error getting stock holding: {e}")
+            return None
 
     # ============================================================
     # SAVINGS ACCOUNTS MANAGEMENT

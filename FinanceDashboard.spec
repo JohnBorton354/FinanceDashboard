@@ -2,9 +2,17 @@
 # PyInstaller spec file for Finance Dashboard
 
 import sys
+import os
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 block_cipher = None
+
+# Get the directory containing this spec file - MUST be before hidden_imports
+SPEC_DIR = os.path.dirname(os.path.abspath(__file__)) if '__file__' in dir() else os.getcwd()
+SRC_PATH = os.path.join(SPEC_DIR, 'src')
+
+# Add src to sys.path BEFORE defining hidden_imports so PyInstaller can find local modules
+sys.path.insert(0, SRC_PATH)
 
 # Collect data files for ttkbootstrap themes
 ttkbootstrap_datas = collect_data_files('ttkbootstrap')
@@ -34,6 +42,11 @@ hidden_imports = [
     'dateutil',
     'openpyxl',
     'xlsxwriter',
+    # Statistical analysis
+    'statsmodels',
+    'statsmodels.nonparametric',
+    'statsmodels.nonparametric.smoothers_lowess',
+    'patsy',  # Required by statsmodels
     # Project modules
     'dashboard',
     'data_manager',
@@ -47,19 +60,14 @@ hidden_imports = [
     'budget_tab',
     'forecast_tab',
     'profile_tab',
+    'spending_tab',
+    'categories_tab',
+    'taxes_tab',
+    'tutorial',
     'constants',
     'utils',
     'Logger',
 ]
-
-import os
-
-# Get the directory containing this spec file
-SPEC_DIR = os.path.dirname(os.path.abspath(__file__)) if '__file__' in dir() else os.getcwd()
-SRC_PATH = os.path.join(SPEC_DIR, 'src')
-
-# Add src to sys.path so PyInstaller can find the modules
-sys.path.insert(0, SRC_PATH)
 
 a = Analysis(
     ['src\\finance_dashboard_main.py'],
@@ -68,22 +76,6 @@ a = Analysis(
     datas=[
         ('dashImage.ico', '.'),
         ('src\\dashImage.ico', '.'),
-        # Include all source Python modules in the bundle root
-        ('src\\dashboard.py', '.'),
-        ('src\\data_manager.py', '.'),
-        ('src\\input_tab.py', '.'),
-        ('src\\import_tab.py', '.'),
-        ('src\\home_tab.py', '.'),
-        ('src\\analysis_tab.py', '.'),
-        ('src\\timeline_tab.py', '.'),
-        ('src\\visualization_tab.py', '.'),
-        ('src\\asset_tab.py', '.'),
-        ('src\\budget_tab.py', '.'),
-        ('src\\forecast_tab.py', '.'),
-        ('src\\profile_tab.py', '.'),
-        ('src\\constants.py', '.'),
-        ('src\\utils.py', '.'),
-        ('src\\Logger.py', '.'),
     ] + ttkbootstrap_datas,
     hiddenimports=hidden_imports,
     hookspath=[],
