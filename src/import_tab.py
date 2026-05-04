@@ -13,9 +13,27 @@ from constants import *
 from Logger import *
 from utils import *
 
+# Common credit card statement column name mappings
+CREDIT_CARD_DATE_COLUMNS = [
+    'transaction date', 'trans date', 'post date', 'posted date', 'posting date',
+    'trans. date', 'date posted', 'purchase date', 'activity date'
+]
+
+CREDIT_CARD_AMOUNT_COLUMNS = [
+    'amount', 'transaction amount', 'trans amount', 'charges', 'charge',
+    'debit', 'credit', 'payment', 'purchase amount'
+]
+
+CREDIT_CARD_DESCRIPTION_COLUMNS = [
+    'description', 'merchant', 'name', 'merchant name', 'trans. description',
+    'transaction description', 'payee', 'vendor', 'memo', 'details',
+    'merchant description', 'purchase description'
+]
+
+
 class ImportTab:
     """Handles CSV import interface with intelligent category mapping and inline editing"""
-    
+
     def __init__(self, parent_notebook, data_manager, refresh_callback: Callable):
         self.parent_notebook = parent_notebook
         self.data_manager = data_manager
@@ -55,11 +73,12 @@ class ImportTab:
         instructions_frame.pack(fill='x', padx=10, pady=5)
         
         instructions = """CSV File Format Requirements:
-• Required columns: date, type, amount, description
+• Required columns: date, type, amount, description (or credit card statement format)
 • Optional columns: category, subcategory
+• Credit Card Statements: Auto-detects columns like 'Transaction Date', 'Merchant', 'Debit', 'Credit', etc.
 • Smart Import: If category/subcategory are missing, the system will try to identify them based on learned patterns
 • Date formats supported: YYYY-MM-DD or MM/DD/YYYY (e.g., 2024-01-15 or 01/15/2024)
-• Type: "Income" or "Expense"
+• Type: "Income", "Expense", or "Contribution" (select File Type for credit card imports)
 • Amount: Positive numbers only
 • Double-click any transaction to edit category/subcategory before importing
 • Click column headers to sort
@@ -130,7 +149,114 @@ class ImportTab:
         
         # Bind double-click event
         self.preview_tree.bind('<Double-1>', self._on_double_click)
-    
+
+        # Bind right-click event for context menu
+        self.preview_tree.bind('<Button-3>', self._on_right_click)
+
+        # Create context menu
+        self.context_menu = tk.Menu(self.preview_tree, tearoff=0)
+        self.context_menu.add_command(label="Edit", command=self._edit_selected_item)
+        self.context_menu.add_separator()
+        self.context_menu.add_command(label="Delete", command=self._delete_selected_items)
+
+    def _on_right_click(self, event):
+        """Handle right-click to show context menu"""
+        # Select item under cursor
+        item = self.preview_tree.identify_row(event.y)
+        if item:
+            # Add to selection if not already selected
+            current_selection = self.preview_tree.selection()
+            if item not in current_selection:
+                self.preview_tree.selection_set(item)
+
+            # Show context menu
+            try:
+                self.context_menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                self.context_menu.grab_release()
+
+    def _delete_selected_items(self):
+        """Delete selected items from preview"""
+        selected_items = self.preview_tree.selection()
+        if not selected_items:
+            return
+
+        # Get values for selected items to remove from data
+        items_to_remove = []
+        for item_id in selected_items:
+            values = self.preview_tree.item(item_id, 'values')
+            items_to_remove.append({
+                'date': values[0],
+                'description': values[5],
+                'amount': values[4]
+            })
+
+        # Remove from csv_preview_data
+        self.csv_preview_data = [
+            row for row in self.csv_preview_data
+            if not any(
+                row['date'] == item['date'] and
+                row['description'] == item['description'] and
+                row['amount'] == item['amount']
+                for item in items_to_remove
+            )
+        ]
+
+        # Remove from tree
+        for item_id in selected_items:
+            self.preview_tree.delete(item_id)
+
+        # Update status and unidentified rows
+        self.unidentified_rows = [row for row in self.csv_preview_data if row['needs_review']]
+        self._update_status_counts()
+
+    def _edit_selected_item(self):
+        """Edit the first selected item"""
+        selected_items = self.preview_tree.selection()
+        if not selected_items:
+            return
+
+        item_id = selected_items[0]
+        values = self.preview_tree.item(item_id, 'values')
+
+        # Find corresponding data row
+        for row in self.csv_preview_data:
+            if (row['date'] == values[0] and
+                row['description'] == values[5] and
+                row['amount'] == values[4]):
+                self._show_edit_dialog(item_id, row)
+                break
+
+    def _remove_auto_identified(self):
+        """Remove all auto-identified items from preview, keeping only items needing review"""
+        if not self.csv_preview_data:
+            return
+
+        # Count items to remove
+        identified_count = sum(1 for row in self.csv_preview_data if row['status'] == 'Identified')
+        if identified_count == 0:
+            show_info(self.frame, "No Items to Remove", "There are no auto-identified items to remove.")
+            return
+
+        # Confirm removal
+        if not ask_yes_no(self.frame, "Remove Identified Items",
+                         f"Remove {identified_count} auto-identified items from preview?\n\n"
+                         "Only items needing review will remain."):
+            return
+
+        # Keep only items that need review (not auto-identified)
+        self.csv_preview_data = [
+            row for row in self.csv_preview_data
+            if row['status'] != 'Identified'
+        ]
+
+        # Update unidentified rows
+        self.unidentified_rows = [row for row in self.csv_preview_data if row['needs_review']]
+
+        # Refresh display
+        self._refresh_preview_display()
+        self._update_status_counts()
+
     def _sort_column(self, col):
         self.logger.debug("Entered")
         """Sort treeview by column"""
@@ -204,6 +330,7 @@ class ImportTab:
         button_frame.pack(side='right', padx=10)
         
         ttk.Button(button_frame, text="Import All", command=self.import_csv_data).pack(side='left', padx=5)
+        ttk.Button(button_frame, text="Remove Identified", command=self._remove_auto_identified).pack(side='left', padx=5)
         ttk.Button(button_frame, text="Export Unidentified", command=self.export_unidentified).pack(side='left', padx=5)
         ttk.Button(button_frame, text="Clear Preview", command=self.clear_preview).pack(side='left', padx=5)
 
@@ -1103,6 +1230,46 @@ class ImportTab:
             available_columns = set(rows[0].keys())
             missing_columns = required_columns - available_columns
 
+            # If required columns are missing, try to map credit card statement columns
+            column_mapping = None
+            if missing_columns:
+                mapped_rows, column_mapping = self._map_credit_card_columns(rows)
+                if mapped_rows:
+                    rows = mapped_rows
+                    # Show info about column mapping
+                    mapping_info = []
+                    if 'date' in column_mapping:
+                        mapping_info.append(f"Date: '{column_mapping['date']}'")
+                    if 'amount' in column_mapping:
+                        mapping_info.append(f"Amount: '{column_mapping['amount']}'")
+                    elif 'debit' in column_mapping or 'credit' in column_mapping:
+                        if column_mapping.get('debit'):
+                            mapping_info.append(f"Debit: '{column_mapping['debit']}'")
+                        if column_mapping.get('credit'):
+                            mapping_info.append(f"Credit: '{column_mapping['credit']}'")
+                    if 'description' in column_mapping:
+                        mapping_info.append(f"Description: '{column_mapping['description']}'")
+
+                    show_info(self.frame, "Credit Card Format Detected",
+                        f"Mapped columns from credit card statement:\n\n" +
+                        "\n".join(mapping_info) +
+                        "\n\nPlease select a File Type (Expense/Income) if not auto-detected.")
+
+                    # Re-check available columns after mapping
+                    available_columns = set(rows[0].keys())
+                    missing_columns = required_columns - available_columns
+                else:
+                    show_error(self.frame, "Error",
+                        f"Missing required columns: {', '.join(missing_columns)}\n\n"
+                        "Expected columns: date, type, amount, description\n\n"
+                        "Or credit card format with columns like:\n"
+                        "• Date: 'Transaction Date', 'Post Date', etc.\n"
+                        "• Amount: 'Amount', 'Debit', 'Credit', etc.\n"
+                        "• Description: 'Description', 'Merchant', 'Name', etc.")
+                    self.import_status_var.set(f"Error: Missing columns - {', '.join(missing_columns)}")
+                    return
+
+            # If still missing columns after mapping, show error
             if missing_columns:
                 show_error(self.frame, "Error", f"Missing required columns: {', '.join(missing_columns)}")
                 self.import_status_var.set(f"Error: Missing columns - {', '.join(missing_columns)}")
@@ -1132,10 +1299,21 @@ class ImportTab:
                     # Get transaction type (use override or from file)
                     if file_type_override:
                         transaction_type = file_type_override
+                        # For credit card imports with debit/credit columns,
+                        # credits (payments/refunds) should be treated as Income
+                        if row.get('_is_credit') and file_type_override == 'Expense':
+                            transaction_type = 'Income'
                     elif has_type:
                         transaction_type = row['type'].strip()
                         if transaction_type not in VALID_TRANSACTION_TYPES:
                             raise ValueError(f"Invalid type: {transaction_type}")
+                    elif column_mapping:
+                        # Credit card statement without type - default to Expense
+                        # unless it's marked as a credit/payment
+                        if row.get('_is_credit'):
+                            transaction_type = 'Income'
+                        else:
+                            transaction_type = 'Expense'
                     else:
                         raise ValueError("No type column and no file type selected")
                     
@@ -1254,6 +1432,121 @@ class ImportTab:
             self.csv_preview_data = self.unidentified_rows
             self._update_status_counts()
     
+    def _map_credit_card_columns(self, rows):
+        """
+        Attempt to map credit card statement columns to expected column names.
+        Returns (mapped_rows, column_mapping) or (None, None) if mapping fails.
+        """
+        if not rows:
+            return None, None
+
+        available_columns = {col.lower().strip(): col for col in rows[0].keys()}
+        column_mapping = {}
+
+        # Try to find date column
+        date_col = None
+        for candidate in CREDIT_CARD_DATE_COLUMNS:
+            if candidate in available_columns:
+                date_col = available_columns[candidate]
+                column_mapping['date'] = date_col
+                break
+        # Also check exact 'date' match
+        if not date_col and 'date' in available_columns:
+            date_col = available_columns['date']
+            column_mapping['date'] = date_col
+
+        # Try to find amount column(s)
+        amount_col = None
+        debit_col = None
+        credit_col = None
+        for candidate in CREDIT_CARD_AMOUNT_COLUMNS:
+            if candidate in available_columns:
+                col_name = available_columns[candidate]
+                if candidate in ['debit', 'charge', 'charges']:
+                    debit_col = col_name
+                elif candidate in ['credit', 'payment']:
+                    credit_col = col_name
+                else:
+                    amount_col = col_name
+                    column_mapping['amount'] = amount_col
+                    break
+
+        # If we found debit/credit but no amount, we'll combine them
+        if not amount_col and (debit_col or credit_col):
+            column_mapping['debit'] = debit_col
+            column_mapping['credit'] = credit_col
+
+        # Try to find description column
+        desc_col = None
+        for candidate in CREDIT_CARD_DESCRIPTION_COLUMNS:
+            if candidate in available_columns:
+                desc_col = available_columns[candidate]
+                column_mapping['description'] = desc_col
+                break
+
+        # Check if we found enough columns
+        has_date = 'date' in column_mapping
+        has_amount = 'amount' in column_mapping or ('debit' in column_mapping or 'credit' in column_mapping)
+        has_description = 'description' in column_mapping
+
+        if not (has_date and has_amount and has_description):
+            return None, None
+
+        # Map the rows to standard format
+        mapped_rows = []
+        for row in rows:
+            mapped_row = {}
+
+            # Map date
+            mapped_row['date'] = row.get(column_mapping.get('date', ''), '')
+
+            # Map amount - handle debit/credit columns or signed amounts
+            if 'amount' in column_mapping:
+                amount_str = row.get(column_mapping['amount'], '0')
+                # Remove currency symbols and commas
+                amount_str = amount_str.replace('$', '').replace(',', '').replace('(', '-').replace(')', '').strip()
+                try:
+                    amount = float(amount_str) if amount_str else 0
+                except ValueError:
+                    amount = 0
+                # Credit card charges are typically positive expenses
+                mapped_row['amount'] = str(abs(amount))
+            else:
+                # Handle separate debit/credit columns
+                debit_str = row.get(column_mapping.get('debit', ''), '0') or '0'
+                credit_str = row.get(column_mapping.get('credit', ''), '0') or '0'
+                debit_str = debit_str.replace('$', '').replace(',', '').replace('(', '-').replace(')', '').strip()
+                credit_str = credit_str.replace('$', '').replace(',', '').replace('(', '-').replace(')', '').strip()
+                try:
+                    debit = abs(float(debit_str)) if debit_str else 0
+                except ValueError:
+                    debit = 0
+                try:
+                    credit = abs(float(credit_str)) if credit_str else 0
+                except ValueError:
+                    credit = 0
+                # Debit is expense, credit is payment/refund
+                if debit > 0:
+                    mapped_row['amount'] = str(debit)
+                    mapped_row['_is_credit'] = False
+                elif credit > 0:
+                    mapped_row['amount'] = str(credit)
+                    mapped_row['_is_credit'] = True  # Mark as credit/payment
+                else:
+                    mapped_row['amount'] = '0'
+
+            # Map description
+            mapped_row['description'] = row.get(column_mapping.get('description', ''), '')
+
+            # Copy any existing type, category, subcategory if present
+            for col in ['type', 'category', 'subcategory']:
+                if col in row:
+                    mapped_row[col] = row[col]
+
+            mapped_rows.append(mapped_row)
+
+        return mapped_rows, column_mapping
+
     def validateCategorySubcategory(self, transaction_type, category, subcategory):
         self.logger.debug("Entered")
         reason = None
