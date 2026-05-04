@@ -116,6 +116,7 @@ class ImportTab:
         
         # Track sort state for each column
         self.sort_reverse = {col: False for col in self.preview_columns}
+        self.current_sort_column = None  # Track which column is currently sorted
         
         column_widths = {
             'date': 100,
@@ -280,11 +281,14 @@ class ImportTab:
         
         # Toggle sort direction for next click
         self.sort_reverse[col] = not self.sort_reverse[col]
-        
+
+        # Track current sort column
+        self.current_sort_column = col
+
         # Update column heading to show sort direction
         direction = '▼' if self.sort_reverse[col] else '▲'
         self.preview_tree.heading(col, text=f"{col.title()} {direction}")
-        
+
         # Reset other column headings
         for other_col in self.preview_columns:
             if other_col != col:
@@ -460,10 +464,38 @@ class ImportTab:
                     row['status'] = row_data['status']
                     row['tag'] = row_data['tag']
 
+            # Store identifying info for the edited row
+            edited_date = row_data['date']
+            edited_desc = row_data['description']
+            edited_amount = row_data['amount']
+
+            # Store current sort state
+            sort_col = self.current_sort_column
+            # Note: sort_reverse has already been toggled, so we need the opposite to re-apply
+            sort_direction = not self.sort_reverse.get(sort_col, False) if sort_col else False
+
             self._refresh_preview_display()
+
+            # Re-apply sort if one was active
+            if sort_col:
+                # Set reverse to opposite so _sort_column toggles it back
+                self.sort_reverse[sort_col] = sort_direction
+                self._sort_column(sort_col)
+
+            # Find and select the edited row, then scroll to it
+            for child_id in self.preview_tree.get_children(''):
+                values = self.preview_tree.item(child_id, 'values')
+                if (values[0] == edited_date and
+                    values[5] == edited_desc and
+                    values[4] == edited_amount):
+                    self.preview_tree.selection_set(child_id)
+                    self.preview_tree.focus(child_id)
+                    self.preview_tree.see(child_id)
+                    break
+
             # Update counters
             self._update_status_counts()
-            
+
             dialog.destroy()
         ttk.Button(button_frame, text="Save", command=save_edit).pack(side=tk.LEFT, padx=5)
         ttk.Button(button_frame, text="Cancel", command=dialog.destroy).pack(side=tk.LEFT, padx=5)
