@@ -3,6 +3,7 @@ Stock Discovery Tab
 Allows users to search for stocks, view price history, and add to holdings.
 """
 
+import json
 import tkinter as tk
 from tkinter import ttk
 import ttkbootstrap as tb
@@ -11,15 +12,22 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import numpy as np
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Callable, Dict, List
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
 import yfinance as yf
-
+import queue
 from Logger import Logger
 from utils import show_info, show_warning, show_error
+import requests
+import os
 
+CACHE_DIR = "stock_cache"
+SP500_FILE = os.path.join(CACHE_DIR, "sp500.json")
+NASDAQ_FILE = os.path.join(CACHE_DIR, "nasdaq100.json")
+
+CACHE_MAX_AGE_DAYS = 7
 
 # GICS Sector mapping
 GICS_SECTOR_MAP = {
@@ -77,37 +85,108 @@ ETF_DATA = [
 _stock_data_cache: List[tuple] = []
 _stock_data_loaded = False
 
+def _is_cache_valid(path: str) -> bool:
+    if not os.path.exists(path):
+        return False
+
+    modified_time = datetime.fromtimestamp(os.path.getmtime(path))
+    return datetime.now() - modified_time < timedelta(days=CACHE_MAX_AGE_DAYS)
+
+
+def _load_cache(path: str):
+    if os.path.exists(path):
+        with open(path, "r") as f:
+            return json.load(f)
+    return None
+
+
+def _save_cache(path: str, data):
+    with open(path, "w") as f:
+        json.dump(data, f)
 
 def fetch_sp500_stocks() -> List[tuple]:
-    """Fetch S&P 500 components from Wikipedia"""
+    """Fetch S&P 500 components with offline cache"""
+
+    # ✅ try cache first
+    if _is_cache_valid(SP500_FILE):
+        cached = _load_cache(SP500_FILE)
+        if cached:
+            return [tuple(x) for x in cached]
+
     try:
-        url = 'https://en.wikipedia.org/wiki/List_of_S%26P_500_companies'
-        tables = pd.read_html(url)
+        url = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
+
+        headers = {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/120 Safari/537.36"
+            )
+        }
+
+        response = requests.get(url, headers=headers, timeout=10)
+        response.raise_for_status()
+
+        tables = pd.read_html(response.text)
         df = tables[0]
+
         stocks = []
         for _, row in df.iterrows():
-            symbol = row['Symbol'].replace('.', '-')  # Handle BRK.B -> BRK-B
+            symbol = row['Symbol'].replace('.', '-')
             name = row['Security']
             gics_sector = row.get('GICS Sector', 'Other')
             sector = GICS_SECTOR_MAP.get(gics_sector, 'Other')
+
             stocks.append((symbol, name, sector, 'Stock', True))
+
+        # ✅ save cache
+        _save_cache(SP500_FILE, stocks)
+
         return stocks
+
     except Exception as e:
         Logger.get_instance().error(f"Error fetching S&P 500: {e}")
+
+        # fallback to stale cache if available
+        cached = _load_cache(SP500_FILE)
+        if cached:
+            return [tuple(x) for x in cached]
+
         return []
 
 
 def fetch_nasdaq100_stocks() -> List[tuple]:
-    """Fetch Nasdaq 100 components from Wikipedia"""
+    """Fetch Nasdaq 100 components with offline cache"""
+
+    if _is_cache_valid(NASDAQ_FILE):
+        cached = _load_cache(NASDAQ_FILE)
+        if cached:
+            return [tuple(x) for x in cached]
+
     try:
-        url = 'https://en.wikipedia.org/wiki/Nasdaq-100'
-        tables = pd.read_html(url)
-        # Find the table with Company and Ticker columns
+        url = "https://en.wikipedia.org/w/api.php"
+
+        params = {
+            "action": "parse",
+            "page": "Nasdaq-100",
+            "format": "json",
+            "prop": "text",
+            "formatversion": 2
+        }
+
+        r = requests.get(url, params=params, timeout=10)
+        data = r.json()
+        html = data["parse"]["text"]
+
+        tables = pd.read_html(html)
+
+        df = None
         for table in tables:
             if 'Ticker' in table.columns or 'Symbol' in table.columns:
                 df = table
                 break
-        else:
+
+        if df is None:
             return []
 
         stocks = []
@@ -117,11 +196,20 @@ def fetch_nasdaq100_stocks() -> List[tuple]:
         for _, row in df.iterrows():
             symbol = str(row[ticker_col]).replace('.', '-')
             name = row[name_col] if name_col in df.columns else symbol
-            # Most Nasdaq 100 are tech
+
             stocks.append((symbol, name, 'Technology', 'Stock', False))
+
+        _save_cache(NASDAQ_FILE, stocks)
+
         return stocks
+
     except Exception as e:
         Logger.get_instance().error(f"Error fetching Nasdaq 100: {e}")
+
+        cached = _load_cache(NASDAQ_FILE)
+        if cached:
+            return [tuple(x) for x in cached]
+
         return []
 
 
@@ -463,7 +551,7 @@ class StockDiscoveryTab:
 
         # Industry chart button
         self.industry_btn = tb.Button(btn_row, text="Industry Chart", command=self._show_industry_chart,
-                  bootstyle="info-outline", width=12)
+                  bootstyle="info-outline", width=14)
         self.industry_btn.pack(side='left', padx=2)
 
     def _create_performance_section(self, parent):
@@ -770,44 +858,62 @@ class StockDiscoveryTab:
         self._show_loading("Fetching stock list...")
         threading.Thread(target=self._preload_all_data, daemon=True).start()
 
+    def _safe_after(self, func):
+        if self.frame:
+            try:
+                self.frame.after(0, func)
+            except Exception as e:
+                self.logger.error(f"after() failed: {e}")
+
     def _preload_all_data(self):
-        """Preload performance data for all stocks in background"""
-        # First, fetch the stock list (this may take a moment)
         stock_data = get_stock_data()
         symbols = [s[0] for s in stock_data]
 
-        # Update UI to show stock list is loaded
-        self.frame.after(0, lambda: self._populate_stock_list())
-        self.frame.after(0, lambda: self.loading_label.config(text="Loading performance data..."))
+        self._safe_after(self._populate_stock_list)
+        self._safe_after(lambda: self.loading_label.config(text="Loading performance data..."))
 
         periods = ['1d', '5d', '1mo', '3mo']
         total_tasks = len(symbols) * len(periods)
-        completed = 0
 
-        def fetch_perf_data(symbol, period):
-            return (symbol, period, self._get_performance(symbol, period))
+        self.result_queue = queue.Queue()
+        self.completed = 0
 
-        # Use ThreadPoolExecutor for parallel fetching
-        with ThreadPoolExecutor(max_workers=10) as executor:
-            futures = []
-            for symbol in symbols:
-                for period in periods:
-                    futures.append(executor.submit(fetch_perf_data, symbol, period))
+        def worker(symbol, period):
+            try:
+                change = self._get_performance(symbol, period)
+                self.result_queue.put((symbol, period, change, None))
+            except Exception as e:
+                self.result_queue.put((symbol, period, None, e))
 
-            for future in as_completed(futures):
-                try:
-                    symbol, period, change = future.result()
-                    # Cache is already updated in _get_performance
-                except Exception as e:
-                    self.logger.error(f"Error in preload: {e}")
+        self.executor = ThreadPoolExecutor(max_workers=10)
 
-                completed += 1
-                # Update progress on main thread
-                self.frame.after(0, lambda c=completed, t=total_tasks:
-                               self._update_loading_progress(c, t))
+        for symbol in symbols:
+            for period in periods:
+                self.executor.submit(worker, symbol, period)
 
-        self.preload_complete = True
-        self.frame.after(0, self._on_preload_complete)
+        self._process_queue(total_tasks)
+
+
+    def _process_queue(self, total_tasks):
+        try:
+            while not self.result_queue.empty():
+                symbol, period, change, error = self.result_queue.get()
+
+                if error:
+                    self.logger.error(f"Error in preload: {error}")
+
+                self.completed += 1
+                self._update_loading_progress(self.completed, total_tasks)
+
+            if self.completed < total_tasks:
+                self._safe_after(lambda: self._process_queue(total_tasks))
+            else:
+                self.preload_complete = True
+                self._on_preload_complete()
+
+        except Exception as e:
+            self.logger.error(f"Queue processing error: {e}")
+        
 
     def _on_preload_complete(self):
         """Called when preload finishes - update UI"""

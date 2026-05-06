@@ -71,6 +71,7 @@ from taxes_tab import TaxesTab
 from stock_discovery_tab import StockDiscoveryTab
 from stock_holdings_tab import StockHoldingsTab
 from stock_management_tab import StockManagementTab
+from stock_summary_tab import StockSummaryTab
 from tutorial import run_tutorial_if_needed, show_tutorial
 
 
@@ -254,6 +255,7 @@ class FinanceDashboard:
 
         # Investments section tabs
         investments_notebook = self.section_notebooks["Investments"]
+        self.stock_summary_tab = StockSummaryTab(investments_notebook, self.data_manager, self.refresh_in_background)
         self.stock_discovery_tab = StockDiscoveryTab(investments_notebook, self.data_manager, self.refresh_in_background)
         self.stock_holdings_tab = StockHoldingsTab(investments_notebook, self.data_manager, self.refresh_in_background)
         self.stock_management_tab = StockManagementTab(investments_notebook, self.data_manager, self.refresh_in_background)
