@@ -55,6 +55,22 @@ def get_logs_path(filename: str) -> str:
 
     return os.path.join(logs_folder, filename)
 
+
+def get_cache_path() -> str:
+    """Get path for stock cache in the StockCache subfolder.
+
+    Creates the StockCache folder if it doesn't exist.
+    """
+    base_path = get_app_base_path()
+    cache_folder = os.path.join(base_path, "StockCache")
+
+    # Create StockCache folder if it doesn't exist
+    if not os.path.exists(cache_folder):
+        os.makedirs(cache_folder)
+
+    return cache_folder
+
+
 from input_tab import InputTab
 from import_tab import ImportTab
 from analysis_tab import AnalysisTab
@@ -72,6 +88,7 @@ from stock_discovery_tab import StockDiscoveryTab
 from stock_holdings_tab import StockHoldingsTab
 from stock_management_tab import StockManagementTab
 from stock_summary_tab import StockSummaryTab
+from stock_cache import StockCache
 from tutorial import run_tutorial_if_needed, show_tutorial
 
 
@@ -85,6 +102,9 @@ class FinanceDashboard:
 
         self.logger = Logger.get_instance()
         self.logger.debug("Entered")
+
+        # Initialize stock cache directory
+        StockCache.set_cache_dir(get_cache_path())
 
         # Set seaborn style
         sns.set_style("darkgrid")

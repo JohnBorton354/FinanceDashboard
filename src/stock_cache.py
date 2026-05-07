@@ -1,0 +1,396 @@
+"""
+Stock Cache Module
+Provides centralized caching for stock data to reduce API calls and startup time.
+"""
+
+import json
+import os
+from datetime import datetime, timedelta
+from typing import Dict, List, Optional, Any
+from Logger import Logger
+
+# Cache configuration
+CACHE_MAX_AGE = {
+    'stock_list': timedelta(days=7),      # Stock lists (S&P 500, Nasdaq) - refresh weekly
+    'performance': timedelta(hours=4),     # Performance data - refresh every 4 hours during market
+    'fundamentals': timedelta(days=1),     # P/E, market cap, etc. - refresh daily
+    'price_history': timedelta(days=1),   # Price history - update daily for latest prices
+}
+
+
+class StockCache:
+    """Centralized cache manager for stock data"""
+
+    _instance = None
+    _cache_dir = None
+
+    @classmethod
+    def get_instance(cls) -> 'StockCache':
+        """Get singleton instance"""
+        if cls._instance is None:
+            cls._instance = StockCache()
+        return cls._instance
+
+    @classmethod
+    def set_cache_dir(cls, cache_dir: str):
+        """Set the cache directory (called from dashboard on startup)"""
+        cls._cache_dir = cache_dir
+        if cls._instance:
+            cls._instance._init_cache_dir()
+
+    def __init__(self):
+        self.logger = Logger.get_instance()
+        self._memory_cache = {}  # In-memory cache for fast access
+        self._init_cache_dir()
+
+    def _init_cache_dir(self):
+        """Initialize cache directory structure"""
+        if not self._cache_dir:
+            # Default fallback - use current directory
+            self._cache_dir = os.path.join(os.path.dirname(__file__), '..', 'StockCache')
+
+        # Create subdirectories
+        self._dirs = {
+            'lists': os.path.join(self._cache_dir, 'lists'),
+            'performance': os.path.join(self._cache_dir, 'performance'),
+            'fundamentals': os.path.join(self._cache_dir, 'fundamentals'),
+            'price_history': os.path.join(self._cache_dir, 'price_history'),
+        }
+
+        for dir_path in [self._cache_dir] + list(self._dirs.values()):
+            if not os.path.exists(dir_path):
+                try:
+                    os.makedirs(dir_path)
+                except Exception as e:
+                    self.logger.error(f"Failed to create cache directory {dir_path}: {e}")
+
+    def _get_file_path(self, category: str, key: str) -> str:
+        """Get file path for a cache entry"""
+        safe_key = key.replace('/', '_').replace('\\', '_')
+        return os.path.join(self._dirs.get(category, self._cache_dir), f"{safe_key}.json")
+
+    def _is_cache_valid(self, file_path: str, max_age: timedelta) -> bool:
+        """Check if cache file exists and is not expired"""
+        if not os.path.exists(file_path):
+            return False
+
+        try:
+            modified_time = datetime.fromtimestamp(os.path.getmtime(file_path))
+            return datetime.now() - modified_time < max_age
+        except Exception:
+            return False
+
+    def _read_cache_file(self, file_path: str) -> Optional[Dict]:
+        """Read and parse a cache file"""
+        try:
+            if os.path.exists(file_path):
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    return json.load(f)
+        except Exception as e:
+            self.logger.error(f"Error reading cache file {file_path}: {e}")
+        return None
+
+    def _write_cache_file(self, file_path: str, data: Any):
+        """Write data to cache file"""
+        try:
+            with open(file_path, 'w', encoding='utf-8') as f:
+                json.dump(data, f, indent=2, default=str)
+        except Exception as e:
+            self.logger.error(f"Error writing cache file {file_path}: {e}")
+
+    # ========================================
+    # Stock List Caching (S&P 500, Nasdaq, etc.)
+    # ========================================
+
+    def _validate_stock_list(self, data) -> bool:
+        """Validate that cached data is a valid stock list"""
+        if not isinstance(data, list):
+            return False
+        if len(data) == 0:
+            return False
+        # Check first item is a tuple/list with expected structure
+        first = data[0]
+        if not isinstance(first, (list, tuple)):
+            return False
+        if len(first) < 2:  # At minimum need symbol and name
+            return False
+        # Check symbol looks valid (not HTML)
+        symbol = str(first[0])
+        if '<' in symbol or '>' in symbol or len(symbol) > 10:
+            return False
+        return True
+
+    def get_stock_list(self, list_name: str) -> Optional[List[tuple]]:
+        """Get cached stock list"""
+        file_path = self._get_file_path('lists', list_name)
+
+        if self._is_cache_valid(file_path, CACHE_MAX_AGE['stock_list']):
+            data = self._read_cache_file(file_path)
+            if data and self._validate_stock_list(data):
+                return [tuple(item) for item in data]
+            elif data:
+                # Invalid cache data, delete it
+                self.logger.warning(f"Invalid stock list cache for {list_name}, removing")
+                try:
+                    import os
+                    os.remove(file_path)
+                except Exception:
+                    pass
+        return None
+
+    def save_stock_list(self, list_name: str, stocks: List[tuple]):
+        """Save stock list to cache"""
+        # Validate before saving
+        if not self._validate_stock_list(stocks):
+            self.logger.error(f"Refusing to cache invalid stock list for {list_name}")
+            return
+        file_path = self._get_file_path('lists', list_name)
+        self._write_cache_file(file_path, stocks)
+
+    def get_stale_stock_list(self, list_name: str) -> Optional[List[tuple]]:
+        """Get stock list even if stale (for fallback)"""
+        file_path = self._get_file_path('lists', list_name)
+        data = self._read_cache_file(file_path)
+        if data and self._validate_stock_list(data):
+            return [tuple(item) for item in data]
+        return None
+
+    # ========================================
+    # Performance Data Caching
+    # ========================================
+
+    def get_performance_data(self, period: str) -> Optional[Dict[str, float]]:
+        """Get cached performance data for all stocks for a period"""
+        cache_key = f"performance_{period}"
+
+        # Check memory cache first
+        if cache_key in self._memory_cache:
+            mem_data = self._memory_cache[cache_key]
+            if datetime.now() - mem_data['timestamp'] < CACHE_MAX_AGE['performance']:
+                return mem_data['data']
+
+        # Check file cache
+        file_path = self._get_file_path('performance', period)
+        if self._is_cache_valid(file_path, CACHE_MAX_AGE['performance']):
+            data = self._read_cache_file(file_path)
+            if data and 'performance' in data:
+                # Update memory cache
+                self._memory_cache[cache_key] = {
+                    'data': data['performance'],
+                    'timestamp': datetime.now()
+                }
+                return data['performance']
+        return None
+
+    def get_single_performance(self, symbol: str, period: str) -> Optional[float]:
+        """Get cached performance for a single stock"""
+        perf_data = self.get_performance_data(period)
+        if perf_data and symbol in perf_data:
+            return perf_data[symbol]
+        return None
+
+    def save_performance_data(self, period: str, performance: Dict[str, float]):
+        """Save performance data for all stocks"""
+        file_path = self._get_file_path('performance', period)
+        data = {
+            'timestamp': datetime.now().isoformat(),
+            'period': period,
+            'performance': performance
+        }
+        self._write_cache_file(file_path, data)
+
+        # Update memory cache
+        cache_key = f"performance_{period}"
+        self._memory_cache[cache_key] = {
+            'data': performance,
+            'timestamp': datetime.now()
+        }
+
+    def update_performance(self, symbol: str, period: str, change: float):
+        """Update performance for a single stock (batch updates are more efficient)"""
+        cache_key = f"performance_{period}"
+
+        # Get existing data
+        perf_data = self.get_performance_data(period) or {}
+        perf_data[symbol] = change
+
+        # Update memory cache immediately
+        self._memory_cache[cache_key] = {
+            'data': perf_data,
+            'timestamp': datetime.now()
+        }
+
+    def flush_performance_cache(self, period: str):
+        """Write memory cache to file"""
+        cache_key = f"performance_{period}"
+        if cache_key in self._memory_cache:
+            self.save_performance_data(period, self._memory_cache[cache_key]['data'])
+
+    # ========================================
+    # Fundamentals Data Caching (P/E, etc.)
+    # ========================================
+
+    def get_fundamentals(self, symbol: str) -> Optional[Dict]:
+        """Get cached fundamental data for a stock"""
+        file_path = self._get_file_path('fundamentals', symbol)
+
+        if self._is_cache_valid(file_path, CACHE_MAX_AGE['fundamentals']):
+            return self._read_cache_file(file_path)
+        return None
+
+    def save_fundamentals(self, symbol: str, data: Dict):
+        """Save fundamental data for a stock"""
+        file_path = self._get_file_path('fundamentals', symbol)
+        data['_cached_at'] = datetime.now().isoformat()
+        self._write_cache_file(file_path, data)
+
+    def get_bulk_fundamentals(self) -> Dict[str, Dict]:
+        """Get all cached fundamentals"""
+        fundamentals = {}
+        fund_dir = self._dirs.get('fundamentals', '')
+
+        if os.path.exists(fund_dir):
+            for filename in os.listdir(fund_dir):
+                if filename.endswith('.json'):
+                    symbol = filename[:-5]  # Remove .json
+                    file_path = os.path.join(fund_dir, filename)
+                    if self._is_cache_valid(file_path, CACHE_MAX_AGE['fundamentals']):
+                        data = self._read_cache_file(file_path)
+                        if data:
+                            fundamentals[symbol] = data
+
+        return fundamentals
+
+    # ========================================
+    # Price History Caching (5-year daily closes)
+    # ========================================
+
+    def get_price_history(self, symbol: str) -> Optional[Dict[str, float]]:
+        """Get cached price history for a stock (date string -> closing price)"""
+        file_path = self._get_file_path('price_history', symbol)
+        data = self._read_cache_file(file_path)
+        if data and 'prices' in data:
+            return data['prices']
+        return None
+
+    def save_price_history(self, symbol: str, prices: Dict[str, float]):
+        """Save price history for a stock"""
+        file_path = self._get_file_path('price_history', symbol)
+        data = {
+            '_cached_at': datetime.now().isoformat(),
+            'symbol': symbol,
+            'prices': prices
+        }
+        self._write_cache_file(file_path, data)
+
+    def update_price_history(self, symbol: str, new_prices: Dict[str, float]):
+        """Update price history by merging new prices with existing cache"""
+        existing = self.get_price_history(symbol) or {}
+        existing.update(new_prices)
+        self.save_price_history(symbol, existing)
+
+    def get_price_history_last_date(self, symbol: str) -> Optional[str]:
+        """Get the last cached date for a symbol's price history"""
+        prices = self.get_price_history(symbol)
+        if prices:
+            dates = sorted(prices.keys())
+            if dates:
+                return dates[-1]
+        return None
+
+    def get_symbols_needing_price_history(self, symbols: List[str], min_days: int = 1250) -> List[str]:
+        """Get symbols that need price history fetch (missing or incomplete 5-year data)"""
+        needs_fetch = []
+        today = datetime.now().date()
+
+        for symbol in symbols:
+            prices = self.get_price_history(symbol)
+            if not prices:
+                needs_fetch.append(symbol)
+                continue
+
+            # Check if we have recent data (within last 2 trading days)
+            last_date_str = self.get_price_history_last_date(symbol)
+            if last_date_str:
+                try:
+                    last_date = datetime.strptime(last_date_str, '%Y-%m-%d').date()
+                    days_stale = (today - last_date).days
+                    # Need update if more than 2 days old (accounting for weekends)
+                    if days_stale > 3:
+                        needs_fetch.append(symbol)
+                except Exception:
+                    needs_fetch.append(symbol)
+
+        return needs_fetch
+
+    def get_bulk_price_history(self, symbols: List[str]) -> Dict[str, Dict[str, float]]:
+        """Get cached price history for multiple symbols"""
+        result = {}
+        for symbol in symbols:
+            prices = self.get_price_history(symbol)
+            if prices:
+                result[symbol] = prices
+        return result
+
+    # ========================================
+    # Cache Management
+    # ========================================
+
+    def get_missing_symbols(self, symbols: List[str], period: str) -> List[str]:
+        """Get list of symbols that need fresh performance data"""
+        cached = self.get_performance_data(period) or {}
+        return [s for s in symbols if s not in cached]
+
+    def get_stale_fundamentals(self, symbols: List[str]) -> List[str]:
+        """Get list of symbols that need fresh fundamental data"""
+        stale = []
+        for symbol in symbols:
+            file_path = self._get_file_path('fundamentals', symbol)
+            if not self._is_cache_valid(file_path, CACHE_MAX_AGE['fundamentals']):
+                stale.append(symbol)
+        return stale
+
+    def clear_cache(self, category: Optional[str] = None):
+        """Clear cache files"""
+        if category and category in self._dirs:
+            dirs_to_clear = [self._dirs[category]]
+        else:
+            dirs_to_clear = list(self._dirs.values())
+
+        for dir_path in dirs_to_clear:
+            if os.path.exists(dir_path):
+                for filename in os.listdir(dir_path):
+                    try:
+                        os.remove(os.path.join(dir_path, filename))
+                    except Exception as e:
+                        self.logger.error(f"Error clearing cache file: {e}")
+
+        # Clear memory cache
+        self._memory_cache.clear()
+
+    def get_cache_stats(self) -> Dict:
+        """Get cache statistics"""
+        stats = {
+            'lists': 0,
+            'performance': 0,
+            'fundamentals': 0,
+            'price_history': 0,
+            'total_size_mb': 0
+        }
+
+        total_size = 0
+        for category, dir_path in self._dirs.items():
+            if os.path.exists(dir_path):
+                files = os.listdir(dir_path)
+                stats[category] = len(files)
+                for f in files:
+                    total_size += os.path.getsize(os.path.join(dir_path, f))
+
+        stats['total_size_mb'] = round(total_size / (1024 * 1024), 2)
+        return stats
+
+
+# Convenience function
+def get_cache() -> StockCache:
+    """Get the stock cache singleton"""
+    return StockCache.get_instance()

@@ -3,7 +3,6 @@ Stock Discovery Tab
 Allows users to search for stocks, view price history, and add to holdings.
 """
 
-import json
 import tkinter as tk
 from tkinter import ttk
 import ttkbootstrap as tb
@@ -14,20 +13,13 @@ import numpy as np
 import pandas as pd
 from datetime import datetime, timedelta
 from typing import Callable, Dict, List
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
 import yfinance as yf
-import queue
+import requests
+
 from Logger import Logger
 from utils import show_info, show_warning, show_error
-import requests
-import os
-
-CACHE_DIR = "stock_cache"
-SP500_FILE = os.path.join(CACHE_DIR, "sp500.json")
-NASDAQ_FILE = os.path.join(CACHE_DIR, "nasdaq100.json")
-
-CACHE_MAX_AGE_DAYS = 7
+from stock_cache import get_cache
 
 # GICS Sector mapping
 GICS_SECTOR_MAP = {
@@ -85,33 +77,16 @@ ETF_DATA = [
 _stock_data_cache: List[tuple] = []
 _stock_data_loaded = False
 
-def _is_cache_valid(path: str) -> bool:
-    if not os.path.exists(path):
-        return False
-
-    modified_time = datetime.fromtimestamp(os.path.getmtime(path))
-    return datetime.now() - modified_time < timedelta(days=CACHE_MAX_AGE_DAYS)
-
-
-def _load_cache(path: str):
-    if os.path.exists(path):
-        with open(path, "r") as f:
-            return json.load(f)
-    return None
-
-
-def _save_cache(path: str, data):
-    with open(path, "w") as f:
-        json.dump(data, f)
 
 def fetch_sp500_stocks() -> List[tuple]:
     """Fetch S&P 500 components with offline cache"""
+    cache = get_cache()
+    logger = Logger.get_instance()
 
-    # ✅ try cache first
-    if _is_cache_valid(SP500_FILE):
-        cached = _load_cache(SP500_FILE)
-        if cached:
-            return [tuple(x) for x in cached]
+    # Try cache first
+    cached = cache.get_stock_list('sp500')
+    if cached:
+        return cached
 
     try:
         url = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
@@ -124,93 +99,303 @@ def fetch_sp500_stocks() -> List[tuple]:
             )
         }
 
-        response = requests.get(url, headers=headers, timeout=10)
+        response = requests.get(url, headers=headers, timeout=15)
         response.raise_for_status()
 
-        tables = pd.read_html(response.text)
+        # Use StringIO to suppress any potential output
+        from io import StringIO
+        tables = pd.read_html(StringIO(response.text))
+
+        if not tables:
+            logger.error("No tables found on S&P 500 Wikipedia page")
+            return _get_fallback_sp500(cache)
+
         df = tables[0]
+
+        # Find column names dynamically (Wikipedia may change them)
+        cols_lower = {c.lower(): c for c in df.columns}
+
+        symbol_col = None
+        for name in ['symbol', 'ticker', 'stock symbol']:
+            if name in cols_lower:
+                symbol_col = cols_lower[name]
+                break
+
+        security_col = None
+        for name in ['security', 'company', 'name']:
+            if name in cols_lower:
+                security_col = cols_lower[name]
+                break
+
+        sector_col = None
+        for name in ['gics sector', 'sector', 'industry']:
+            if name in cols_lower:
+                sector_col = cols_lower[name]
+                break
+
+        if not symbol_col:
+            logger.error(f"Could not find symbol column. Columns: {list(df.columns)}")
+            return _get_fallback_sp500(cache)
 
         stocks = []
         for _, row in df.iterrows():
-            symbol = row['Symbol'].replace('.', '-')
-            name = row['Security']
-            gics_sector = row.get('GICS Sector', 'Other')
-            sector = GICS_SECTOR_MAP.get(gics_sector, 'Other')
+            try:
+                symbol = str(row[symbol_col]).replace('.', '-').strip()
+                if not symbol or len(symbol) > 6:
+                    continue
 
-            stocks.append((symbol, name, sector, 'Stock', True))
+                name = str(row[security_col]) if security_col else symbol
+                gics_sector = str(row[sector_col]) if sector_col else 'Other'
+                sector = GICS_SECTOR_MAP.get(gics_sector, 'Other')
 
-        # ✅ save cache
-        _save_cache(SP500_FILE, stocks)
+                stocks.append((symbol, name, sector, 'Stock', True))
+            except Exception:
+                continue
 
-        return stocks
+        if stocks:
+            cache.save_stock_list('sp500', stocks)
+            logger.info(f"Fetched {len(stocks)} S&P 500 stocks")
+            return stocks
+
+        return _get_fallback_sp500(cache)
 
     except Exception as e:
-        Logger.get_instance().error(f"Error fetching S&P 500: {e}")
+        logger.error(f"Error fetching S&P 500: {e}")
+        return _get_fallback_sp500(cache)
 
-        # fallback to stale cache if available
-        cached = _load_cache(SP500_FILE)
-        if cached:
-            return [tuple(x) for x in cached]
 
-        return []
+def _get_fallback_sp500(cache) -> List[tuple]:
+    """Get fallback S&P 500 data"""
+    stale = cache.get_stale_stock_list('sp500')
+    if stale:
+        return stale
+    # Return minimal fallback list of major stocks
+    return [
+        ('AAPL', 'Apple Inc.', 'Technology', 'Stock', True),
+        ('MSFT', 'Microsoft Corporation', 'Technology', 'Stock', True),
+        ('GOOGL', 'Alphabet Inc.', 'Technology', 'Stock', True),
+        ('AMZN', 'Amazon.com Inc.', 'Consumer', 'Stock', True),
+        ('NVDA', 'NVIDIA Corporation', 'Technology', 'Stock', True),
+        ('META', 'Meta Platforms Inc.', 'Technology', 'Stock', True),
+        ('TSLA', 'Tesla Inc.', 'Consumer', 'Stock', True),
+        ('JPM', 'JPMorgan Chase', 'Finance', 'Stock', True),
+        ('V', 'Visa Inc.', 'Finance', 'Stock', True),
+        ('JNJ', 'Johnson & Johnson', 'Healthcare', 'Stock', True),
+    ]
 
 
 def fetch_nasdaq100_stocks() -> List[tuple]:
     """Fetch Nasdaq 100 components with offline cache"""
+    cache = get_cache()
+    logger = Logger.get_instance()
 
-    if _is_cache_valid(NASDAQ_FILE):
-        cached = _load_cache(NASDAQ_FILE)
-        if cached:
-            return [tuple(x) for x in cached]
+    # Try cache first
+    cached = cache.get_stock_list('nasdaq100')
+    if cached:
+        return cached
 
     try:
-        url = "https://en.wikipedia.org/w/api.php"
+        # Direct HTML fetch (more reliable than API)
+        url = "https://en.wikipedia.org/wiki/Nasdaq-100"
 
-        params = {
-            "action": "parse",
-            "page": "Nasdaq-100",
-            "format": "json",
-            "prop": "text",
-            "formatversion": 2
+        headers = {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/120 Safari/537.36"
+            )
         }
 
-        r = requests.get(url, params=params, timeout=10)
-        data = r.json()
-        html = data["parse"]["text"]
+        response = requests.get(url, headers=headers, timeout=15)
+        response.raise_for_status()
 
-        tables = pd.read_html(html)
+        from io import StringIO
+        tables = pd.read_html(StringIO(response.text))
 
+        if not tables:
+            logger.error("No tables found in Nasdaq-100 page")
+            return _get_fallback_nasdaq(cache)
+
+        # Find table with ticker/symbol column
         df = None
         for table in tables:
-            if 'Ticker' in table.columns or 'Symbol' in table.columns:
+            cols_lower = [str(c).lower() for c in table.columns]
+            if any('ticker' in c or 'symbol' in c for c in cols_lower):
                 df = table
                 break
 
         if df is None:
-            return []
+            logger.error("Could not find ticker table in Nasdaq-100 page")
+            return _get_fallback_nasdaq(cache)
+
+        # Find columns dynamically
+        cols_lower = {str(c).lower(): c for c in df.columns}
+
+        ticker_col = None
+        for name in ['ticker', 'symbol', 'stock']:
+            if name in cols_lower:
+                ticker_col = cols_lower[name]
+                break
+
+        company_col = None
+        for name in ['company', 'name', 'security']:
+            if name in cols_lower:
+                company_col = cols_lower[name]
+                break
+
+        if not ticker_col:
+            logger.error(f"Could not find ticker column. Columns: {list(df.columns)}")
+            return _get_fallback_nasdaq(cache)
 
         stocks = []
-        ticker_col = 'Ticker' if 'Ticker' in df.columns else 'Symbol'
-        name_col = 'Company' if 'Company' in df.columns else 'Security'
-
         for _, row in df.iterrows():
-            symbol = str(row[ticker_col]).replace('.', '-')
-            name = row[name_col] if name_col in df.columns else symbol
+            try:
+                symbol = str(row[ticker_col]).replace('.', '-').strip()
+                # Skip invalid symbols
+                if not symbol or len(symbol) > 6 or not symbol[0].isalpha():
+                    continue
 
-            stocks.append((symbol, name, 'Technology', 'Stock', False))
+                name = str(row[company_col]) if company_col else symbol
+                stocks.append((symbol, name, 'Technology', 'Stock', False))
+            except Exception:
+                continue
 
-        _save_cache(NASDAQ_FILE, stocks)
+        if stocks:
+            cache.save_stock_list('nasdaq100', stocks)
+            logger.info(f"Fetched {len(stocks)} Nasdaq 100 stocks")
+            return stocks
 
-        return stocks
+        return _get_fallback_nasdaq(cache)
 
     except Exception as e:
-        Logger.get_instance().error(f"Error fetching Nasdaq 100: {e}")
+        logger.error(f"Error fetching Nasdaq 100: {e}")
+        return _get_fallback_nasdaq(cache)
 
-        cached = _load_cache(NASDAQ_FILE)
-        if cached:
-            return [tuple(x) for x in cached]
 
-        return []
+def _get_fallback_nasdaq(cache) -> List[tuple]:
+    """Get fallback Nasdaq 100 data"""
+    stale = cache.get_stale_stock_list('nasdaq100')
+    if stale:
+        return stale
+    # Return empty - S&P 500 already covers most major tech stocks
+    return []
+
+
+def batch_fetch_performance(symbols: List[str], period: str) -> Dict[str, float]:
+    """Fetch performance data for multiple symbols at once to avoid rate limiting"""
+    logger = Logger.get_instance()
+    results = {}
+
+    if not symbols:
+        return results
+
+    try:
+        # Use yf.download for batch fetching (much more efficient)
+        fetch_period = '2d' if period == '1d' else period
+
+        # Download all at once - yfinance handles this efficiently
+        data = yf.download(
+            symbols,
+            period=fetch_period,
+            group_by='ticker',
+            progress=False,
+            threads=True
+        )
+
+        if data.empty:
+            return results
+
+        # Handle single vs multiple symbols (yfinance returns different structures)
+        if len(symbols) == 1:
+            symbol = symbols[0]
+            if 'Close' in data.columns and len(data) >= 2:
+                start_price = data['Close'].iloc[0]
+                end_price = data['Close'].iloc[-1]
+                if pd.notna(start_price) and pd.notna(end_price) and start_price > 0:
+                    change = ((end_price - start_price) / start_price) * 100
+                    results[symbol] = change
+        else:
+            # Multiple symbols - data is multi-indexed
+            for symbol in symbols:
+                try:
+                    if symbol in data.columns.get_level_values(0):
+                        symbol_data = data[symbol]
+                        if 'Close' in symbol_data.columns and len(symbol_data) >= 2:
+                            closes = symbol_data['Close'].dropna()
+                            if len(closes) >= 2:
+                                start_price = closes.iloc[0]
+                                end_price = closes.iloc[-1]
+                                if start_price > 0:
+                                    change = ((end_price - start_price) / start_price) * 100
+                                    results[symbol] = change
+                except Exception:
+                    continue
+
+    except Exception as e:
+        logger.error(f"Error in batch fetch for period {period}: {e}")
+
+    return results
+
+
+def batch_fetch_price_history(symbols: List[str], years: int = 5) -> Dict[str, Dict[str, float]]:
+    """
+    Fetch 5-year historical closing prices for multiple symbols at once.
+    Returns: {symbol: {date_str: closing_price}}
+    """
+    logger = Logger.get_instance()
+    results = {}
+
+    if not symbols:
+        return results
+
+    try:
+        # Download 5 years of data for all symbols at once
+        data = yf.download(
+            symbols,
+            period=f'{years}y',
+            group_by='ticker',
+            progress=False,
+            threads=True
+        )
+
+        if data.empty:
+            return results
+
+        # Handle single vs multiple symbols
+        if len(symbols) == 1:
+            symbol = symbols[0]
+            if 'Close' in data.columns:
+                prices = {}
+                for date, price in data['Close'].items():
+                    if pd.notna(price):
+                        date_str = date.strftime('%Y-%m-%d')
+                        prices[date_str] = float(price)
+                if prices:
+                    results[symbol] = prices
+        else:
+            # Multiple symbols - data is multi-indexed
+            for symbol in symbols:
+                try:
+                    if symbol in data.columns.get_level_values(0):
+                        symbol_data = data[symbol]
+                        if 'Close' in symbol_data.columns:
+                            prices = {}
+                            for date, price in symbol_data['Close'].items():
+                                if pd.notna(price):
+                                    date_str = date.strftime('%Y-%m-%d')
+                                    prices[date_str] = float(price)
+                            if prices:
+                                results[symbol] = prices
+                except Exception as e:
+                    logger.error(f"Error processing {symbol} history: {e}")
+                    continue
+
+        logger.info(f"Batch fetched price history for {len(results)} symbols")
+
+    except Exception as e:
+        logger.error(f"Error in batch price history fetch: {e}")
+
+    return results
 
 
 def fetch_russell1000_stocks() -> List[tuple]:
@@ -772,14 +957,25 @@ class StockDiscoveryTab:
 
     def _get_cached_performance(self, symbol: str, period: str) -> float:
         """Get cached performance percentage"""
-        cache_key = f"{symbol}_{period}"
-        return self.performance_cache.get(cache_key)
-
-    def _get_performance(self, symbol: str, period: str) -> float:
-        """Get performance percentage for a symbol over a period"""
+        # Check local cache first (faster)
         cache_key = f"{symbol}_{period}"
         if cache_key in self.performance_cache:
             return self.performance_cache[cache_key]
+        # Check centralized file cache
+        return get_cache().get_single_performance(symbol, period)
+
+    def _get_performance(self, symbol: str, period: str) -> float:
+        """Get performance percentage for a symbol over a period"""
+        # Check local memory cache first
+        cache_key = f"{symbol}_{period}"
+        if cache_key in self.performance_cache:
+            return self.performance_cache[cache_key]
+
+        # Check centralized file cache
+        cached = get_cache().get_single_performance(symbol, period)
+        if cached is not None:
+            self.performance_cache[cache_key] = cached
+            return cached
 
         try:
             ticker = yf.Ticker(symbol)
@@ -792,6 +988,8 @@ class StockDiscoveryTab:
                 end_price = hist['Close'].iloc[-1]
                 change = ((end_price - start_price) / start_price) * 100
                 self.performance_cache[cache_key] = change
+                # Update centralized cache
+                get_cache().update_performance(symbol, period, change)
                 return change
             elif len(hist) == 1 and period == '1d':
                 # Fallback: use previous close from ticker info
@@ -801,6 +999,7 @@ class StockDiscoveryTab:
                 if prev_close and current:
                     change = ((current - prev_close) / prev_close) * 100
                     self.performance_cache[cache_key] = change
+                    get_cache().update_performance(symbol, period, change)
                     return change
         except Exception as e:
             self.logger.error(f"Error getting performance for {symbol}: {e}")
@@ -866,6 +1065,7 @@ class StockDiscoveryTab:
                 self.logger.error(f"after() failed: {e}")
 
     def _preload_all_data(self):
+        """Preload performance and price history data using batch fetching"""
         stock_data = get_stock_data()
         symbols = [s[0] for s in stock_data]
 
@@ -873,52 +1073,93 @@ class StockDiscoveryTab:
         self._safe_after(lambda: self.loading_label.config(text="Loading performance data..."))
 
         periods = ['1d', '5d', '1mo', '3mo']
-        total_tasks = len(symbols) * len(periods)
+        cache = get_cache()
 
-        self.result_queue = queue.Queue()
-        self.completed = 0
-
-        def worker(symbol, period):
+        # Step 1: Batch fetch performance data for each period
+        for i, period in enumerate(periods):
             try:
-                change = self._get_performance(symbol, period)
-                self.result_queue.put((symbol, period, change, None))
+                self._safe_after(lambda p=period, idx=i: self.loading_label.config(
+                    text=f"Fetching {p} performance... ({idx+1}/{len(periods)})"
+                ))
+
+                # Check which symbols need fetching (not in cache)
+                symbols_to_fetch = cache.get_missing_symbols(symbols, period)
+
+                if symbols_to_fetch:
+                    # Batch fetch performance data
+                    batch_results = batch_fetch_performance(symbols_to_fetch, period)
+
+                    # Store results in cache
+                    for symbol, change in batch_results.items():
+                        self.performance_cache[f"{symbol}_{period}"] = change
+                        cache.update_performance(symbol, period, change)
+
+                # Update progress (first 40% for performance data)
+                progress = ((i + 1) / len(periods)) * 40
+                self._safe_after(lambda p=progress: self._update_loading_progress(int(p), 100))
+
             except Exception as e:
-                self.result_queue.put((symbol, period, None, e))
+                self.logger.error(f"Error batch fetching {period} data: {e}")
 
-        self.executor = ThreadPoolExecutor(max_workers=10)
+        # Step 2: Batch fetch 5-year price history
+        self._safe_after(lambda: self.loading_label.config(text="Fetching 5-year price history..."))
 
-        for symbol in symbols:
-            for period in periods:
-                self.executor.submit(worker, symbol, period)
-
-        self._process_queue(total_tasks)
-
-
-    def _process_queue(self, total_tasks):
         try:
-            while not self.result_queue.empty():
-                symbol, period, change, error = self.result_queue.get()
+            # Check which symbols need price history
+            symbols_needing_history = cache.get_symbols_needing_price_history(symbols)
 
-                if error:
-                    self.logger.error(f"Error in preload: {error}")
+            if symbols_needing_history:
+                self.logger.info(f"Fetching price history for {len(symbols_needing_history)} symbols")
 
-                self.completed += 1
-                self._update_loading_progress(self.completed, total_tasks)
+                # Batch in chunks to avoid memory issues (100 symbols at a time)
+                chunk_size = 100
+                total_chunks = (len(symbols_needing_history) + chunk_size - 1) // chunk_size
 
-            if self.completed < total_tasks:
-                self._safe_after(lambda: self._process_queue(total_tasks))
+                for chunk_idx in range(total_chunks):
+                    start_idx = chunk_idx * chunk_size
+                    end_idx = min(start_idx + chunk_size, len(symbols_needing_history))
+                    chunk_symbols = symbols_needing_history[start_idx:end_idx]
+
+                    self._safe_after(lambda c=chunk_idx+1, t=total_chunks: self.loading_label.config(
+                        text=f"Fetching price history... (batch {c}/{t})"
+                    ))
+
+                    # Batch fetch this chunk
+                    history_results = batch_fetch_price_history(chunk_symbols)
+
+                    # Store in cache
+                    for symbol, prices in history_results.items():
+                        cache.update_price_history(symbol, prices)
+
+                    # Update progress (40-100% for price history)
+                    progress = 40 + ((chunk_idx + 1) / total_chunks) * 60
+                    self._safe_after(lambda p=progress: self._update_loading_progress(int(p), 100))
+
             else:
-                self.preload_complete = True
-                self._on_preload_complete()
+                self.logger.info("Price history cache is up to date")
+                self._safe_after(lambda: self._update_loading_progress(100, 100))
 
         except Exception as e:
-            self.logger.error(f"Queue processing error: {e}")
+            self.logger.error(f"Error batch fetching price history: {e}")
+
+        # Mark complete
+        self._safe_after(self._finish_preload)
+
+    def _finish_preload(self):
+        """Finish preloading on main thread"""
+        self.preload_complete = True
+        self._on_preload_complete()
         
 
     def _on_preload_complete(self):
-        """Called when preload finishes - update UI"""
+        """Called when preload finishes - update UI and save cache"""
         self._hide_loading()
         self._refresh_stock_list_change()
+
+        # Flush performance data to disk cache
+        cache = get_cache()
+        for period in ['1d', '5d', '1mo', '3mo']:
+            cache.flush_performance_cache(period)
 
     def _show_loading(self, message: str):
         """Show loading indicator"""
@@ -1150,7 +1391,7 @@ class StockDiscoveryTab:
             show_error(self.frame, f"Could not load data for {symbol}")
 
     def _update_chart(self):
-        """Update the price chart"""
+        """Update the price chart using cached data when available"""
         if not self.selected_symbol:
             return
 
@@ -1159,15 +1400,29 @@ class StockDiscoveryTab:
         cache_key = f"{symbol}_{period}"
 
         try:
-            # Get historical data
+            hist = None
+
+            # Check memory cache first
             if cache_key in self.history_cache:
                 hist = self.history_cache[cache_key]
             else:
-                ticker = yf.Ticker(symbol)
-                hist = ticker.history(period=period)
-                self.history_cache[cache_key] = hist
+                # Try to use file-cached price history
+                cache = get_cache()
+                cached_prices = cache.get_price_history(symbol)
 
-            if hist.empty:
+                if cached_prices:
+                    # Convert cached data to DataFrame
+                    hist = self._convert_cached_prices_to_df(cached_prices, period)
+
+                if hist is None or hist.empty:
+                    # Fallback to yfinance
+                    ticker = yf.Ticker(symbol)
+                    hist = ticker.history(period=period)
+
+                if hist is not None and not hist.empty:
+                    self.history_cache[cache_key] = hist
+
+            if hist is None or hist.empty:
                 self._show_empty_chart("No historical data available")
                 return
 
@@ -1207,6 +1462,41 @@ class StockDiscoveryTab:
             self.logger.error(f"Error updating chart for {symbol}: {e}")
             self._show_empty_chart("Error loading chart data")
 
+    def _convert_cached_prices_to_df(self, cached_prices: Dict[str, float], period: str) -> pd.DataFrame:
+        """Convert cached price dict to DataFrame filtered by period"""
+        if not cached_prices:
+            return pd.DataFrame()
+
+        # Calculate cutoff date based on period
+        period_days = {
+            '1mo': 30,
+            '3mo': 90,
+            '6mo': 180,
+            '1y': 365,
+            '5y': 1825,
+        }
+
+        days = period_days.get(period, 90)
+        cutoff_date = datetime.now() - timedelta(days=days)
+
+        # Filter and convert to DataFrame
+        filtered_data = []
+        for date_str, price in cached_prices.items():
+            try:
+                date = datetime.strptime(date_str, '%Y-%m-%d')
+                if date >= cutoff_date:
+                    filtered_data.append({'Date': date, 'Close': price})
+            except Exception:
+                continue
+
+        if not filtered_data:
+            return pd.DataFrame()
+
+        df = pd.DataFrame(filtered_data)
+        df.set_index('Date', inplace=True)
+        df.sort_index(inplace=True)
+        return df
+
     def _show_empty_chart(self, message: str):
         """Show empty state for chart"""
         self.ax.clear()
@@ -1220,7 +1510,7 @@ class StockDiscoveryTab:
         self.canvas.draw()
 
     def _plot_industry_chart(self, sector: str, sector_stocks: List[tuple]):
-        """Plot industry chart showing individual stocks and sector average"""
+        """Plot industry chart showing individual stocks and sector average using cached data"""
         period = self.period_var.get()
 
         self.ax.clear()
@@ -1229,12 +1519,23 @@ class StockDiscoveryTab:
         # Collect price history for all stocks in sector
         all_histories = {}
         common_dates = None
+        cache = get_cache()
 
         for symbol, name in sector_stocks:
             try:
-                ticker = yf.Ticker(symbol)
-                hist = ticker.history(period=period)
-                if not hist.empty:
+                hist = None
+
+                # Try cached data first
+                cached_prices = cache.get_price_history(symbol)
+                if cached_prices:
+                    hist = self._convert_cached_prices_to_df(cached_prices, period)
+
+                # Fallback to yfinance if needed
+                if hist is None or hist.empty:
+                    ticker = yf.Ticker(symbol)
+                    hist = ticker.history(period=period)
+
+                if hist is not None and not hist.empty:
                     # Normalize to percentage change from start
                     start_price = hist['Close'].iloc[0]
                     hist['Normalized'] = ((hist['Close'] - start_price) / start_price) * 100
