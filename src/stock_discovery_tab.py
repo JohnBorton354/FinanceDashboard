@@ -627,6 +627,12 @@ class StockDiscoveryTab:
         self.period_var = tk.StringVar(value="3mo")
         self.period_var.trace('w', self._on_period_change)
 
+        # Chart view mode: 'line' or 'bars'
+        self.chart_view_var = tk.StringVar(value="line")
+        self._bars_data = None
+        self._bars = None
+        self._hover_annotation = None
+
         # Filter variables
         self.sector_var = tk.StringVar(value="All")
         self.type_var = tk.StringVar(value="All")
@@ -749,8 +755,8 @@ class StockDiscoveryTab:
         top_frame.pack(fill='x', pady=2)
 
         ttk.Label(top_frame, text="Top:", foreground='#6bcf7f').pack(side='left', padx=(0, 5))
-        for label, period in [("1D", "1d"), ("1W", "5d"), ("1M", "1mo"), ("3M", "3mo")]:
-            btn = tb.Button(top_frame, text=label, width=4,
+        for label, period in [("1D", "1d"), ("1W", "5d"), ("1M", "1mo"), ("3M", "3mo"), ("6M", "6mo"), ("1Y", "1y")]:
+            btn = tb.Button(top_frame, text=label, width=3, 
                            command=lambda p=period: self._show_performers('top', p),
                            bootstyle="success-outline")
             btn.pack(side='left', padx=2)
@@ -760,8 +766,8 @@ class StockDiscoveryTab:
         bottom_frame.pack(fill='x', pady=2)
 
         ttk.Label(bottom_frame, text="Worst:", foreground='#ff6b6b').pack(side='left', padx=(0, 5))
-        for label, period in [("1D", "1d"), ("1W", "5d"), ("1M", "1mo"), ("3M", "3mo")]:
-            btn = tb.Button(bottom_frame, text=label, width=4,
+        for label, period in [("1D", "1d"), ("1W", "5d"), ("1M", "1mo"), ("3M", "3mo"), ("6M", "6mo"), ("1Y", "1y")]:
+            btn = tb.Button(bottom_frame, text=label, width=3,
                            command=lambda p=period: self._show_performers('bottom', p),
                            bootstyle="danger-outline")
             btn.pack(side='left', padx=2)
@@ -945,7 +951,7 @@ class StockDiscoveryTab:
         stocks = self._get_filtered_stocks()
 
         # Update label
-        period_labels = {'1d': '1 Day', '5d': '1 Week', '1mo': '1 Month', '3mo': '3 Month'}
+        period_labels = {'1d': '1 Day', '5d': '1 Week', '1mo': '1 Month', '3mo': '3 Month', '6mo': '6 Month', '1y': '1 Year'}
         sort_label = 'Top' if sort_type == 'top' else 'Worst'
         self.list_frame.config(text=f"{sort_label} Performers - {period_labels.get(period, period)}")
 
@@ -1399,6 +1405,18 @@ class StockDiscoveryTab:
             ttk.Radiobutton(btn_frame, text=label, variable=self.period_var, value=value,
                            command=self._update_chart).pack(side='left', padx=3)
 
+        # Chart view toggle (line vs daily bars)
+        ttk.Separator(btn_frame, orient='vertical').pack(side='left', fill='y', padx=10)
+        ttk.Label(btn_frame, text="View:").pack(side='left', padx=(0, 5))
+        self.line_btn = tb.Button(btn_frame, text="Line", width=6,
+                                  command=lambda: self._set_chart_view('line'),
+                                  bootstyle="info")
+        self.line_btn.pack(side='left', padx=2)
+        self.bars_btn = tb.Button(btn_frame, text="Daily ±", width=7,
+                                  command=lambda: self._set_chart_view('bars'),
+                                  bootstyle="info-outline")
+        self.bars_btn.pack(side='left', padx=2)
+
     def _create_chart_section(self, parent):
         """Create price chart"""
         chart_frame = ttk.LabelFrame(parent, text="Price History", padding=5)
@@ -1549,6 +1567,22 @@ class StockDiscoveryTab:
         else:
             self.change_label.config(text="-", foreground='gray')
 
+    def _set_chart_view(self, view: str):
+        """Set the chart view mode and update button styles"""
+        self.chart_view_var.set(view)
+
+        # Update button styles to indicate selection
+        if view == 'line':
+            self.line_btn.config(bootstyle="info")
+            self.bars_btn.config(bootstyle="info-outline")
+        else:
+            self.line_btn.config(bootstyle="info-outline")
+            self.bars_btn.config(bootstyle="info")
+
+        # Update chart display
+        if self.selected_symbol and not self.industry_view_mode:
+            self._update_chart()
+
     def _update_chart(self):
         """Update the price chart using cached data when available"""
         if not self.selected_symbol:
@@ -1588,41 +1622,250 @@ class StockDiscoveryTab:
                 self._show_empty_chart("No historical data available")
                 return
 
-            # Clear and plot
-            self.ax.clear()
-            self.ax.set_facecolor("#1e1e1e")
-
-            # Determine color based on overall trend
-            start_price = hist['Close'].iloc[0]
-            end_price = hist['Close'].iloc[-1]
-            color = '#6bcf7f' if end_price >= start_price else '#ff6b6b'
-
-            # Plot
-            self.ax.fill_between(hist.index, hist['Close'], alpha=0.3, color=color)
-            self.ax.plot(hist.index, hist['Close'], linewidth=2, color=color)
-
-            # Styling
-            self.ax.set_xlabel("Date", fontsize=10, color='wheat')
-            self.ax.set_ylabel("Price ($)", fontsize=10, color='wheat')
-            self.ax.tick_params(colors='wheat', labelsize=9)
-            for spine in self.ax.spines.values():
-                spine.set_color('wheat')
-
-            # Add current price line
-            self.ax.axhline(y=end_price, color='#ffd93d', linestyle='--', linewidth=1, alpha=0.7)
-            self.ax.text(hist.index[-1], end_price, f' ${end_price:.2f}',
-                        color='#ffd93d', fontsize=9, va='center')
-
-            # Format y-axis
-            self.ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda x, p: f'${x:,.2f}'))
-
-            self.fig.autofmt_xdate()
-            self.fig.tight_layout()
-            self.canvas.draw()
+            # Check which chart view to display
+            if self.chart_view_var.get() == 'bars':
+                self._plot_daily_bars_chart(hist, symbol)
+            else:
+                self._plot_line_chart(hist)
 
         except Exception as e:
             self.logger.error(f"Error updating chart for {symbol}: {e}")
             self._show_empty_chart("Error loading chart data")
+
+    def _plot_line_chart(self, hist):
+        """Plot the standard line chart"""
+        # Clear bars chart state
+        self._bars_data = None
+        self._bars = None
+        self._hover_annotation = None
+
+        # Clear and plot
+        self.ax.clear()
+        self.ax.set_facecolor("#1e1e1e")
+
+        # Determine color based on overall trend
+        start_price = hist['Close'].iloc[0]
+        end_price = hist['Close'].iloc[-1]
+        color = '#6bcf7f' if end_price >= start_price else '#ff6b6b'
+
+        # Plot
+        self.ax.fill_between(hist.index, hist['Close'], alpha=0.3, color=color)
+        self.ax.plot(hist.index, hist['Close'], linewidth=2, color=color)
+
+        # Styling
+        self.ax.set_xlabel("Date", fontsize=10, color='wheat')
+        self.ax.set_ylabel("Price ($)", fontsize=10, color='wheat')
+        self.ax.tick_params(colors='wheat', labelsize=9)
+        for spine in self.ax.spines.values():
+            spine.set_color('wheat')
+
+        # Add current price line
+        self.ax.axhline(y=end_price, color='#ffd93d', linestyle='--', linewidth=1, alpha=0.7)
+        self.ax.text(hist.index[-1], end_price, f' ${end_price:.2f}',
+                    color='#ffd93d', fontsize=9, va='center')
+
+        # Format y-axis
+        self.ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda x, p: f'${x:,.2f}'))
+
+        self.fig.autofmt_xdate()
+        self.fig.tight_layout()
+        self.canvas.draw()
+
+    def _plot_daily_bars_chart(self, hist, symbol: str):
+        """Plot daily gain/loss bars with red/green colors and hover tooltips"""
+        self.ax.clear()
+        self.ax.set_facecolor("#1e1e1e")
+
+        # Calculate daily changes
+        hist = hist.copy()
+        hist['PrevClose'] = hist['Close'].shift(1)
+        hist['Change'] = hist['Close'] - hist['PrevClose']
+        hist['ChangePct'] = (hist['Change'] / hist['PrevClose']) * 100
+
+        # Remove first row (no previous close)
+        hist = hist.dropna(subset=['PrevClose'])
+
+        if hist.empty:
+            self._show_empty_chart("Insufficient data for daily bars view")
+            return
+
+        # Prepare bar colors
+        colors = ['#6bcf7f' if c >= 0 else '#ff6b6b' for c in hist['ChangePct']]
+
+        # Create bar positions
+        x_positions = range(len(hist))
+        bar_width = 0.8
+
+        # Plot bars
+        bars = self.ax.bar(x_positions, hist['ChangePct'], width=bar_width, color=colors, alpha=0.85)
+
+        # Add zero line
+        self.ax.axhline(y=0, color='wheat', linestyle='-', linewidth=1, alpha=0.5)
+
+        # Set x-axis labels (show subset of dates to avoid crowding)
+        dates = hist.index.tolist()
+        if len(dates) > 20:
+            # Show every nth label
+            step = max(1, len(dates) // 10)
+            tick_positions = list(range(0, len(dates), step))
+            tick_labels = [dates[i].strftime('%m/%d') for i in tick_positions]
+        else:
+            tick_positions = list(range(len(dates)))
+            tick_labels = [d.strftime('%m/%d') for d in dates]
+
+        self.ax.set_xticks(tick_positions)
+        self.ax.set_xticklabels(tick_labels, rotation=45, ha='right')
+
+        # Styling
+        self.ax.set_xlabel("Date", fontsize=10, color='wheat')
+        self.ax.set_ylabel("Daily Change (%)", fontsize=10, color='wheat')
+        self.ax.set_title(f"{symbol} Daily Changes", fontsize=12, color='wheat', fontweight='bold')
+        self.ax.tick_params(colors='wheat', labelsize=9)
+        for spine in self.ax.spines.values():
+            spine.set_color('wheat')
+
+        # Format y-axis as percentage
+        self.ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda x, p: f'{x:+.1f}%'))
+
+        # Store data for hover functionality
+        self._bars_data = hist.reset_index()
+        self._bars_x_positions = x_positions
+        self._bars = bars
+        self._hover_annotation = None
+
+        # Connect hover event
+        self.canvas.mpl_connect('motion_notify_event', self._on_bar_hover)
+
+        self.fig.tight_layout()
+        self.canvas.draw()
+
+    def _on_bar_hover(self, event):
+        """Handle mouse hover over daily bars to show tooltip"""
+        if not hasattr(self, '_bars_data') or self._bars_data is None:
+            return
+
+        if event.inaxes != self.ax:
+            # Mouse left the axes, hide annotation
+            if self._hover_annotation:
+                self._hover_annotation.set_visible(False)
+                self.canvas.draw_idle()
+            return
+
+        # Find which bar we're hovering over
+        bar_idx = None
+        for i, bar in enumerate(self._bars):
+            if bar.contains(event)[0]:
+                bar_idx = i
+                break
+
+        if bar_idx is None:
+            # Check if we're close to a bar by x position
+            if event.xdata is not None:
+                closest_idx = int(round(event.xdata))
+                if 0 <= closest_idx < len(self._bars_data):
+                    bar_idx = closest_idx
+
+        if bar_idx is not None and 0 <= bar_idx < len(self._bars_data):
+            row = self._bars_data.iloc[bar_idx]
+            date = row.iloc[0]  # First column is the date index
+            change = row['Change']
+            change_pct = row['ChangePct']
+            close_price = row['Close']
+
+            # Generate trading strategy suggestion
+            strategy = self._get_trading_strategy(change_pct, bar_idx)
+
+            # Format tooltip text
+            date_str = date.strftime('%Y-%m-%d') if hasattr(date, 'strftime') else str(date)
+            tooltip_text = (
+                f"Date: {date_str}\n"
+                f"Close: ${close_price:.2f}\n"
+                f"Change: ${change:+.2f} ({change_pct:+.2f}%)\n"
+                f"Strategy: {strategy}"
+            )
+
+            # Determine tooltip position - wrap to left near right border
+            total_bars = len(self._bars_data)
+            near_right_edge = bar_idx > total_bars * 0.75
+
+            if near_right_edge:
+                x_offset = -10
+                h_align = 'right'
+            else:
+                x_offset = 10
+                h_align = 'left'
+
+            # Create or update annotation
+            if self._hover_annotation is None:
+                self._hover_annotation = self.ax.annotate(
+                    tooltip_text,
+                    xy=(bar_idx, change_pct),
+                    xytext=(x_offset, 10),
+                    textcoords='offset points',
+                    fontsize=9,
+                    color='white',
+                    bbox=dict(boxstyle='round,pad=0.5', facecolor='#333333', edgecolor='#666666', alpha=0.95),
+                    ha=h_align,
+                    va='bottom'
+                )
+            else:
+                self._hover_annotation.set_text(tooltip_text)
+                self._hover_annotation.xy = (bar_idx, change_pct)
+                self._hover_annotation.set_ha(h_align)
+                self._hover_annotation.xyann = (x_offset, 10)
+                self._hover_annotation.set_visible(True)
+
+            self.canvas.draw_idle()
+        else:
+            if self._hover_annotation:
+                self._hover_annotation.set_visible(False)
+                self.canvas.draw_idle()
+
+    def _get_trading_strategy(self, change_pct: float, bar_idx: int) -> str:
+        """Get trading strategy suggestion based on daily change pattern"""
+        # Check recent pattern if we have enough data
+        if not hasattr(self, '_bars_data') or bar_idx < 2:
+            # Simple strategy based on magnitude
+            if change_pct > 3:
+                return "Large gain - consider taking profits"
+            elif change_pct > 1:
+                return "Steady gain - momentum continues"
+            elif change_pct < -3:
+                return "Large drop - watch for support levels"
+            elif change_pct < -1:
+                return "Pullback - potential buying opportunity"
+            else:
+                return "Consolidation - watch for breakout"
+
+        # Look at recent pattern (last 3 days)
+        recent_data = self._bars_data.iloc[max(0, bar_idx-2):bar_idx+1]
+        recent_changes = recent_data['ChangePct'].tolist()
+
+        # Calculate average and trend
+        avg_change = sum(recent_changes) / len(recent_changes)
+        consecutive_up = all(c > 0 for c in recent_changes)
+        consecutive_down = all(c < 0 for c in recent_changes)
+
+        if consecutive_up:
+            if change_pct > 2:
+                return "Strong rally - consider trailing stop"
+            else:
+                return "Uptrend building - hold position"
+        elif consecutive_down:
+            if change_pct < -2:
+                return "Downtrend - wait for reversal signal"
+            else:
+                return "Weakness - monitor support levels"
+        elif change_pct > 2 and recent_changes[-2] < 0:
+            return "Gap up reversal - momentum shift possible"
+        elif change_pct < -2 and recent_changes[-2] > 0:
+            return "Gap down reversal - watch for bounce"
+        elif abs(avg_change) < 0.5:
+            return "Range-bound - wait for direction"
+        elif change_pct > 0:
+            return "Green day - trend uncertain"
+        else:
+            return "Red day - assess risk tolerance"
 
     def _convert_cached_prices_to_df(self, cached_prices: Dict[str, float], period: str) -> pd.DataFrame:
         """Convert cached price dict to DataFrame filtered by period"""

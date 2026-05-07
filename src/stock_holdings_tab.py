@@ -37,6 +37,10 @@ class StockHoldingsTab:
         # Period for charts
         self.period_var = tk.StringVar(value="3mo")
 
+        # Portfolio selection
+        self.selected_portfolio_id = None  # None means "All Holdings"
+        self.portfolio_var = tk.StringVar(value="All Holdings")
+
         # Create UI
         self._create_layout()
 
@@ -59,6 +63,16 @@ class StockHoldingsTab:
         """Create portfolio summary cards"""
         summary_frame = ttk.Frame(parent)
         summary_frame.pack(fill='x', pady=(0, 10))
+
+        # Portfolio selector row
+        portfolio_select_frame = ttk.Frame(summary_frame)
+        portfolio_select_frame.pack(fill='x', pady=(0, 10))
+
+        ttk.Label(portfolio_select_frame, text="Portfolio:", font=('Segoe UI', 10, 'bold')).pack(side='left', padx=(0, 10))
+        self.portfolio_combo = ttk.Combobox(portfolio_select_frame, textvariable=self.portfolio_var,
+                                            state='readonly', width=25)
+        self.portfolio_combo.pack(side='left', padx=(0, 10))
+        self.portfolio_combo.bind('<<ComboboxSelected>>', self._on_portfolio_selected)
 
         # Summary cards
         cards_frame = ttk.Frame(summary_frame)
@@ -126,6 +140,34 @@ class StockHoldingsTab:
         """Handle period selection change"""
         self.history_cache.clear()
         self.update_display()
+
+    def _on_portfolio_selected(self, event=None):
+        """Handle portfolio selection change"""
+        selection = self.portfolio_var.get()
+        if selection == "All Holdings":
+            self.selected_portfolio_id = None
+        elif selection == "Unassigned":
+            self.selected_portfolio_id = -1
+        else:
+            # Find portfolio ID by name
+            portfolios = self.data_manager.get_portfolios()
+            for p in portfolios:
+                if p['name'] == selection:
+                    self.selected_portfolio_id = p['id']
+                    break
+        self.update_display()
+
+    def _update_portfolio_combo(self):
+        """Update the portfolio dropdown with current portfolios"""
+        portfolios = self.data_manager.get_portfolios()
+        values = ["All Holdings", "Unassigned"] + [p['name'] for p in portfolios]
+        self.portfolio_combo['values'] = values
+
+        # Keep current selection if valid
+        current = self.portfolio_var.get()
+        if current not in values:
+            self.portfolio_var.set("All Holdings")
+            self.selected_portfolio_id = None
 
     def _get_current_price(self, symbol: str) -> float:
         """Get current price for a symbol"""
@@ -316,7 +358,19 @@ class StockHoldingsTab:
         """Refresh all displays"""
         self.logger.debug("Entered")
 
-        holdings_df = self.data_manager.get_stock_holdings_df()
+        # Update portfolio dropdown
+        self._update_portfolio_combo()
+
+        # Get holdings based on selected portfolio
+        if self.selected_portfolio_id is None:
+            # All holdings
+            holdings_df = self.data_manager.get_stock_holdings_df()
+        elif self.selected_portfolio_id == -1:
+            # Unassigned holdings
+            holdings_df = self.data_manager.get_portfolio_holdings(None)
+        else:
+            # Specific portfolio
+            holdings_df = self.data_manager.get_portfolio_holdings(self.selected_portfolio_id)
 
         # Update all components
         self._update_summary(holdings_df)

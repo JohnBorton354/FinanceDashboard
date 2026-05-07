@@ -35,6 +35,12 @@ class HomeTab:
         # Filter date entries (initialized in _create_controls)
         self.filter_date_start = None
         self.filter_date_end = None
+
+        # Portfolio selection state
+        self._portfolio_toggles = {}  # {portfolio_id: BooleanVar}
+        self._portfolio_colors = {}  # {portfolio_id: color}
+        self._portfolio_lines = {}  # {portfolio_id: line_data for tooltip}
+
         self._create_controls()
 
         # Layout
@@ -66,7 +72,14 @@ class HomeTab:
             width=14, height=1, relief=tk.RAISED, cursor="hand2",
             command=lambda: self._select_chart_type("Transactions")
         )
-        self.btn_transactions.pack(side=tk.LEFT)
+        self.btn_transactions.pack(side=tk.LEFT, padx=(0, 2))
+
+        self.btn_portfolios = tk.Button(
+            toggle_frame, text="Portfolios", font=("Arial", 11, "bold"),
+            width=14, height=1, relief=tk.RAISED, cursor="hand2",
+            command=lambda: self._select_chart_type("Portfolios")
+        )
+        self.btn_portfolios.pack(side=tk.LEFT)
 
         # Set initial button states
         self._update_toggle_buttons()
@@ -100,19 +113,31 @@ class HomeTab:
         """Handle chart type button selection"""
         self.chart_type_var.set(chart_type)
         self._update_toggle_buttons()
+        self._update_portfolio_buttons_visibility()
         self.update_dashboard()
+
+    def _update_portfolio_buttons_visibility(self):
+        """Show/hide portfolio toggle buttons based on chart type"""
+        if self.chart_type_var.get() == "Portfolios":
+            self.portfolio_btns_frame.pack(fill="x", pady=(0, 5), before=self.canvas.get_tk_widget().master)
+        else:
+            self.portfolio_btns_frame.pack_forget()
 
     def _update_toggle_buttons(self):
         """Update toggle button appearance based on selection"""
         selected = self.chart_type_var.get()
         # Active style: sunken, highlighted background
         # Inactive style: raised, normal background
-        if selected == "Net Worth":
-            self.btn_net_worth.config(relief=tk.SUNKEN, bg="#4a90d9", fg="white")
-            self.btn_transactions.config(relief=tk.RAISED, bg="#3d3d3d", fg="white")
-        else:
-            self.btn_net_worth.config(relief=tk.RAISED, bg="#3d3d3d", fg="white")
-            self.btn_transactions.config(relief=tk.SUNKEN, bg="#4a90d9", fg="white")
+        buttons = [
+            (self.btn_net_worth, "Net Worth"),
+            (self.btn_transactions, "Transactions"),
+            (self.btn_portfolios, "Portfolios"),
+        ]
+        for btn, name in buttons:
+            if selected == name:
+                btn.config(relief=tk.SUNKEN, bg="#4a90d9", fg="white")
+            else:
+                btn.config(relief=tk.RAISED, bg="#3d3d3d", fg="white")
 
     def _on_quick_range_selected(self, selection):
         """Set date boxes based on quick range selection"""
@@ -430,6 +455,10 @@ class HomeTab:
         main_frame = ttk.Frame(self.frame)
         main_frame.pack(fill="both", expand=True, padx=10, pady=5)
 
+        # Portfolio toggle buttons frame (hidden by default, shown for Portfolios view)
+        self.portfolio_btns_frame = ttk.Frame(main_frame)
+        # Will be packed/unpacked dynamically based on chart type
+
         # Net worth chart
         chart_frame = ttk.Frame(main_frame)
         chart_frame.pack(fill="both", expand=True, side="top")
@@ -644,6 +673,10 @@ class HomeTab:
         total_assets = net_worth_data['total_assets']
         total_liabilities = net_worth_data['total_liabilities']
 
+        # Add stock holdings value to assets (only portfolios that count in net worth)
+        stock_holdings_value = self._get_stock_holdings_networth_value()
+        total_assets += stock_holdings_value
+
         # Calculate net worth: Assets - Liabilities
         net_worth = total_assets - total_liabilities
 
@@ -696,6 +729,8 @@ class HomeTab:
         try:
             if chart_type == "Net Worth":
                 self._render_net_worth_chart(df)
+            elif chart_type == "Portfolios":
+                self._render_portfolio_chart()
             else:
                 self._render_transactions_chart(df)
 
@@ -972,7 +1007,11 @@ class HomeTab:
         total_assets = net_worth_data['total_assets']
         total_liabilities = net_worth_data['total_liabilities']
 
-        # Calculate true net worth: Assets + Cash Flow (0) - Liabilities
+        # Add stock holdings value to assets
+        stock_holdings_value = self._get_stock_holdings_networth_value()
+        total_assets += stock_holdings_value
+
+        # Calculate true net worth: Assets - Liabilities
         net_worth = total_assets - total_liabilities
 
         # Update KPIs
@@ -1026,6 +1065,42 @@ class HomeTab:
         for spine in self.ax_networth.spines.values():
             spine.set_color("white")
         self.canvas.draw()
+
+    def _get_stock_holdings_networth_value(self) -> float:
+        """Calculate total value of stock holdings that count towards net worth"""
+        try:
+            import yfinance as yf
+        except ImportError:
+            return 0.0
+
+        # Get holdings for portfolios that count in net worth (plus unassigned)
+        holdings_df = self.transaction_manager.get_holdings_for_networth()
+
+        if holdings_df.empty:
+            return 0.0
+
+        total_value = 0.0
+        price_cache = {}
+
+        for _, row in holdings_df.iterrows():
+            symbol = row['symbol']
+            shares = row['shares']
+            purchase_price = row.get('purchase_price', 0)
+
+            # Get current price (cached)
+            if symbol not in price_cache:
+                try:
+                    ticker = yf.Ticker(symbol)
+                    info = ticker.info
+                    price = info.get('currentPrice') or info.get('regularMarketPrice') or purchase_price
+                    price_cache[symbol] = price
+                except Exception:
+                    price_cache[symbol] = purchase_price
+
+            current_price = price_cache.get(symbol, purchase_price)
+            total_value += shares * current_price
+
+        return total_value
 
     def _render_net_worth_chart(self, _df):
         """Render the Net Worth chart showing assets and liabilities over time"""
@@ -1587,9 +1662,309 @@ class HomeTab:
             pad=10
         )
 
+    def _render_portfolio_chart(self):
+        """Render the Portfolio Tracking chart showing portfolio value over time as line graphs"""
+        try:
+            import yfinance as yf
+        except ImportError:
+            self.ax_networth.text(
+                0.5, 0.5, "yfinance not installed - cannot display portfolio data",
+                ha='center', va='center', fontsize=12, color='wheat',
+                transform=self.ax_networth.transAxes
+            )
+            return
+
+        # Get all portfolios
+        portfolios = self.transaction_manager.get_portfolios()
+
+        # Build portfolio list including unassigned
+        portfolio_list = []
+        for p in portfolios:
+            portfolio_list.append({
+                'id': p['id'],
+                'name': p['name'],
+                'count_in_networth': p.get('count_in_networth', 1)
+            })
+
+        # Check for unassigned holdings
+        unassigned_df = self.transaction_manager.get_portfolio_holdings(None)
+        if not unassigned_df.empty:
+            portfolio_list.append({
+                'id': -1,  # Special ID for unassigned
+                'name': '(Unassigned)',
+                'count_in_networth': 1
+            })
+
+        if not portfolio_list:
+            self.chart_dates = []
+            self.chart_values = []
+            self.chart_breakdown = []
+            self._portfolio_lines = {}
+            self.ax_networth.text(
+                0.5, 0.5, "No portfolios or holdings found.\nGo to Manage Stocks tab to add holdings.",
+                ha='center', va='center', fontsize=12, color='wheat',
+                transform=self.ax_networth.transAxes
+            )
+            return
+
+        # Create/update portfolio toggle buttons
+        self._update_portfolio_toggle_buttons(portfolio_list)
+
+        # Get date filters
+        start_str = self.filter_date_start.entry.get().strip()
+        end_str = self.filter_date_end.entry.get().strip()
+
+        filter_start_date = None
+        filter_end_date = None
+        if start_str:
+            try:
+                filter_start_date = pd.to_datetime(start_str)
+            except ValueError:
+                pass
+        if end_str:
+            try:
+                filter_end_date = pd.to_datetime(end_str)
+            except ValueError:
+                pass
+
+        # Assign colors to portfolios
+        color_palette = ['#4a90e2', '#6bcf7f', '#ff6b6b', '#ffd93d', '#9b59b6', '#1abc9c', '#e67e22', '#e91e63']
+        for i, p in enumerate(portfolio_list):
+            if p['id'] not in self._portfolio_colors:
+                self._portfolio_colors[p['id']] = color_palette[i % len(color_palette)]
+
+        # Initialize toggle state if new portfolios
+        for p in portfolio_list:
+            if p['id'] not in self._portfolio_toggles:
+                self._portfolio_toggles[p['id']] = tk.BooleanVar(value=True)
+
+        # Fetch price history for all holdings
+        all_holdings = self.transaction_manager.get_stock_holdings_df()
+        if all_holdings.empty:
+            self.chart_dates = []
+            self.chart_values = []
+            self.chart_breakdown = []
+            self._portfolio_lines = {}
+            self.ax_networth.text(
+                0.5, 0.5, "No stock holdings found.",
+                ha='center', va='center', fontsize=12, color='wheat',
+                transform=self.ax_networth.transAxes
+            )
+            return
+
+        # Get unique symbols and fetch price history
+        symbols = all_holdings['symbol'].unique().tolist()
+        price_history = {}
+
+        for symbol in symbols:
+            try:
+                ticker = yf.Ticker(symbol)
+                # Fetch max history to cover all date ranges
+                hist = ticker.history(period="5y")
+                if not hist.empty:
+                    price_history[symbol] = hist['Close'].to_dict()
+            except Exception as e:
+                self.logger.error(f"Error fetching history for {symbol}: {e}")
+
+        if not price_history:
+            self.chart_dates = []
+            self.chart_values = []
+            self.chart_breakdown = []
+            self._portfolio_lines = {}
+            self.ax_networth.text(
+                0.5, 0.5, "Could not fetch price history.",
+                ha='center', va='center', fontsize=12, color='wheat',
+                transform=self.ax_networth.transAxes
+            )
+            return
+
+        # Build date range from price history
+        all_dates = set()
+        for symbol_prices in price_history.values():
+            all_dates.update(symbol_prices.keys())
+        all_dates = sorted(all_dates)
+
+        if not all_dates:
+            return
+
+        # Calculate portfolio values over time
+        self._portfolio_lines = {}
+
+        for p in portfolio_list:
+            portfolio_id = p['id']
+
+            # Get holdings for this portfolio
+            if portfolio_id == -1:
+                holdings_df = self.transaction_manager.get_portfolio_holdings(None)
+            else:
+                holdings_df = self.transaction_manager.get_portfolio_holdings(portfolio_id)
+
+            if holdings_df.empty:
+                continue
+
+            # Calculate value for each date
+            portfolio_values = []
+            portfolio_dates = []
+
+            for date in all_dates:
+                date_ts = pd.Timestamp(date)
+                # Normalize to timezone-naive for comparison
+                if date_ts.tzinfo is not None:
+                    date_ts = date_ts.tz_localize(None)
+
+                # Apply date filter
+                if filter_start_date and date_ts < filter_start_date:
+                    continue
+                if filter_end_date and date_ts > filter_end_date:
+                    continue
+
+                total_value = 0.0
+                has_data = False
+
+                for _, row in holdings_df.iterrows():
+                    symbol = row['symbol']
+                    shares = row['shares']
+                    purchase_date_str = row.get('purchase_date', '')
+
+                    # Only count holding after purchase date
+                    if purchase_date_str:
+                        try:
+                            purchase_date = pd.to_datetime(purchase_date_str)
+                            if date_ts < purchase_date:
+                                continue
+                        except Exception:
+                            pass
+
+                    # Get price for this date
+                    if symbol in price_history:
+                        symbol_prices = price_history[symbol]
+                        # Find closest price on or before this date
+                        price = None
+                        for price_date in sorted(symbol_prices.keys(), reverse=True):
+                            if price_date <= date:
+                                price = symbol_prices[price_date]
+                                break
+                        if price is not None:
+                            total_value += shares * price
+                            has_data = True
+
+                if has_data:
+                    portfolio_dates.append(date_ts)
+                    portfolio_values.append(total_value)
+
+            if portfolio_dates:
+                self._portfolio_lines[portfolio_id] = {
+                    'name': p['name'],
+                    'dates': portfolio_dates,
+                    'values': portfolio_values,
+                    'color': self._portfolio_colors[portfolio_id],
+                    'count_in_networth': p['count_in_networth']
+                }
+
+        # Plot selected portfolios
+        any_plotted = False
+        all_dates_plotted = []
+        all_values_plotted = []
+
+        for portfolio_id, line_data in self._portfolio_lines.items():
+            if portfolio_id in self._portfolio_toggles and self._portfolio_toggles[portfolio_id].get():
+                dates = line_data['dates']
+                values = line_data['values']
+                color = line_data['color']
+                name = line_data['name']
+
+                if dates and values:
+                    self.ax_networth.plot(dates, values, color=color, linewidth=2, alpha=0.9, label=name)
+                    any_plotted = True
+                    all_dates_plotted.extend(dates)
+                    all_values_plotted.extend(values)
+
+        if not any_plotted:
+            self.chart_dates = []
+            self.chart_values = []
+            self.chart_breakdown = []
+            self.ax_networth.text(
+                0.5, 0.5, "No portfolios selected or no data in date range.",
+                ha='center', va='center', fontsize=12, color='wheat',
+                transform=self.ax_networth.transAxes
+            )
+            return
+
+        # Store combined chart data for tooltip
+        self.chart_dates = sorted(set(all_dates_plotted))
+        self.chart_values = all_values_plotted
+        self.chart_breakdown = []  # Will use _portfolio_lines for tooltip
+
+        # Add legend
+        self.ax_networth.legend(loc='upper left', fontsize=9, facecolor='#2e2e2e', edgecolor='white',
+                                labelcolor='white')
+
+        # Calculate total current value
+        total_current = sum(
+            line_data['values'][-1] if line_data['values'] else 0
+            for pid, line_data in self._portfolio_lines.items()
+            if pid in self._portfolio_toggles and self._portfolio_toggles[pid].get()
+        )
+
+        # Set title
+        self.ax_networth.set_title(
+            f"Portfolio Performance Over Time (Current: ${total_current:,.0f})",
+            fontsize=12,
+            fontweight="bold",
+            color="white",
+            pad=10
+        )
+
+    def _update_portfolio_toggle_buttons(self, portfolio_list):
+        """Create/update portfolio toggle buttons"""
+        # Clear existing buttons
+        for widget in self.portfolio_btns_frame.winfo_children():
+            widget.destroy()
+
+        ttk.Label(self.portfolio_btns_frame, text="Show:", font=('Segoe UI', 9)).pack(side='left', padx=(5, 10))
+
+        color_palette = ['#4a90e2', '#6bcf7f', '#ff6b6b', '#ffd93d', '#9b59b6', '#1abc9c', '#e67e22', '#e91e63']
+
+        for i, p in enumerate(portfolio_list):
+            portfolio_id = p['id']
+            name = p['name']
+            color = color_palette[i % len(color_palette)]
+            self._portfolio_colors[portfolio_id] = color
+
+            # Initialize toggle if needed
+            if portfolio_id not in self._portfolio_toggles:
+                self._portfolio_toggles[portfolio_id] = tk.BooleanVar(value=True)
+
+            # Create toggle button
+            btn = tk.Checkbutton(
+                self.portfolio_btns_frame,
+                text=name,
+                variable=self._portfolio_toggles[portfolio_id],
+                command=self.update_dashboard,
+                font=('Segoe UI', 9),
+                bg='#2b3e50',
+                fg=color,
+                selectcolor='#1e1e1e',
+                activebackground='#2b3e50',
+                activeforeground=color
+            )
+            btn.pack(side='left', padx=5)
+
     def _on_chart_hover(self, event):
         """Handle mouse hover over chart to show tooltip with detailed breakdown"""
-        if event.inaxes != self.ax_networth or not self.chart_dates or not self.chart_values:
+        if event.inaxes != self.ax_networth:
+            self.tooltip_annot.set_visible(False)
+            self.canvas.draw_idle()
+            return
+
+        chart_type = self.chart_type_var.get()
+
+        # For portfolio charts, use special handling
+        if chart_type == "Portfolios":
+            self._on_portfolio_chart_hover(event)
+            return
+
+        if not self.chart_dates or not self.chart_values:
             self.tooltip_annot.set_visible(False)
             self.canvas.draw_idle()
             return
@@ -1624,8 +1999,6 @@ class HomeTab:
                     date_str = str(date)[:10]
 
                 # Build tooltip text based on chart type
-                chart_type = self.chart_type_var.get()
-
                 if chart_type == "Transactions" and self.chart_breakdown and closest_idx < len(self.chart_breakdown):
                     # Transactions tooltip: show net, income, expenses
                     breakdown = self.chart_breakdown[closest_idx]
@@ -1675,5 +2048,92 @@ class HomeTab:
             self.canvas.draw_idle()
         except Exception as e:
             self.logger.error(f"Error in chart hover: {e}")
+            self.tooltip_annot.set_visible(False)
+            self.canvas.draw_idle()
+
+    def _on_portfolio_chart_hover(self, event):
+        """Handle mouse hover specifically for portfolio line charts"""
+        if not self._portfolio_lines:
+            self.tooltip_annot.set_visible(False)
+            self.canvas.draw_idle()
+            return
+
+        try:
+            import matplotlib.dates as mdates
+
+            # Find closest date across all portfolio lines
+            closest_date = None
+            min_dist = float('inf')
+
+            for portfolio_id, line_data in self._portfolio_lines.items():
+                if portfolio_id not in self._portfolio_toggles or not self._portfolio_toggles[portfolio_id].get():
+                    continue
+
+                for date in line_data['dates']:
+                    date_num = mdates.date2num(date)
+                    dist = abs(date_num - event.xdata)
+                    if dist < min_dist:
+                        min_dist = dist
+                        closest_date = date
+
+            if closest_date is None or min_dist > 5:
+                self.tooltip_annot.set_visible(False)
+                self.canvas.draw_idle()
+                return
+
+            # Format date
+            date_str = closest_date.strftime('%Y-%m-%d')
+
+            # Build tooltip with values for all visible portfolios at this date
+            tooltip_lines = [date_str, "─────────────"]
+            total_value = 0
+
+            for portfolio_id, line_data in self._portfolio_lines.items():
+                if portfolio_id not in self._portfolio_toggles or not self._portfolio_toggles[portfolio_id].get():
+                    continue
+
+                # Find value at or near this date
+                value = None
+                for i, d in enumerate(line_data['dates']):
+                    if d == closest_date:
+                        value = line_data['values'][i]
+                        break
+                    elif d > closest_date:
+                        # Use previous value if exact date not found
+                        if i > 0:
+                            value = line_data['values'][i-1]
+                        break
+
+                if value is None and line_data['values']:
+                    value = line_data['values'][-1]
+
+                if value is not None:
+                    name = line_data['name']
+                    tooltip_lines.append(f"{name}: ${value:,.0f}")
+                    total_value += value
+
+            tooltip_lines.append("─────────────")
+            tooltip_lines.append(f"Total: ${total_value:,.0f}")
+
+            tooltip_text = "\n".join(tooltip_lines)
+
+            # Update annotation
+            self.tooltip_annot.xy = (event.xdata, event.ydata)
+            self.tooltip_annot.set_text(tooltip_text)
+
+            # Adjust tooltip offset
+            fig_width = self.fig.get_figwidth() * self.fig.dpi
+            x_frac = event.x / fig_width if fig_width > 0 else 0
+
+            if x_frac > 0.7:
+                self.tooltip_annot.xyann = (-150, 10)
+            else:
+                self.tooltip_annot.xyann = (10, 10)
+
+            self.tooltip_annot.set_visible(True)
+            self.canvas.draw_idle()
+
+        except Exception as e:
+            self.logger.error(f"Error in portfolio chart hover: {e}")
             self.tooltip_annot.set_visible(False)
             self.canvas.draw_idle()
