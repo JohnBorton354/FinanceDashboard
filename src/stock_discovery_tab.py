@@ -12,7 +12,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import numpy as np
 import pandas as pd
 from datetime import datetime, timedelta
-from typing import Callable, Dict, List
+from typing import Callable, Dict, List, Optional
 import threading
 import yfinance as yf
 import requests
@@ -779,9 +779,14 @@ class StockDiscoveryTab:
         columns = ('symbol', 'name', 'change')
         self.stock_list = ttk.Treeview(self.list_frame, columns=columns, show='headings', height=15)
 
-        self.stock_list.heading('symbol', text='Symbol')
-        self.stock_list.heading('name', text='Name')
-        self.stock_list.heading('change', text='Change')
+        # Track sort state
+        self._sort_column = None
+        self._sort_reverse = False
+
+        # Configure column headings with sort commands
+        self.stock_list.heading('symbol', text='Symbol', command=lambda: self._sort_stock_list('symbol'))
+        self.stock_list.heading('name', text='Name', command=lambda: self._sort_stock_list('name'))
+        self.stock_list.heading('change', text='Change', command=lambda: self._sort_stock_list('change'))
         self.stock_list.column('symbol', width=60, anchor='center')
         self.stock_list.column('name', width=160, anchor='w')
         self.stock_list.column('change', width=70, anchor='e')
@@ -802,6 +807,57 @@ class StockDiscoveryTab:
 
         # Bind selection
         self.stock_list.bind('<<TreeviewSelect>>', self._on_stock_select)
+
+    def _sort_stock_list(self, column: str):
+        """Sort the stock list by the given column"""
+        # Toggle sort direction if same column clicked again
+        if self._sort_column == column:
+            self._sort_reverse = not self._sort_reverse
+        else:
+            self._sort_column = column
+            self._sort_reverse = False
+
+        # Get all items with their values
+        items = []
+        for item_id in self.stock_list.get_children():
+            values = self.stock_list.item(item_id, 'values')
+            tags = self.stock_list.item(item_id, 'tags')
+            items.append((item_id, values, tags))
+
+        # Define sort key based on column
+        def get_sort_key(item):
+            values = item[1]
+            if column == 'symbol':
+                return values[0].lower()
+            elif column == 'name':
+                return values[1].lower()
+            elif column == 'change':
+                # Parse change value (e.g., "+12.5%" or "-3.2%")
+                change_str = values[2] if len(values) > 2 else ''
+                if not change_str or change_str == '':
+                    return float('-inf') if not self._sort_reverse else float('inf')
+                try:
+                    # Remove % and parse as float
+                    return float(change_str.replace('%', '').replace('+', ''))
+                except ValueError:
+                    return float('-inf') if not self._sort_reverse else float('inf')
+            return ''
+
+        # Sort items
+        items.sort(key=get_sort_key, reverse=self._sort_reverse)
+
+        # Reorder items in treeview
+        for index, (item_id, values, tags) in enumerate(items):
+            self.stock_list.move(item_id, '', index)
+
+        # Update column heading to show sort direction
+        sort_indicator = ' ▼' if self._sort_reverse else ' ▲'
+        for col in ('symbol', 'name', 'change'):
+            base_text = {'symbol': 'Symbol', 'name': 'Name', 'change': 'Change'}[col]
+            if col == column:
+                self.stock_list.heading(col, text=base_text + sort_indicator)
+            else:
+                self.stock_list.heading(col, text=base_text)
 
     def _populate_stock_list(self, stocks=None, show_change=False):
         """Populate the stock list with optional performance data"""
@@ -956,13 +1012,84 @@ class StockDiscoveryTab:
         self._populate_stock_list(stocks_with_perf, show_change=True)
 
     def _get_cached_performance(self, symbol: str, period: str) -> float:
-        """Get cached performance percentage"""
+        """Get cached performance percentage based on the time interval.
+
+        Calculates % change from the start of the interval to the most recent price.
+        """
         # Check local cache first (faster)
         cache_key = f"{symbol}_{period}"
         if cache_key in self.performance_cache:
             return self.performance_cache[cache_key]
-        # Check centralized file cache
-        return get_cache().get_single_performance(symbol, period)
+
+        # Try to calculate from cached price history for more accurate interval-based change
+        cache = get_cache()
+        cached_prices = cache.get_price_history(symbol)
+        if cached_prices:
+            change = self._calculate_change_from_prices(cached_prices, period)
+            if change is not None:
+                self.performance_cache[cache_key] = change
+                return change
+
+        # Fall back to centralized file cache
+        return cache.get_single_performance(symbol, period)
+
+    def _calculate_change_from_prices(self, prices: Dict[str, float], period: str) -> Optional[float]:
+        """Calculate % change from cached price history based on period.
+
+        Returns the % change from the start of the interval to the most recent price.
+        """
+        if not prices:
+            return None
+
+        # Map period to number of days
+        period_days = {
+            '1d': 1,
+            '5d': 5,
+            '1mo': 30,
+            '3mo': 90,
+            '6mo': 180,
+            '1y': 365,
+            '5y': 1825,
+        }
+
+        days = period_days.get(period)
+        if days is None:
+            return None
+
+        # Sort dates and find the prices
+        sorted_dates = sorted(prices.keys())
+        if len(sorted_dates) < 2:
+            return None
+
+        # Get most recent price (end of interval)
+        end_date_str = sorted_dates[-1]
+        end_price = prices[end_date_str]
+
+        # Find the price at the start of the interval
+        target_start_date = datetime.now() - timedelta(days=days)
+        start_price = None
+
+        # Find the closest date at or before the target start date
+        for date_str in sorted_dates:
+            try:
+                date = datetime.strptime(date_str, '%Y-%m-%d')
+                if date <= target_start_date:
+                    start_price = prices[date_str]
+                else:
+                    # Passed the target date, use the previous valid price
+                    break
+            except Exception:
+                continue
+
+        # If no price found before target, use the earliest available
+        if start_price is None and sorted_dates:
+            start_price = prices[sorted_dates[0]]
+
+        if start_price is None or start_price <= 0:
+            return None
+
+        # Calculate percentage change
+        return ((end_price - start_price) / start_price) * 100
 
     def _get_performance(self, symbol: str, period: str) -> float:
         """Get performance percentage for a symbol over a period"""
@@ -1344,16 +1471,11 @@ class StockDiscoveryTab:
             current_price = info.get('currentPrice') or info.get('regularMarketPrice') or 0
             self.price_label.config(text=f"${current_price:,.2f}")
 
-            prev_close = info.get('previousClose') or info.get('regularMarketPreviousClose') or current_price
-            change = current_price - prev_close
-            change_pct = (change / prev_close * 100) if prev_close else 0
+            # Store current price for interval change calculation
+            self._current_stock_price = current_price
 
-            if change >= 0:
-                self.change_label.config(text=f"+${change:.2f} (+{change_pct:.2f}%)",
-                                        foreground='#6bcf7f')
-            else:
-                self.change_label.config(text=f"-${abs(change):.2f} ({change_pct:.2f}%)",
-                                        foreground='#ff6b6b')
+            # Update the change label based on selected period
+            self._update_change_display()
 
             self.name_label.config(text=info.get('longName') or info.get('shortName') or symbol)
 
@@ -1390,10 +1512,50 @@ class StockDiscoveryTab:
             self.logger.error(f"Error loading stock {symbol}: {e}")
             show_error(self.frame, f"Could not load data for {symbol}")
 
+    def _update_change_display(self):
+        """Update the change label based on selected period interval"""
+        if not self.selected_symbol:
+            return
+
+        period = self.period_var.get()
+        current_price = getattr(self, '_current_stock_price', 0)
+
+        if current_price <= 0:
+            self.change_label.config(text="-", foreground='gray')
+            return
+
+        # Get period-based change percentage
+        change_pct = self._get_cached_performance(self.selected_symbol, period)
+
+        if change_pct is not None:
+            # Calculate dollar amount change from percentage
+            # If price went up by X%, then start_price * (1 + X/100) = current_price
+            # So start_price = current_price / (1 + X/100)
+            start_price = current_price / (1 + change_pct / 100)
+            change_amount = current_price - start_price
+
+            # Format period label
+            period_labels = {'1mo': '1M', '3mo': '3M', '6mo': '6M', '1y': '1Y', '5y': '5Y'}
+            period_label = period_labels.get(period, period)
+
+            if change_pct >= 0:
+                self.change_label.config(
+                    text=f"+${change_amount:,.2f} (+{change_pct:.2f}%) {period_label}",
+                    foreground='#6bcf7f')
+            else:
+                self.change_label.config(
+                    text=f"-${abs(change_amount):,.2f} ({change_pct:.2f}%) {period_label}",
+                    foreground='#ff6b6b')
+        else:
+            self.change_label.config(text="-", foreground='gray')
+
     def _update_chart(self):
         """Update the price chart using cached data when available"""
         if not self.selected_symbol:
             return
+
+        # Also update the change display when period changes
+        self._update_change_display()
 
         symbol = self.selected_symbol
         period = self.period_var.get()

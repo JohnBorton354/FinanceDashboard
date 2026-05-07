@@ -280,6 +280,9 @@ class FinanceDashboard:
         self.stock_holdings_tab = StockHoldingsTab(investments_notebook, self.data_manager, self.refresh_in_background)
         self.stock_management_tab = StockManagementTab(investments_notebook, self.data_manager, self.refresh_in_background)
 
+        # Connect summary tab to discovery tab for navigation
+        self.stock_summary_tab.set_discovery_tab(self.stock_discovery_tab)
+
         # Profile section tabs
         profile_notebook = self.section_notebooks["Profile"]
         self.profile_tab = ProfileTab(profile_notebook, self.data_manager, self.refresh_in_background)

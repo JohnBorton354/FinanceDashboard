@@ -5,7 +5,7 @@ Provides centralized caching for stock data to reduce API calls and startup time
 
 import json
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Any
 from Logger import Logger
 
@@ -16,6 +16,31 @@ CACHE_MAX_AGE = {
     'fundamentals': timedelta(days=1),     # P/E, market cap, etc. - refresh daily
     'price_history': timedelta(days=1),   # Price history - update daily for latest prices
 }
+
+# US Eastern timezone offset (ET is UTC-5, EDT is UTC-4)
+MARKET_CLOSE_HOUR = 16  # 4 PM ET
+
+
+def is_after_market_close() -> bool:
+    """Check if current time is after US market close (4 PM ET)"""
+    now = datetime.now()
+    # Approximate ET by using UTC-4 (EDT) or UTC-5 (EST)
+    # For simplicity, use UTC-4 during daylight saving, UTC-5 otherwise
+    # A more robust solution would use pytz, but this avoids extra dependencies
+    utc_now = datetime.now(timezone.utc)
+    # Rough approximation: March-November use EDT (UTC-4), else EST (UTC-5)
+    month = utc_now.month
+    if 3 <= month <= 11:
+        et_offset = timedelta(hours=-4)  # EDT
+    else:
+        et_offset = timedelta(hours=-5)  # EST
+    et_now = utc_now + et_offset
+    return et_now.hour >= MARKET_CLOSE_HOUR
+
+
+def is_weekend() -> bool:
+    """Check if today is a weekend"""
+    return datetime.now().weekday() >= 5  # Saturday=5, Sunday=6
 
 
 class StockCache:
@@ -341,13 +366,66 @@ class StockCache:
         cached = self.get_performance_data(period) or {}
         return [s for s in symbols if s not in cached]
 
-    def get_stale_fundamentals(self, symbols: List[str]) -> List[str]:
-        """Get list of symbols that need fresh fundamental data"""
+    def _is_fundamentals_fresh_for_today(self, file_path: str) -> bool:
+        """Check if fundamentals were cached today and market is closed.
+
+        If it's after market close (4 PM ET) or a weekend, and the cache
+        was updated today, the data is considered fresh.
+        """
+        if not os.path.exists(file_path):
+            return False
+
+        # Only apply this optimization after market close or on weekends
+        if not (is_after_market_close() or is_weekend()):
+            return False
+
+        try:
+            modified_time = datetime.fromtimestamp(os.path.getmtime(file_path))
+            today = datetime.now().date()
+            return modified_time.date() == today
+        except Exception:
+            return False
+
+    def get_stale_fundamentals(self, symbols: List[str], required_fields: List[str] = None) -> List[str]:
+        """Get list of symbols that need fresh fundamental data.
+
+        Args:
+            symbols: List of stock symbols to check
+            required_fields: List of field names that must be present in cached data.
+                           If any are missing, the symbol is considered stale.
+
+        Note: If it's after market close (4 PM ET) and data was fetched today,
+              it's considered fresh since fundamentals don't change after hours.
+        """
+        if required_fields is None:
+            required_fields = ['peg_ratio', 'dividend_yield', 'pb_ratio']
+
         stale = []
         for symbol in symbols:
             file_path = self._get_file_path('fundamentals', symbol)
+
+            # If data was fetched today and market is closed, it's fresh
+            if self._is_fundamentals_fresh_for_today(file_path):
+                # Still check for required fields
+                data = self._read_cache_file(file_path)
+                if data:
+                    missing_fields = [f for f in required_fields if f not in data or data[f] is None]
+                    if missing_fields:
+                        stale.append(symbol)
+                continue
+
+            # Check if cache is expired
             if not self._is_cache_valid(file_path, CACHE_MAX_AGE['fundamentals']):
                 stale.append(symbol)
+                continue
+
+            # Check if required fields are present
+            data = self._read_cache_file(file_path)
+            if data:
+                missing_fields = [f for f in required_fields if f not in data or data[f] is None]
+                if missing_fields:
+                    stale.append(symbol)
+
         return stale
 
     def clear_cache(self, category: Optional[str] = None):

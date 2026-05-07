@@ -49,11 +49,18 @@ class StockSummaryTab:
         # Period for analysis
         self.period_var = tk.StringVar(value="1mo")
 
+        # Reference to discovery tab (set after creation)
+        self.discovery_tab = None
+
         # Create UI
         self._create_layout()
 
         # Load data in background
         self._start_analysis()
+
+    def set_discovery_tab(self, discovery_tab):
+        """Set reference to discovery tab for navigation"""
+        self.discovery_tab = discovery_tab
 
     def _create_layout(self):
         """Create the tab layout"""
@@ -156,24 +163,26 @@ class StockSummaryTab:
         ttk.Label(undervalued_frame, text="Stocks performing below sector average with favorable metrics",
                   font=('Segoe UI', 9), foreground='gray').pack(anchor='w')
 
-        columns = ('symbol', 'name', 'change', 'sector_avg', 'diff', 'pe', 'signal')
+        columns = ('symbol', 'name', 'diff', 'pe', 'pb', 'peg', 'yield', 'reason')
         self.undervalued_tree = ttk.Treeview(undervalued_frame, columns=columns, show='headings', height=8)
 
         self.undervalued_tree.heading('symbol', text='Symbol')
         self.undervalued_tree.heading('name', text='Name')
-        self.undervalued_tree.heading('change', text='Change')
-        self.undervalued_tree.heading('sector_avg', text='Sector Avg')
         self.undervalued_tree.heading('diff', text='vs Sector')
         self.undervalued_tree.heading('pe', text='P/E')
-        self.undervalued_tree.heading('signal', text='Signal')
+        self.undervalued_tree.heading('pb', text='P/B')
+        self.undervalued_tree.heading('peg', text='PEG')
+        self.undervalued_tree.heading('yield', text='Div %')
+        self.undervalued_tree.heading('reason', text='Why')
 
-        self.undervalued_tree.column('symbol', width=60, anchor='center')
-        self.undervalued_tree.column('name', width=120, anchor='w')
-        self.undervalued_tree.column('change', width=70, anchor='e')
-        self.undervalued_tree.column('sector_avg', width=70, anchor='e')
-        self.undervalued_tree.column('diff', width=70, anchor='e')
-        self.undervalued_tree.column('pe', width=50, anchor='e')
-        self.undervalued_tree.column('signal', width=80, anchor='center')
+        self.undervalued_tree.column('symbol', width=55, anchor='center')
+        self.undervalued_tree.column('name', width=110, anchor='w')
+        self.undervalued_tree.column('diff', width=65, anchor='e')
+        self.undervalued_tree.column('pe', width=45, anchor='e')
+        self.undervalued_tree.column('pb', width=45, anchor='e')
+        self.undervalued_tree.column('peg', width=45, anchor='e')
+        self.undervalued_tree.column('yield', width=45, anchor='e')
+        self.undervalued_tree.column('reason', width=140, anchor='w')
 
         self.undervalued_tree.tag_configure('strong', foreground='#6bcf7f')
         self.undervalued_tree.tag_configure('moderate', foreground='#ffd93d')
@@ -184,6 +193,9 @@ class StockSummaryTab:
         self.undervalued_tree.pack(side='left', fill='both', expand=True)
         scrollbar1.pack(side='right', fill='y')
 
+        # Bind right-click for context menu
+        self.undervalued_tree.bind('<Button-3>', self._on_tree_right_click)
+
         # Overvalued stocks
         overvalued_frame = ttk.LabelFrame(parent, text="Potentially Overvalued Stocks", padding=5)
         overvalued_frame.pack(fill='both', expand=True, pady=(10, 0))
@@ -191,23 +203,26 @@ class StockSummaryTab:
         ttk.Label(overvalued_frame, text="Stocks significantly outperforming sector with stretched valuations",
                   font=('Segoe UI', 9), foreground='gray').pack(anchor='w')
 
-        self.overvalued_tree = ttk.Treeview(overvalued_frame, columns=columns, show='headings', height=8)
+        overvalued_columns = ('symbol', 'name', 'diff', 'pe', 'pb', 'peg', 'yield', 'reason')
+        self.overvalued_tree = ttk.Treeview(overvalued_frame, columns=overvalued_columns, show='headings', height=8)
 
         self.overvalued_tree.heading('symbol', text='Symbol')
         self.overvalued_tree.heading('name', text='Name')
-        self.overvalued_tree.heading('change', text='Change')
-        self.overvalued_tree.heading('sector_avg', text='Sector Avg')
         self.overvalued_tree.heading('diff', text='vs Sector')
         self.overvalued_tree.heading('pe', text='P/E')
-        self.overvalued_tree.heading('signal', text='Signal')
+        self.overvalued_tree.heading('pb', text='P/B')
+        self.overvalued_tree.heading('peg', text='PEG')
+        self.overvalued_tree.heading('yield', text='Div %')
+        self.overvalued_tree.heading('reason', text='Why')
 
-        self.overvalued_tree.column('symbol', width=60, anchor='center')
-        self.overvalued_tree.column('name', width=120, anchor='w')
-        self.overvalued_tree.column('change', width=70, anchor='e')
-        self.overvalued_tree.column('sector_avg', width=70, anchor='e')
-        self.overvalued_tree.column('diff', width=70, anchor='e')
-        self.overvalued_tree.column('pe', width=50, anchor='e')
-        self.overvalued_tree.column('signal', width=80, anchor='center')
+        self.overvalued_tree.column('symbol', width=55, anchor='center')
+        self.overvalued_tree.column('name', width=110, anchor='w')
+        self.overvalued_tree.column('diff', width=65, anchor='e')
+        self.overvalued_tree.column('pe', width=45, anchor='e')
+        self.overvalued_tree.column('pb', width=45, anchor='e')
+        self.overvalued_tree.column('peg', width=45, anchor='e')
+        self.overvalued_tree.column('yield', width=45, anchor='e')
+        self.overvalued_tree.column('reason', width=140, anchor='w')
 
         self.overvalued_tree.tag_configure('strong', foreground='#ff6b6b')
         self.overvalued_tree.tag_configure('moderate', foreground='#ffd93d')
@@ -217,6 +232,78 @@ class StockSummaryTab:
 
         self.overvalued_tree.pack(side='left', fill='both', expand=True)
         scrollbar2.pack(side='right', fill='y')
+
+        # Bind right-click for context menu
+        self.overvalued_tree.bind('<Button-3>', self._on_tree_right_click)
+
+        # Create context menu
+        self._create_context_menu()
+
+    def _create_context_menu(self):
+        """Create right-click context menu for stock tables"""
+        self.context_menu = tk.Menu(self.frame, tearoff=0)
+        self.context_menu.add_command(label="View in Discovery", command=self._view_in_discovery)
+        self.context_menu.add_separator()
+        self.context_menu.add_command(label="Copy Symbol", command=self._copy_symbol)
+
+    def _on_tree_right_click(self, event):
+        """Handle right-click on treeview"""
+        # Identify which tree was clicked
+        tree = event.widget
+
+        # Select the item under cursor
+        item = tree.identify_row(event.y)
+        if item:
+            tree.selection_set(item)
+            self._selected_tree = tree
+            self._selected_item = item
+
+            # Show context menu
+            try:
+                self.context_menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                self.context_menu.grab_release()
+
+    def _view_in_discovery(self):
+        """Navigate to discovery tab and load the selected stock"""
+        if not hasattr(self, '_selected_tree') or not hasattr(self, '_selected_item'):
+            return
+
+        # Get the symbol from the selected row
+        values = self._selected_tree.item(self._selected_item, 'values')
+        if not values:
+            return
+
+        symbol = values[0]  # Symbol is the first column
+
+        if self.discovery_tab:
+            # Switch to Discovery tab
+            for i in range(self.notebook.index('end')):
+                if self.notebook.tab(i, 'text') == 'Discovery':
+                    self.notebook.select(i)
+                    break
+
+            # Reset filters to show all stocks so the symbol is visible
+            self.discovery_tab._reset_filters()
+
+            # Load the stock in discovery tab
+            self.discovery_tab._load_stock_details(symbol)
+
+            # Select it in the stock list (now it should be present after reset)
+            if symbol in self.discovery_tab.stock_list.get_children():
+                self.discovery_tab.stock_list.selection_set(symbol)
+                self.discovery_tab.stock_list.see(symbol)
+
+    def _copy_symbol(self):
+        """Copy the selected stock symbol to clipboard"""
+        if not hasattr(self, '_selected_tree') or not hasattr(self, '_selected_item'):
+            return
+
+        values = self._selected_tree.item(self._selected_item, 'values')
+        if values:
+            symbol = values[0]
+            self.frame.clipboard_clear()
+            self.frame.clipboard_append(symbol)
 
     def _on_period_change(self):
         """Handle period change"""
@@ -297,6 +384,10 @@ class StockSummaryTab:
                 fund_data = {
                     'pe_ratio': info.get('trailingPE') or info.get('forwardPE'),
                     'pb_ratio': info.get('priceToBook'),
+                    'peg_ratio': info.get('pegRatio'),
+                    'dividend_yield': info.get('dividendYield'),
+                    'forward_pe': info.get('forwardPE'),
+                    'profit_margin': info.get('profitMargins'),
                     'fiftyTwoWeekHigh': info.get('fiftyTwoWeekHigh', 0),
                     'fiftyTwoWeekLow': info.get('fiftyTwoWeekLow', 0),
                     'currentPrice': info.get('currentPrice') or info.get('regularMarketPrice') or 0
@@ -322,6 +413,10 @@ class StockSummaryTab:
 
                 pe_ratio = cached_fund.get('pe_ratio')
                 pb_ratio = cached_fund.get('pb_ratio')
+                peg_ratio = cached_fund.get('peg_ratio')
+                dividend_yield = cached_fund.get('dividend_yield')
+                forward_pe = cached_fund.get('forward_pe')
+                profit_margin = cached_fund.get('profit_margin')
                 high = cached_fund.get('fiftyTwoWeekHigh', 0)
                 low = cached_fund.get('fiftyTwoWeekLow', 0)
                 price = cached_fund.get('currentPrice', 0)
@@ -337,6 +432,10 @@ class StockSummaryTab:
                     'change': change,
                     'pe_ratio': pe_ratio,
                     'pb_ratio': pb_ratio,
+                    'peg_ratio': peg_ratio,
+                    'dividend_yield': dividend_yield,
+                    'forward_pe': forward_pe,
+                    'profit_margin': profit_margin,
                     'week_52_position': week_52_position,
                     'current_price': price,
                     'error': None
@@ -440,7 +539,7 @@ class StockSummaryTab:
         self._update_display()
 
     def _find_opportunities(self, sp500_stocks, stock_changes, stock_info, sector_metrics):
-        """Identify potentially undervalued and overvalued stocks"""
+        """Identify potentially undervalued and overvalued stocks using multiple metrics"""
         undervalued = []
         overvalued = []
 
@@ -458,16 +557,88 @@ class StockSummaryTab:
 
             info = stock_info.get(symbol, {})
             pe_ratio = info.get('pe_ratio')
+            pb_ratio = info.get('pb_ratio')
+            peg_ratio = info.get('peg_ratio')
+            dividend_yield = info.get('dividend_yield')
             week_52_pos = info.get('week_52_position')
 
-            # Undervalued: significantly below sector average
-            if diff < -5:  # At least 5% below sector
-                signal = 'Strong' if diff < -10 else 'Moderate'
+            # Calculate value score (higher = more undervalued, lower = more overvalued)
+            value_score = 0
+            factors = []
 
-                # Bonus: low P/E or near 52-week low
-                if pe_ratio and pe_ratio < 15:
+            # P/E Ratio scoring (lower is better for value)
+            if pe_ratio:
+                if pe_ratio < 10:
+                    value_score += 2
+                    factors.append("Very low P/E")
+                elif pe_ratio < 15:
+                    value_score += 1
+                    factors.append("Low P/E")
+                elif pe_ratio > 40:
+                    value_score -= 2
+                    factors.append("High P/E")
+                elif pe_ratio > 25:
+                    value_score -= 1
+
+            # P/B Ratio scoring (lower is better for value)
+            if pb_ratio:
+                if pb_ratio < 1:
+                    value_score += 2
+                    factors.append("Below book value")
+                elif pb_ratio < 2:
+                    value_score += 1
+                    factors.append("Low P/B")
+                elif pb_ratio > 5:
+                    value_score -= 1
+
+            # PEG Ratio scoring (< 1 is undervalued, > 2 is overvalued)
+            if peg_ratio:
+                if peg_ratio < 0.5:
+                    value_score += 2
+                    factors.append("Very low PEG")
+                elif peg_ratio < 1:
+                    value_score += 1
+                    factors.append("Low PEG")
+                elif peg_ratio > 2:
+                    value_score -= 1
+                elif peg_ratio > 3:
+                    value_score -= 2
+                    factors.append("High PEG")
+
+            # Dividend yield (higher is better for value stocks)
+            if dividend_yield:
+                yield_pct = dividend_yield * 100
+                if yield_pct > 4:
+                    value_score += 2
+                    factors.append(f"High yield ({yield_pct:.1f}%)")
+                elif yield_pct > 2:
+                    value_score += 1
+                    factors.append(f"Dividend ({yield_pct:.1f}%)")
+
+            # 52-week position scoring
+            if week_52_pos is not None:
+                if week_52_pos < 20:
+                    value_score += 1
+                    factors.append("Near 52w low")
+                elif week_52_pos > 90:
+                    value_score -= 1
+                    factors.append("Near 52w high")
+
+            # Build reason string
+            reason = ", ".join(factors[:3]) if factors else ""
+
+            # Undervalued: significantly below sector average with good value metrics
+            if diff < -5:  # At least 5% below sector
+                # Base signal on performance diff
+                if diff < -15:
                     signal = 'Strong'
-                if week_52_pos and week_52_pos < 30:
+                elif diff < -10:
+                    signal = 'Strong' if value_score >= 2 else 'Moderate'
+                else:
+                    signal = 'Strong' if value_score >= 3 else 'Moderate'
+
+                # Upgrade signal if multiple positive value factors
+                if value_score >= 4:
                     signal = 'Strong'
 
                 undervalued.append({
@@ -477,17 +648,26 @@ class StockSummaryTab:
                     'sector_avg': sector_avg,
                     'diff': diff,
                     'pe_ratio': pe_ratio,
+                    'pb_ratio': pb_ratio,
+                    'peg_ratio': peg_ratio,
+                    'dividend_yield': dividend_yield,
+                    'value_score': value_score,
+                    'reason': reason,
                     'signal': signal
                 })
 
-            # Overvalued: significantly above sector average
+            # Overvalued: significantly above sector average with stretched valuations
             elif diff > 10:  # At least 10% above sector
-                signal = 'Strong' if diff > 20 else 'Moderate'
-
-                # Bonus: high P/E or near 52-week high
-                if pe_ratio and pe_ratio > 40:
+                # Base signal on performance diff
+                if diff > 25:
                     signal = 'Strong'
-                if week_52_pos and week_52_pos > 90:
+                elif diff > 15:
+                    signal = 'Strong' if value_score <= -2 else 'Moderate'
+                else:
+                    signal = 'Strong' if value_score <= -3 else 'Moderate'
+
+                # Upgrade signal if multiple negative value factors
+                if value_score <= -3:
                     signal = 'Strong'
 
                 overvalued.append({
@@ -497,12 +677,18 @@ class StockSummaryTab:
                     'sector_avg': sector_avg,
                     'diff': diff,
                     'pe_ratio': pe_ratio,
+                    'pb_ratio': pb_ratio,
+                    'peg_ratio': peg_ratio,
+                    'dividend_yield': dividend_yield,
+                    'value_score': value_score,
+                    'reason': reason,
                     'signal': signal
                 })
 
-        # Sort by difference from sector average
-        undervalued.sort(key=lambda x: x['diff'])  # Most underperforming first
-        overvalued.sort(key=lambda x: x['diff'], reverse=True)  # Most outperforming first
+        # Sort undervalued by value score (highest first), then by diff
+        undervalued.sort(key=lambda x: (-x['value_score'], x['diff']))
+        # Sort overvalued by value score (lowest first), then by diff
+        overvalued.sort(key=lambda x: (x['value_score'], -x['diff']))
 
         return undervalued, overvalued
 
@@ -620,32 +806,44 @@ class StockSummaryTab:
 
         # Populate undervalued
         for stock in self.undervalued_stocks:
-            pe_str = f"{stock['pe_ratio']:.1f}" if stock['pe_ratio'] else "-"
+            pe_str = f"{stock['pe_ratio']:.1f}" if stock.get('pe_ratio') else "-"
+            pb_str = f"{stock['pb_ratio']:.1f}" if stock.get('pb_ratio') else "-"
+            peg_str = f"{stock['peg_ratio']:.1f}" if stock.get('peg_ratio') else "-"
+            div_yield = stock.get('dividend_yield')
+            yield_str = f"{div_yield*100:.1f}" if div_yield else "-"
+            reason = stock.get('reason', '')[:25]
             tag = 'strong' if stock['signal'] == 'Strong' else 'moderate'
 
             self.undervalued_tree.insert('', 'end', values=(
                 stock['symbol'],
-                stock['name'][:20],
-                f"{stock['change']:+.1f}%",
-                f"{stock['sector_avg']:+.1f}%",
+                stock['name'][:18],
                 f"{stock['diff']:+.1f}%",
                 pe_str,
-                stock['signal']
+                pb_str,
+                peg_str,
+                yield_str,
+                reason
             ), tags=(tag,))
 
         # Populate overvalued
         for stock in self.overvalued_stocks:
-            pe_str = f"{stock['pe_ratio']:.1f}" if stock['pe_ratio'] else "-"
+            pe_str = f"{stock['pe_ratio']:.1f}" if stock.get('pe_ratio') else "-"
+            pb_str = f"{stock['pb_ratio']:.1f}" if stock.get('pb_ratio') else "-"
+            peg_str = f"{stock['peg_ratio']:.1f}" if stock.get('peg_ratio') else "-"
+            div_yield = stock.get('dividend_yield')
+            yield_str = f"{div_yield*100:.1f}" if div_yield else "-"
+            reason = stock.get('reason', '')[:25]
             tag = 'strong' if stock['signal'] == 'Strong' else 'moderate'
 
             self.overvalued_tree.insert('', 'end', values=(
                 stock['symbol'],
-                stock['name'][:20],
-                f"{stock['change']:+.1f}%",
-                f"{stock['sector_avg']:+.1f}%",
+                stock['name'][:18],
                 f"{stock['diff']:+.1f}%",
                 pe_str,
-                stock['signal']
+                pb_str,
+                peg_str,
+                yield_str,
+                reason
             ), tags=(tag,))
 
     def update_display(self):
