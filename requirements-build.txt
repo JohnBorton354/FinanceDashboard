@@ -1,21 +1,33 @@
-# Personal Finance Dashboard - Build Requirements
-# Only runtime dependencies needed for the executable
+# Personal Finance Dashboard Requirements
 
 # Core dependencies
 pandas>=1.5.0
 numpy>=1.21.0
 
 # GUI and visualization
+# tkinter - comes bundled with Python, not a pip package
 matplotlib>=3.5.0
 seaborn>=0.11.0
-ttkbootstrap>=1.10.0
+ttkbootstrap>=1.10.0  # For modern themed widgets including date picker
 
 # Data processing
 python-dateutil>=2.8.0
 
+# Stock market data
+yfinance>=0.2.0  # For fetching stock price data
+
+# Statistical analysis
+statsmodels>=0.14.0  # For LOWESS smoothing
+
 # Optional for enhanced functionality
-openpyxl>=3.0.0
-xlsxwriter>=3.0.0
+openpyxl>=3.0.0  # For Excel file support
+xlsxwriter>=3.0.0  # For writing Excel files
+
+# Development dependencies (optional)
+pytest>=7.0.0  # For testing
+black>=22.0.0  # For code formatting
+flake8>=4.0.0  # For linting
+lxml>=5.0.0  # For XML processing if needed
 
 # Build tools
-pyinstaller>=6.0.0
+pyinstaller>=6.0.0  # For creating executables
