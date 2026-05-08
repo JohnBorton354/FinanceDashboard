@@ -11,12 +11,14 @@ import pandas as pd
 import numpy as np
 from typing import Callable
 from Logger import Logger
+from scaling import FontSizes, get_scaled_font
 
 AVG_WINDOW = 30
 class SpendingTab:
     """Tab for interactive spending analysis by category and subcategory"""
 
     def __init__(self, notebook, transaction_manager, refresh_callback: Callable):
+        self.initialized = False
         self.notebook = notebook
         self.transaction_manager = transaction_manager
         self.refresh_callback = refresh_callback
@@ -46,6 +48,7 @@ class SpendingTab:
 
         # Initial update
         self.update_display()
+        self.initialized = True
 
     def _create_controls(self):
         """Create filter controls"""
@@ -73,7 +76,7 @@ class SpendingTab:
         self.selection_label = ttk.Label(
             ctrl_frame,
             text="",
-            font=("Segoe UI", 10, "italic"),
+            font=get_scaled_font("Segoe UI", FontSizes.NORMAL, "italic"),
             foreground="#a8dadc"
         )
         self.selection_label.pack(side=tk.LEFT, padx=15)

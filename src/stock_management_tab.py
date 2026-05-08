@@ -9,16 +9,17 @@ import ttkbootstrap as tb
 from ttkbootstrap.widgets import DateEntry
 from datetime import datetime
 from typing import Callable, Dict, List
-import yfinance as yf
-
 from Logger import Logger
 from utils import center_dialog, show_info, show_error, show_warning, ask_yes_no
+from stock_cache import rate_limited_ticker
+from scaling import FontSizes, get_scaled_font
 
 
 class StockManagementTab:
     """Tab for managing stock holdings and portfolios"""
 
     def __init__(self, notebook, data_manager, refresh_callback: Callable):
+        self.initialized = False
         self.notebook = notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
@@ -40,6 +41,7 @@ class StockManagementTab:
 
         # Initial load
         self.update_display()
+        self.initialized = True
 
     def _create_layout(self):
         """Create the tab layout"""
@@ -180,27 +182,27 @@ class StockManagementTab:
         card.configure(borderwidth=2, relief='raised' if is_selected else 'flat')
 
         # Portfolio name
-        name_label = ttk.Label(card, text=name, font=('Segoe UI', 10, 'bold'),
+        name_label = ttk.Label(card, text=name, font=get_scaled_font('Segoe UI', FontSizes.NORMAL, 'bold'),
                                foreground='#4a90e2' if is_selected else 'wheat')
         name_label.pack(anchor='w')
         name_label.bind('<Button-1>', lambda e, pid=portfolio_id: self._select_portfolio(pid))
 
         # Holdings count
         count_label = ttk.Label(card, text=f"{len(holdings_df)} holdings",
-                                font=('Segoe UI', 8), foreground='gray')
+                                font=get_scaled_font('Segoe UI', FontSizes.TINY), foreground='gray')
         count_label.pack(anchor='w')
         count_label.bind('<Button-1>', lambda e, pid=portfolio_id: self._select_portfolio(pid))
 
         # Value
         value_label = ttk.Label(card, text=f"${total_value:,.2f}",
-                                font=('Segoe UI', 11, 'bold'), foreground='wheat')
+                                font=get_scaled_font('Segoe UI', FontSizes.MEDIUM, 'bold'), foreground='wheat')
         value_label.pack(anchor='w', pady=(5, 0))
         value_label.bind('<Button-1>', lambda e, pid=portfolio_id: self._select_portfolio(pid))
 
         # Gain/Loss
         gain_color = '#6bcf7f' if gain_loss >= 0 else '#ff6b6b'
         gain_text = f"${gain_loss:+,.2f} ({gain_loss_pct:+.1f}%)"
-        gain_label = ttk.Label(card, text=gain_text, font=('Segoe UI', 9), foreground=gain_color)
+        gain_label = ttk.Label(card, text=gain_text, font=get_scaled_font('Segoe UI', FontSizes.SMALL), foreground=gain_color)
         gain_label.pack(anchor='w')
         gain_label.bind('<Button-1>', lambda e, pid=portfolio_id: self._select_portfolio(pid))
 
@@ -353,7 +355,7 @@ class StockManagementTab:
         main_frame.pack(fill='both', expand=True)
 
         ttk.Label(main_frame, text=f"Delete portfolio '{portfolio['name']}'?",
-                  font=('Segoe UI', 11, 'bold')).pack(pady=(0, 15))
+                  font=get_scaled_font('Segoe UI', FontSizes.MEDIUM, 'bold')).pack(pady=(0, 15))
 
         ttk.Label(main_frame, text="What should happen to the holdings in this portfolio?").pack(pady=(0, 10))
 
@@ -578,7 +580,7 @@ class StockManagementTab:
             return
 
         try:
-            ticker = yf.Ticker(symbol)
+            ticker = rate_limited_ticker(symbol)
             info = ticker.info
             current_price = info.get('currentPrice') or info.get('regularMarketPrice')
             if current_price:
@@ -684,7 +686,7 @@ class StockManagementTab:
 
         # Symbol (read-only)
         ttk.Label(main_frame, text="Symbol:").grid(row=0, column=0, padx=5, pady=10, sticky='e')
-        ttk.Label(main_frame, text=holding['symbol'], font=('Segoe UI', 11, 'bold')).grid(
+        ttk.Label(main_frame, text=holding['symbol'], font=get_scaled_font('Segoe UI', FontSizes.MEDIUM, 'bold')).grid(
             row=0, column=1, padx=5, pady=10, sticky='w')
 
         # Shares
@@ -773,7 +775,7 @@ class StockManagementTab:
             return self.price_cache[symbol]
 
         try:
-            ticker = yf.Ticker(symbol)
+            ticker = rate_limited_ticker(symbol)
             info = ticker.info
             price = info.get('currentPrice') or info.get('regularMarketPrice') or 0
             self.price_cache[symbol] = price

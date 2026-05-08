@@ -11,15 +11,16 @@ import numpy as np
 import pandas as pd
 from datetime import datetime, timedelta
 from typing import Callable
-import yfinance as yf
-
 from Logger import Logger
+from stock_cache import rate_limited_ticker
+from scaling import FontSizes, get_scaled_font
 
 
 class StockHoldingsTab:
     """Tab showing portfolio holdings and performance trends"""
 
     def __init__(self, notebook, data_manager, refresh_callback: Callable):
+        self.initialized = False
         self.notebook = notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
@@ -46,6 +47,7 @@ class StockHoldingsTab:
 
         # Initial load
         self.update_display()
+        self.initialized = True
 
     def _create_layout(self):
         """Create the tab layout"""
@@ -68,7 +70,7 @@ class StockHoldingsTab:
         portfolio_select_frame = ttk.Frame(summary_frame)
         portfolio_select_frame.pack(fill='x', pady=(0, 10))
 
-        ttk.Label(portfolio_select_frame, text="Portfolio:", font=('Segoe UI', 10, 'bold')).pack(side='left', padx=(0, 10))
+        ttk.Label(portfolio_select_frame, text="Portfolio:", font=get_scaled_font('Segoe UI', FontSizes.NORMAL, 'bold')).pack(side='left', padx=(0, 10))
         self.portfolio_combo = ttk.Combobox(portfolio_select_frame, textvariable=self.portfolio_var,
                                             state='readonly', width=25)
         self.portfolio_combo.pack(side='left', padx=(0, 10))
@@ -82,21 +84,21 @@ class StockHoldingsTab:
         self.total_value_frame = ttk.LabelFrame(cards_frame, text="Total Portfolio Value", padding=10)
         self.total_value_frame.pack(side='left', fill='both', expand=True, padx=(0, 5))
         self.total_value_label = ttk.Label(self.total_value_frame, text="$0.00",
-                                           font=('Segoe UI', 18, 'bold'), foreground='#6bcf7f')
+                                           font=get_scaled_font('Segoe UI', FontSizes.HEADER, 'bold'), foreground='#6bcf7f')
         self.total_value_label.pack()
 
         # Total Cost card
         self.total_cost_frame = ttk.LabelFrame(cards_frame, text="Total Cost Basis", padding=10)
         self.total_cost_frame.pack(side='left', fill='both', expand=True, padx=5)
         self.total_cost_label = ttk.Label(self.total_cost_frame, text="$0.00",
-                                          font=('Segoe UI', 18, 'bold'), foreground='wheat')
+                                          font=get_scaled_font('Segoe UI', FontSizes.HEADER, 'bold'), foreground='wheat')
         self.total_cost_label.pack()
 
         # Total Gain/Loss card
         self.gain_loss_frame = ttk.LabelFrame(cards_frame, text="Total Gain/Loss", padding=10)
         self.gain_loss_frame.pack(side='left', fill='both', expand=True, padx=5)
         self.gain_loss_label = ttk.Label(self.gain_loss_frame, text="$0.00 (0%)",
-                                         font=('Segoe UI', 18, 'bold'), foreground='wheat')
+                                         font=get_scaled_font('Segoe UI', FontSizes.HEADER, 'bold'), foreground='wheat')
         self.gain_loss_label.pack()
 
         # Period selector
@@ -175,7 +177,7 @@ class StockHoldingsTab:
             return self.price_cache[symbol]
 
         try:
-            ticker = yf.Ticker(symbol)
+            ticker = rate_limited_ticker(symbol)
             info = ticker.info
             price = info.get('currentPrice') or info.get('regularMarketPrice') or 0
             self.price_cache[symbol] = price
@@ -191,7 +193,7 @@ class StockHoldingsTab:
             return self.history_cache[cache_key]
 
         try:
-            ticker = yf.Ticker(symbol)
+            ticker = rate_limited_ticker(symbol)
             hist = ticker.history(period=self.period_var.get())
             self.history_cache[cache_key] = hist
             return hist

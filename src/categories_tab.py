@@ -13,12 +13,14 @@ from constants import (
     INCOME_CATEGORIES, EXPENSE_CATEGORIES, CONTRIBUTION_CATEGORIES,
     INCOME_SUBCATEGORIES, EXPENSE_SUBCATEGORIES, CONTRIBUTION_SUBCATEGORIES
 )
+from scaling import FontSizes, get_scaled_font
 
 
 class CategoriesTab:
     """Tab for managing categories and subcategories"""
 
     def __init__(self, notebook: ttk.Notebook, data_manager, refresh_callback: Callable):
+        self.initialized = False
         self.notebook = notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
@@ -41,6 +43,7 @@ class CategoriesTab:
 
         # Initial load
         self._load_all_data()
+        self.initialized = True
         
     def _create_layout(self):
         """Create the main layout"""
@@ -52,7 +55,7 @@ class CategoriesTab:
         controls_frame = ttk.Frame(main_container)
         controls_frame.pack(fill="x", pady=(0, 10))
 
-        ttk.Label(controls_frame, text="Transaction Type:", font=("Segoe UI", 10, "bold")).pack(side="left")
+        ttk.Label(controls_frame, text="Transaction Type:", font=get_scaled_font("Segoe UI", FontSizes.NORMAL, "bold")).pack(side="left")
         type_combo = ttk.Combobox(
             controls_frame,
             textvariable=self.selected_type_var,
@@ -94,7 +97,7 @@ class CategoriesTab:
             left_frame,
             text="Default categories can be hidden but not deleted.",
             foreground="gray",
-            font=("TkDefaultFont", 9)
+            font=get_scaled_font("TkDefaultFont", FontSizes.SMALL)
         ).pack(pady=5, padx=10, anchor="w")
 
         # Categories section
@@ -157,7 +160,7 @@ class CategoriesTab:
             right_frame,
             text="Custom categories can be added and removed.",
             foreground="gray",
-            font=("TkDefaultFont", 9)
+            font=get_scaled_font("TkDefaultFont", FontSizes.SMALL)
         ).pack(pady=5, padx=10, anchor="w")
 
         # Categories section

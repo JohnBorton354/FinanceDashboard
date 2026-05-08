@@ -14,6 +14,7 @@ import os
 from datetime import datetime
 from typing import Callable, Dict, List, Optional
 from Logger import Logger
+from scaling import FontSizes, get_scaled_font
 
 
 # Federal Tax Brackets by Year (2017-2027)
@@ -376,6 +377,7 @@ class TaxesTab:
     """Standalone tax calculator tab"""
 
     def __init__(self, notebook: ttk.Notebook, data_manager, refresh_callback: Callable):
+        self.initialized = False
         self.notebook = notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
@@ -403,6 +405,7 @@ class TaxesTab:
 
         # Initial calculation
         self._calculate_all_taxes()
+        self.initialized = True
 
     def _create_layout(self):
         """Create the main layout"""
@@ -560,7 +563,7 @@ class TaxesTab:
         credits_frame.pack(fill="x", padx=5, pady=5)
 
         ttk.Label(credits_frame, text="Child Tax Credit will be auto-calculated based on dependents",
-                 font=("TkDefaultFont", 8), foreground="gray").grid(row=0, column=0, columnspan=2, sticky='w', padx=5, pady=2)
+                 font=get_scaled_font("TkDefaultFont", FontSizes.TINY), foreground="gray").grid(row=0, column=0, columnspan=2, sticky='w', padx=5, pady=2)
 
         ttk.Label(credits_frame, text="Other Tax Credits:").grid(row=1, column=0, sticky='w', padx=5, pady=3)
         self.other_credits_var = tk.StringVar(value="0")
@@ -646,8 +649,8 @@ class TaxesTab:
         for i, (key, label) in enumerate(summaries):
             frame = ttk.Frame(summary_frame)
             frame.pack(side="left", expand=True, padx=10, pady=5)
-            ttk.Label(frame, text=label, font=("TkDefaultFont", 9)).pack()
-            self.summary_labels[key] = ttk.Label(frame, text="$0", font=("TkDefaultFont", 11, "bold"))
+            ttk.Label(frame, text=label, font=get_scaled_font("TkDefaultFont", FontSizes.SMALL)).pack()
+            self.summary_labels[key] = ttk.Label(frame, text="$0", font=get_scaled_font("TkDefaultFont", FontSizes.MEDIUM, "bold"))
             self.summary_labels[key].pack()
 
     def _toggle_deduction_fields(self):

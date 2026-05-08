@@ -13,12 +13,14 @@ from ttkbootstrap.constants import *
 import ttkbootstrap as ttkb
 
 from Logger import Logger
+from scaling import FontSizes, get_scaled_font
 
 
 class ProfileTab:
     """Tab for managing user profile and preferences"""
 
     def __init__(self, notebook: ttk.Notebook, data_manager, refresh_callback: Callable):
+        self.initialized = False
         self.notebook = notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
@@ -57,6 +59,7 @@ class ProfileTab:
 
         # Load existing profile data
         self.load_profile()
+        self.initialized = True
 
     def _create_layout(self):
         """Create the main layout"""

@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 from Logger import *
 from utils import center_dialog, show_info, show_warning, show_error, ask_yes_no
+from scaling import FontSizes, get_scaled_font, ScalingManager
 
 from constants import *
 
@@ -23,6 +24,7 @@ class InputTab:
 
     def __init__(self, parent_notebook, data_manager, refresh_callback: Callable,
                  refresh_other_tabs_callback: Callable = None):
+        self.initialized = False
         self.logger = Logger.get_instance()
         self.logger.debug("Entered")
 
@@ -54,6 +56,7 @@ class InputTab:
 
         # Update display
         self.update_display()
+        self.initialized = True
     
     def init_variables(self):
         self.logger.debug("Entered")
@@ -286,23 +289,24 @@ class InputTab:
 
         self.tx_view_var = tk.StringVar(value="All")
 
+        btn_width = max(10, int(12 * ScalingManager.get_scale_factor()))
         self.btn_all_tx = tk.Button(
-            toggle_frame, text="All", font=("Arial", 10, "bold"),
-            width=12, height=1, relief=tk.RAISED, cursor="hand2",
+            toggle_frame, text="All", font=get_scaled_font("Arial", FontSizes.NORMAL, "bold"),
+            width=btn_width, height=1, relief=tk.RAISED, cursor="hand2",
             command=lambda: self._select_tx_view("All")
         )
         self.btn_all_tx.pack(side=tk.LEFT, padx=(0, 2))
 
         self.btn_cash_flow = tk.Button(
-            toggle_frame, text="Cash Flow", font=("Arial", 10, "bold"),
-            width=12, height=1, relief=tk.RAISED, cursor="hand2",
+            toggle_frame, text="Cash Flow", font=get_scaled_font("Arial", FontSizes.NORMAL, "bold"),
+            width=btn_width, height=1, relief=tk.RAISED, cursor="hand2",
             command=lambda: self._select_tx_view("Cash Flow")
         )
         self.btn_cash_flow.pack(side=tk.LEFT, padx=(0, 2))
 
         self.btn_net_worth_tx = tk.Button(
-            toggle_frame, text="Net Worth", font=("Arial", 10, "bold"),
-            width=12, height=1, relief=tk.RAISED, cursor="hand2",
+            toggle_frame, text="Net Worth", font=get_scaled_font("Arial", FontSizes.NORMAL, "bold"),
+            width=btn_width, height=1, relief=tk.RAISED, cursor="hand2",
             command=lambda: self._select_tx_view("Net Worth")
         )
         self.btn_net_worth_tx.pack(side=tk.LEFT)

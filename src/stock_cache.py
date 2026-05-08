@@ -1,10 +1,13 @@
 """
 Stock Cache Module
 Provides centralized caching for stock data to reduce API calls and startup time.
+Also provides rate-limited yfinance API access to prevent rate limiting.
 """
 
 import json
 import os
+import time
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Any
 from Logger import Logger
@@ -472,3 +475,119 @@ class StockCache:
 def get_cache() -> StockCache:
     """Get the stock cache singleton"""
     return StockCache.get_instance()
+
+
+class YFinanceRateLimiter:
+    """Rate limiter for yfinance API calls to prevent rate limiting errors.
+
+    Implements a token bucket algorithm with configurable delays between calls.
+    """
+
+    _instance = None
+    _lock = threading.Lock()
+
+    # Rate limiting configuration
+    DEFAULT_DELAY = 0.25  # 250ms between calls (4 calls per second max)
+    BURST_DELAY = 0.5     # 500ms after errors or heavy use
+    BATCH_DELAY = 1.0     # 1 second between batch downloads
+
+    @classmethod
+    def get_instance(cls) -> 'YFinanceRateLimiter':
+        """Get singleton instance"""
+        if cls._instance is None:
+            with cls._lock:
+                if cls._instance is None:
+                    cls._instance = YFinanceRateLimiter()
+        return cls._instance
+
+    def __init__(self):
+        self.logger = Logger.get_instance()
+        self._last_call_time = 0.0
+        self._call_count = 0
+        self._error_count = 0
+        self._lock = threading.Lock()
+
+    def _get_delay(self) -> float:
+        """Get appropriate delay based on recent call patterns"""
+        if self._error_count > 0:
+            # Back off after errors
+            return self.BURST_DELAY * min(self._error_count, 4)
+        elif self._call_count > 10:
+            # Slow down after many calls
+            return self.BURST_DELAY
+        return self.DEFAULT_DELAY
+
+    def wait(self):
+        """Wait for appropriate time before making an API call"""
+        with self._lock:
+            now = time.time()
+            delay = self._get_delay()
+            elapsed = now - self._last_call_time
+
+            if elapsed < delay:
+                sleep_time = delay - elapsed
+                time.sleep(sleep_time)
+
+            self._last_call_time = time.time()
+            self._call_count += 1
+
+    def wait_for_batch(self):
+        """Wait before making a batch download call"""
+        with self._lock:
+            now = time.time()
+            elapsed = now - self._last_call_time
+
+            if elapsed < self.BATCH_DELAY:
+                time.sleep(self.BATCH_DELAY - elapsed)
+
+            self._last_call_time = time.time()
+            self._call_count += 1
+
+    def report_error(self):
+        """Report an API error to increase backoff"""
+        with self._lock:
+            self._error_count += 1
+            self.logger.warning(f"YFinance API error reported, error count: {self._error_count}")
+
+    def report_success(self):
+        """Report successful API call to decrease backoff"""
+        with self._lock:
+            if self._error_count > 0:
+                self._error_count = max(0, self._error_count - 1)
+
+    def reset_call_count(self):
+        """Reset call count (e.g., at start of new operation)"""
+        with self._lock:
+            self._call_count = 0
+
+
+def get_rate_limiter() -> YFinanceRateLimiter:
+    """Get the rate limiter singleton"""
+    return YFinanceRateLimiter.get_instance()
+
+
+def rate_limited_ticker(symbol: str):
+    """Get a yfinance Ticker with rate limiting applied.
+
+    Usage:
+        from stock_cache import rate_limited_ticker
+        ticker = rate_limited_ticker('AAPL')
+        info = ticker.info
+    """
+    import yfinance as yf
+    limiter = get_rate_limiter()
+    limiter.wait()
+    return yf.Ticker(symbol)
+
+
+def rate_limited_download(*args, **kwargs):
+    """Perform a rate-limited yfinance download.
+
+    Usage:
+        from stock_cache import rate_limited_download
+        data = rate_limited_download(['AAPL', 'GOOGL'], period='1mo')
+    """
+    import yfinance as yf
+    limiter = get_rate_limiter()
+    limiter.wait_for_batch()
+    return yf.download(*args, **kwargs)

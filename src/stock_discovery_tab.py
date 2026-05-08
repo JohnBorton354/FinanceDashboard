@@ -14,12 +14,12 @@ import pandas as pd
 from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional
 import threading
-import yfinance as yf
 import requests
 
 from Logger import Logger
 from utils import show_info, show_warning, show_error
-from stock_cache import get_cache
+from stock_cache import get_cache, rate_limited_ticker, rate_limited_download, get_rate_limiter
+from scaling import FontSizes, get_scaled_font
 
 # GICS Sector mapping
 GICS_SECTOR_MAP = {
@@ -290,11 +290,11 @@ def batch_fetch_performance(symbols: List[str], period: str) -> Dict[str, float]
         return results
 
     try:
-        # Use yf.download for batch fetching (much more efficient)
+        # Use rate-limited download for batch fetching (much more efficient)
         fetch_period = '2d' if period == '1d' else period
 
-        # Download all at once - yfinance handles this efficiently
-        data = yf.download(
+        # Download all at once with rate limiting
+        data = rate_limited_download(
             symbols,
             period=fetch_period,
             group_by='ticker',
@@ -349,8 +349,8 @@ def batch_fetch_price_history(symbols: List[str], years: int = 5) -> Dict[str, D
         return results
 
     try:
-        # Download 5 years of data for all symbols at once
-        data = yf.download(
+        # Download 5 years of data for all symbols at once with rate limiting
+        data = rate_limited_download(
             symbols,
             period=f'{years}y',
             group_by='ticker',
@@ -437,7 +437,6 @@ def fetch_additional_large_caps() -> List[tuple]:
         ('DASH', 'DoorDash Inc.', 'Technology', 'Stock', False),
         ('COIN', 'Coinbase Global', 'Finance', 'Stock', False),
         ('HOOD', 'Robinhood Markets', 'Finance', 'Stock', False),
-        ('SQ', 'Block Inc.', 'Technology', 'Stock', False),
         ('SHOP', 'Shopify Inc.', 'Technology', 'Stock', False),
         ('SPOT', 'Spotify Technology', 'Communication', 'Stock', False),
         ('ZM', 'Zoom Video', 'Technology', 'Stock', False),
@@ -484,7 +483,6 @@ def fetch_additional_large_caps() -> List[tuple]:
         ('MSCI', 'MSCI Inc.', 'Finance', 'Stock', False),
         ('CB', 'Chubb Limited', 'Finance', 'Stock', False),
         ('AON', 'Aon PLC', 'Finance', 'Stock', False),
-        ('MMC', 'Marsh & McLennan', 'Finance', 'Stock', False),
         ('TRV', 'Travelers Companies', 'Finance', 'Stock', False),
         # Additional industrial
         ('FDX', 'FedEx Corporation', 'Industrial', 'Stock', False),
@@ -598,6 +596,7 @@ class StockDiscoveryTab:
     """Tab for discovering and researching stocks"""
 
     def __init__(self, notebook, data_manager, refresh_callback: Callable):
+        self.initialized = False
         self.notebook = notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
@@ -647,6 +646,7 @@ class StockDiscoveryTab:
 
         # Start background preloading
         self._start_preload()
+        self.initialized = True
 
     def _create_layout(self):
         """Create the tab layout"""
@@ -755,7 +755,7 @@ class StockDiscoveryTab:
         top_frame.pack(fill='x', pady=2)
 
         ttk.Label(top_frame, text="Top:", foreground='#6bcf7f').pack(side='left', padx=(0, 5))
-        for label, period in [("1D", "1d"), ("1W", "5d"), ("1M", "1mo"), ("3M", "3mo"), ("6M", "6mo"), ("1Y", "1y")]:
+        for label, period in [("2D", "2d"), ("1W", "5d"), ("1M", "1mo"), ("3M", "3mo"), ("6M", "6mo"), ("1Y", "1y")]:
             btn = tb.Button(top_frame, text=label, width=3, 
                            command=lambda p=period: self._show_performers('top', p),
                            bootstyle="success-outline")
@@ -766,7 +766,7 @@ class StockDiscoveryTab:
         bottom_frame.pack(fill='x', pady=2)
 
         ttk.Label(bottom_frame, text="Worst:", foreground='#ff6b6b').pack(side='left', padx=(0, 5))
-        for label, period in [("1D", "1d"), ("1W", "5d"), ("1M", "1mo"), ("3M", "3mo"), ("6M", "6mo"), ("1Y", "1y")]:
+        for label, period in [("2D", "2d"), ("1W", "5d"), ("1M", "1mo"), ("3M", "3mo"), ("6M", "6mo"), ("1Y", "1y")]:
             btn = tb.Button(bottom_frame, text=label, width=3,
                            command=lambda p=period: self._show_performers('bottom', p),
                            bootstyle="danger-outline")
@@ -1111,7 +1111,7 @@ class StockDiscoveryTab:
             return cached
 
         try:
-            ticker = yf.Ticker(symbol)
+            ticker = rate_limited_ticker(symbol)
             # For 1d period, use 2d to ensure we have previous day's close
             fetch_period = '2d' if period == '1d' else period
             hist = ticker.history(period=fetch_period)
@@ -1351,21 +1351,21 @@ class StockDiscoveryTab:
         info_frame.pack(fill='x')
 
         # Row 1
-        ttk.Label(info_frame, text="Symbol:", font=('Segoe UI', 10, 'bold')).grid(
+        ttk.Label(info_frame, text="Symbol:", font=get_scaled_font('Segoe UI', FontSizes.NORMAL, 'bold')).grid(
             row=0, column=0, padx=5, pady=3, sticky='e')
-        self.symbol_label = ttk.Label(info_frame, text="-", font=('Segoe UI', 12, 'bold'),
+        self.symbol_label = ttk.Label(info_frame, text="-", font=get_scaled_font('Segoe UI', FontSizes.LARGE, 'bold'),
                                       foreground='#4a90e2')
         self.symbol_label.grid(row=0, column=1, padx=5, pady=3, sticky='w')
 
-        ttk.Label(info_frame, text="Price:", font=('Segoe UI', 10, 'bold')).grid(
+        ttk.Label(info_frame, text="Price:", font=get_scaled_font('Segoe UI', FontSizes.NORMAL, 'bold')).grid(
             row=0, column=2, padx=5, pady=3, sticky='e')
-        self.price_label = ttk.Label(info_frame, text="-", font=('Segoe UI', 12, 'bold'),
+        self.price_label = ttk.Label(info_frame, text="-", font=get_scaled_font('Segoe UI', FontSizes.LARGE, 'bold'),
                                      foreground='#6bcf7f')
         self.price_label.grid(row=0, column=3, padx=5, pady=3, sticky='w')
 
-        ttk.Label(info_frame, text="Change:", font=('Segoe UI', 10, 'bold')).grid(
+        ttk.Label(info_frame, text="Change:", font=get_scaled_font('Segoe UI', FontSizes.NORMAL, 'bold')).grid(
             row=0, column=4, padx=5, pady=3, sticky='e')
-        self.change_label = ttk.Label(info_frame, text="-", font=('Segoe UI', 12, 'bold'))
+        self.change_label = ttk.Label(info_frame, text="-", font=get_scaled_font('Segoe UI', FontSizes.LARGE, 'bold'))
         self.change_label.grid(row=0, column=5, padx=5, pady=3, sticky='w')
 
         # Row 2
@@ -1479,7 +1479,7 @@ class StockDiscoveryTab:
             if symbol in self.info_cache:
                 info = self.info_cache[symbol]
             else:
-                ticker = yf.Ticker(symbol)
+                ticker = rate_limited_ticker(symbol)
                 info = ticker.info
                 self.info_cache[symbol] = info
 
@@ -1611,8 +1611,8 @@ class StockDiscoveryTab:
                     hist = self._convert_cached_prices_to_df(cached_prices, period)
 
                 if hist is None or hist.empty:
-                    # Fallback to yfinance
-                    ticker = yf.Ticker(symbol)
+                    # Fallback to yfinance with rate limiting
+                    ticker = rate_limited_ticker(symbol)
                     hist = ticker.history(period=period)
 
                 if hist is not None and not hist.empty:
@@ -1935,9 +1935,9 @@ class StockDiscoveryTab:
                 if cached_prices:
                     hist = self._convert_cached_prices_to_df(cached_prices, period)
 
-                # Fallback to yfinance if needed
+                # Fallback to yfinance if needed with rate limiting
                 if hist is None or hist.empty:
-                    ticker = yf.Ticker(symbol)
+                    ticker = rate_limited_ticker(symbol)
                     hist = ticker.history(period=period)
 
                 if hist is not None and not hist.empty:
@@ -2042,7 +2042,7 @@ class StockDiscoveryTab:
         main_frame.pack(fill='both', expand=True)
 
         # Symbol display
-        ttk.Label(main_frame, text=f"Adding: {symbol}", font=('Segoe UI', 14, 'bold'),
+        ttk.Label(main_frame, text=f"Adding: {symbol}", font=get_scaled_font('Segoe UI', FontSizes.XLARGE, 'bold'),
                  foreground='#4a90e2').pack(pady=(0, 15))
 
         # Current price

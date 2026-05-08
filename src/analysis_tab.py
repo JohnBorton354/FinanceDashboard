@@ -11,6 +11,7 @@ from constants import DATE_RANGES
 from utils import format_currency
 from typing import Callable
 from Logger import *
+from scaling import FontSizes, get_scaled_font
 
 class AnalysisTab:
     """Handles financial analysis interface"""
@@ -21,6 +22,7 @@ class AnalysisTab:
         self.refresh_callback = refresh_callback
         self.logger = Logger.get_instance()
         self.logger.debug("Entered")
+        self.initialized = False
 
         # Create the tab frame
         self.frame = ttk.Frame(parent_notebook)
@@ -43,6 +45,7 @@ class AnalysisTab:
         
         # Update display
         self.update_display()
+        self.initialized = True
     
     def create_controls(self):
         self.logger.debug("Entered")
@@ -117,10 +120,10 @@ class AnalysisTab:
             row = i // 3
             col = (i % 3) * 3
             
-            ttk.Label(summary_frame, text=f"{label}:", 
-                     font=('Arial', 12, 'bold')).grid(row=row, column=col, sticky='w', pady=2)
-            
-            self.summary_labels[key] = ttk.Label(summary_frame, text="$0.00", font=('Arial', 12))
+            ttk.Label(summary_frame, text=f"{label}:",
+                     font=get_scaled_font('Arial', FontSizes.LARGE, 'bold')).grid(row=row, column=col, sticky='w', pady=2)
+
+            self.summary_labels[key] = ttk.Label(summary_frame, text="$0.00", font=get_scaled_font('Arial', FontSizes.LARGE))
             self.summary_labels[key].grid(row=row, column=col+1, sticky='w', padx=(10, 30))
     
     def create_breakdown_section(self):
@@ -139,8 +142,8 @@ class AnalysisTab:
         breakdown_notebook.add(income_frame, text="Income Analysis")
         
         style = ttk.Style()
-        style.configure("Treeview.Heading", font=('Arial', 12, 'underline'))
-        style.configure("Treeview.Column", font=('Arial', 10))
+        style.configure("Treeview.Heading", font=get_scaled_font('Arial', FontSizes.LARGE, 'underline'))
+        style.configure("Treeview.Column", font=get_scaled_font('Arial', FontSizes.NORMAL))
 
         self.income_tree = ttk.Treeview(income_frame, columns=('Category', 'Subcategory', 'Amount', 'Count', 'Percentage'), 
                                        show='headings', height=12)

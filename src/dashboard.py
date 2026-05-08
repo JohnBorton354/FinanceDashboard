@@ -70,7 +70,7 @@ def get_cache_path() -> str:
 
     return cache_folder
 
-
+import time
 from input_tab import InputTab
 from import_tab import ImportTab
 from analysis_tab import AnalysisTab
@@ -90,20 +90,36 @@ from stock_management_tab import StockManagementTab
 from stock_summary_tab import StockSummaryTab
 from stock_cache import StockCache
 from tutorial import run_tutorial_if_needed, show_tutorial
+from scaling import (ScalingManager, FontSizes, Dimensions,
+                     get_scaled_font, get_scaled_dimension, configure_widget_scaling)
 
 
 class FinanceDashboard:
     """Main dashboard application class with sidebar navigation"""
 
-    def __init__(self, root):
+    def __init__(self, root, data_manager=None, skip_initial_refresh=False):
         self.root = root
         self.root.title("Personal Finance Dashboard")
         self.root.geometry("1400x960")
 
         self.logger = Logger.get_instance()
         self.logger.debug("Entered")
+        self.initialized = False
+        self.allTabs = []
 
-        # Initialize stock cache directory
+        # Initialize scaling based on screen size (may already be done by launcher)
+        ScalingManager.initialize(root)
+        configure_widget_scaling(root)
+
+        # Fullscreen state tracking
+        self._is_fullscreen = False
+        self._windowed_geometry = None
+
+        # Bind fullscreen keys
+        self.root.bind('<F11>', self._toggle_fullscreen)
+        self.root.bind('<Escape>', self._exit_fullscreen)
+
+        # Initialize stock cache directory (may already be done by launcher)
         StockCache.set_cache_dir(get_cache_path())
 
         # Set seaborn style
@@ -111,9 +127,12 @@ class FinanceDashboard:
         sns.set_palette("husl")
         plt.style.use('seaborn-v0_8')
 
-        # Initialize data manager with proper database path
-        db_path = get_data_path("finance_data.db")
-        self.data_manager = DataManager(db_path)
+        # Use provided data manager or create new one
+        if data_manager is not None:
+            self.data_manager = data_manager
+        else:
+            db_path = get_data_path("finance_data.db")
+            self.data_manager = DataManager(db_path)
 
         # Configure styling
         self._configure_styles()
@@ -124,17 +143,32 @@ class FinanceDashboard:
         # Initialize all tabs
         self._initialize_tabs()
 
-        # Initial refresh of all tabs
-        self.refresh_all_tabs()
+        # Initial refresh of all tabs (skip if launcher will do it)
+        if not skip_initial_refresh:
+            self.refresh_all_tabs()
+
+        while len(self.allTabs) < 13:
+            self.logger.debug(f"Waiting for all tabs to initialize... ({len(self.allTabs)}/13)")
+            time.sleep(0.1)
+
+        for tab in self.allTabs:
+            if not hasattr(tab, 'initialized') or not tab.initialized:
+                self.logger.debug(f"Waiting for {type(tab).__name__} to initialize...")
+                while not hasattr(tab, 'initialized') or not tab.initialized:
+                    time.sleep(0.1)
+                    
+        self.initialized = True
 
         # Select Home section by default
         self._select_section("Home")
 
-        # Run tutorial for first-time users
-        run_tutorial_if_needed(root, self.section_notebooks["Home"], self.data_manager, dashboard=self, force_check=True)
+        # Run tutorial for first-time users (skip during loading screen)
+        if not skip_initial_refresh:
+            run_tutorial_if_needed(root, self.section_notebooks["Home"], self.data_manager, dashboard=self, force_check=True)
 
         # Schedule a delayed refresh to ensure charts render after window is visible
-        self.root.after(200, self._delayed_initial_refresh)
+        if not skip_initial_refresh:
+            self.root.after(200, self._delayed_initial_refresh)
 
     def _delayed_initial_refresh(self):
         """Refresh home tab after window is fully visible to ensure charts render properly"""
@@ -144,13 +178,20 @@ class FinanceDashboard:
             self.logger.error(f"Error in delayed refresh: {e}")
 
     def _configure_styles(self):
-        """Configure consistent styling for the application"""
+        """Configure consistent styling for the application with scaled fonts"""
         style = ttk.Style()
+
+        # Get scaled padding values
+        btn_pad_x = get_scaled_dimension(Dimensions.BUTTON_PADDING_X)
+        btn_pad_y = get_scaled_dimension(Dimensions.BUTTON_PADDING_Y)
+        tab_pad_x = get_scaled_dimension(12)
+        tab_pad_y = get_scaled_dimension(8)
+        row_height = get_scaled_dimension(Dimensions.TREEVIEW_ROW_HEIGHT)
 
         # Sidebar button styling
         style.configure("Sidebar.TButton",
-                font=("Segoe UI", 11),
-                padding=(15, 12))
+                font=get_scaled_font("Segoe UI", FontSizes.MEDIUM),
+                padding=(btn_pad_x, btn_pad_y))
 
         style.map("Sidebar.TButton",
                 background=[("active", "#457b9d"), ("selected", "#1d3557")],
@@ -158,16 +199,16 @@ class FinanceDashboard:
 
         # Selected sidebar button
         style.configure("SidebarSelected.TButton",
-                font=("Segoe UI", 11, "bold"),
-                padding=(15, 12),
+                font=get_scaled_font("Segoe UI", FontSizes.MEDIUM, "bold"),
+                padding=(btn_pad_x, btn_pad_y),
                 background="#1d3557")
 
         # Tab styling - cleaner, more modern look
         style.configure("TNotebook.Tab",
                 background="#3d5a80",
                 foreground="#e0e1dd",
-                font=("Segoe UI", 11),
-                padding=(12, 8))
+                font=get_scaled_font("Segoe UI", FontSizes.MEDIUM),
+                padding=(tab_pad_x, tab_pad_y))
 
         style.map("TNotebook.Tab",
           background=[("selected", "#1d3557"), ("active", "#457b9d")],
@@ -178,13 +219,13 @@ class FinanceDashboard:
                 background="#2b3e50",
                 foreground="#e0e1dd",
                 fieldbackground="#2b3e50",
-                rowheight=28,
-                font=("Segoe UI", 10))
+                rowheight=row_height,
+                font=get_scaled_font("Segoe UI", FontSizes.NORMAL))
 
         style.configure("Treeview.Heading",
                 background="#1d3557",
                 foreground="#f1faee",
-                font=("Segoe UI", 10, "bold"))
+                font=get_scaled_font("Segoe UI", FontSizes.NORMAL, "bold"))
 
         style.map("Treeview",
                 background=[("selected", "#457b9d")],
@@ -195,25 +236,30 @@ class FinanceDashboard:
                 background="#2b3e50")
 
         style.configure("TLabelframe.Label",
-                font=("Segoe UI", 10, "bold"),
+                font=get_scaled_font("Segoe UI", FontSizes.NORMAL, "bold"),
                 foreground="#a8dadc")
 
     def _create_layout(self):
         """Create the main layout with sidebar and content area"""
+        # Get scaled dimensions
+        sidebar_width = get_scaled_dimension(Dimensions.SIDEBAR_WIDTH)
+        frame_padding = get_scaled_dimension(Dimensions.FRAME_PADDING)
+        btn_width = max(14, int(16 * ScalingManager.get_scale_factor()))
+
         # Main container
         self.main_container = ttk.Frame(self.root)
         self.main_container.pack(fill='both', expand=True)
 
         # Left sidebar
-        self.sidebar = ttk.Frame(self.main_container, width=180)
-        self.sidebar.pack(side='left', fill='y', padx=(10, 0), pady=10)
+        self.sidebar = ttk.Frame(self.main_container, width=sidebar_width)
+        self.sidebar.pack(side='left', fill='y', padx=(frame_padding, 0), pady=frame_padding)
         self.sidebar.pack_propagate(False)  # Prevent sidebar from shrinking
 
         # Sidebar header
         header_label = ttk.Label(self.sidebar, text="Finance Dashboard",
-                                font=("Segoe UI", 14, "bold"),
+                                font=get_scaled_font("Segoe UI", FontSizes.XLARGE, "bold"),
                                 foreground="#a8dadc")
-        header_label.pack(pady=(10, 20))
+        header_label.pack(pady=(frame_padding, frame_padding * 2))
 
         # Section buttons
         self.section_buttons = {}
@@ -235,25 +281,37 @@ class FinanceDashboard:
                 text=f"{icon}  {section}",
                 command=lambda s=section: self._select_section(s),
                 style="Sidebar.TButton",
-                width=16
+                width=btn_width
             )
             btn.pack(fill='x', pady=2)
             self.section_buttons[section] = btn
 
+        # Separator before bottom buttons
+        ttk.Separator(self.sidebar, orient='horizontal').pack(fill='x', pady=get_scaled_dimension(20))
+
+        # Settings button for fullscreen toggle
+        self.settings_btn = ttk.Button(
+            self.sidebar,
+            text="⚙️  Settings",
+            command=self._show_settings_menu,
+            style="Sidebar.TButton",
+            width=btn_width
+        )
+        self.settings_btn.pack(fill='x', pady=2)
+
         # Tutorial button at bottom
-        ttk.Separator(self.sidebar, orient='horizontal').pack(fill='x', pady=20)
         tutorial_btn = ttk.Button(
             self.sidebar,
             text="📖  Tutorial",
             command=self._show_tutorial,
             style="Sidebar.TButton",
-            width=16
+            width=btn_width
         )
         tutorial_btn.pack(fill='x', pady=2)
 
         # Right content area
         self.content_area = ttk.Frame(self.main_container)
-        self.content_area.pack(side='left', fill='both', expand=True, padx=10, pady=10)
+        self.content_area.pack(side='left', fill='both', expand=True, padx=frame_padding, pady=frame_padding)
 
         # Create notebooks for each section
         self.section_notebooks = {}
@@ -269,8 +327,8 @@ class FinanceDashboard:
                                 tutorial_callback=self._show_tutorial)
         self.budget_tab = BudgetTab(home_notebook, self.data_manager, self.refresh_all_tabs)
         self.spending_tab = SpendingTab(home_notebook, self.data_manager, self.refresh_all_tabs)
+        #self.timeline_tab = TimelineTab(home_notebook, self.data_manager, self.refresh_all_tabs)
         #self.visualization_tab = VisualizationTab(home_notebook, self.data_manager, self.refresh_all_tabs)
-        #self.analysis_tab = AnalysisTab(home_notebook, self.data_manager, self.refresh_all_tabs)
         self.asset_tab = AssetTab(home_notebook, self.data_manager, self.refresh_all_tabs)
 
         # Investments section tabs
@@ -302,6 +360,10 @@ class FinanceDashboard:
                                   self.refresh_tabs_except_input)
         self.import_tab = ImportTab(data_notebook, self.data_manager, self.refresh_in_background)
 
+        self.allTabs = [self.home_tab, self.budget_tab, self.spending_tab, self.asset_tab,
+                        self.stock_summary_tab, self.stock_discovery_tab, self.stock_holdings_tab, self.stock_management_tab,
+                        self.profile_tab, self.categories_tab, self.forecast_tab, self.taxes_tab, self.input_tab, self.import_tab]
+
     def _select_section(self, section: str):
         """Switch to a different section"""
         # Hide all notebooks
@@ -324,6 +386,54 @@ class FinanceDashboard:
     def _show_tutorial(self):
         """Show the tutorial on demand."""
         show_tutorial(self.root, self.section_notebooks["Home"], self.data_manager, dashboard=self)
+
+    def _show_settings_menu(self):
+        """Show settings popup menu"""
+        menu = tk.Menu(self.root, tearoff=0)
+
+        # Fullscreen toggle option
+        if self._is_fullscreen:
+            menu.add_command(label="Exit Fullscreen (F11/Esc)", command=self._exit_fullscreen)
+        else:
+            menu.add_command(label="Enter Fullscreen (F11)", command=lambda: self._toggle_fullscreen(None))
+
+        # Position menu near the settings button
+        try:
+            x = self.settings_btn.winfo_rootx()
+            y = self.settings_btn.winfo_rooty() + self.settings_btn.winfo_height()
+            menu.tk_popup(x, y)
+        except Exception:
+            pass
+        finally:
+            menu.grab_release()
+
+    def _toggle_fullscreen(self, event=None):
+        """Toggle fullscreen mode"""
+        if self._is_fullscreen:
+            self._exit_fullscreen(event)
+        else:
+            self._enter_fullscreen()
+        return "break"
+
+    def _enter_fullscreen(self):
+        """Enter fullscreen mode"""
+        if not self._is_fullscreen:
+            # Save current geometry for restoration
+            self._windowed_geometry = self.root.geometry()
+            self._is_fullscreen = True
+            self.root.attributes('-fullscreen', True)
+            self.logger.debug("Entered fullscreen mode")
+
+    def _exit_fullscreen(self, event=None):
+        """Exit fullscreen mode"""
+        if self._is_fullscreen:
+            self._is_fullscreen = False
+            self.root.attributes('-fullscreen', False)
+            # Restore previous window geometry
+            if self._windowed_geometry:
+                self.root.geometry(self._windowed_geometry)
+            self.logger.debug("Exited fullscreen mode")
+        return "break"
 
     def _update_tab_titles_with_name(self):
         """Update tab titles to include the user's name from profile"""
@@ -400,10 +510,10 @@ class FinanceDashboard:
         self.logger.debug("Entered")
         self._update_tab_titles_with_name()
 
-        try:
-            self.timeline_tab._update_timeline()
-        except Exception as e:
-            self.logger.error(f"Error refreshing timeline_tab: {e}")
+        # try:
+        #     self.timeline_tab._update_timeline()
+        # except Exception as e:
+        #     self.logger.error(f"Error refreshing timeline_tab: {e}")
 
         try:
             self.budget_tab.update_display()
@@ -460,14 +570,22 @@ class FinanceDashboard:
         except Exception as e:
             self.logger.error(f"Error refreshing categories_tab: {e}")
 
-        try:
-            self.visualization_tab.update_all_visualizations()
-        except Exception as e:
-            self.logger.error(f"Error refreshing visualization_tab: {e}")
+        # try:
+        #     self.visualization_tab.update_all_visualizations()
+        # except Exception as e:
+        #     self.logger.error(f"Error refreshing visualization_tab: {e}")
 
-    def refresh_all_tabs(self):
-        self.logger.debug("Entered")
-        """Refresh all tabs with updated data"""
+    def refresh_all_tabs(self, cache_only=False):
+        """Refresh all tabs with updated data.
+
+        Args:
+            cache_only: If True, stock tabs will only use cached data (no API calls)
+        """
+        self.logger.debug(f"Entered, cache_only={cache_only}")
+
+        # Store cache_only flag for stock tabs to check
+        self._cache_only_mode = cache_only
+
         # Update tab titles with user's name
         self._update_tab_titles_with_name()
 
@@ -541,3 +659,37 @@ class FinanceDashboard:
             self.visualization_tab.update_all_visualizations()
         except Exception as e:
             self.logger.error(f"Error refreshing visualization_tab: {e}")
+
+        # Clear cache_only flag after refresh completes
+        self._cache_only_mode = False
+
+    def trigger_background_stock_update(self):
+        """Trigger background updates for stock data after initial load.
+
+        This is called after the loading screen completes to fetch fresh
+        stock data from the API in the background.
+        """
+        self.logger.info("Triggering background stock data updates")
+
+        def do_update():
+            try:
+                self._safe_stock_update()
+            except Exception as e:
+                self.logger.error(f"Error in background stock update: {e}")
+
+        # Schedule update on main thread after a short delay
+        self.root.after(500, do_update)
+
+    def _safe_stock_update(self):
+        """Safely update stock tabs on the main thread"""
+        try:
+            self.logger.info("Refreshing stock tabs with fresh data...")
+            # Refresh stock tabs with fresh data (not cache-only)
+            self._cache_only_mode = False
+            if hasattr(self, 'stock_discovery_tab'):
+                self.stock_discovery_tab.update_display()
+            if hasattr(self, 'stock_holdings_tab'):
+                self.stock_holdings_tab.update_display()
+            self.logger.info("Stock tabs refreshed")
+        except Exception as e:
+            self.logger.error(f"Error in safe stock update: {e}")

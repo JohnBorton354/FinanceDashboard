@@ -13,6 +13,7 @@ from typing import Callable, List, Optional
 import pandas as pd
 from constants import (INCOME_CATEGORIES, EXPENSE_CATEGORIES, CONTRIBUTION_CATEGORIES,
                        INCOME_SUBCATEGORIES, EXPENSE_SUBCATEGORIES, CONTRIBUTION_SUBCATEGORIES)
+from scaling import FontSizes, get_scaled_font
 
 
 def get_config_path() -> str:

@@ -14,12 +14,14 @@ from datetime import datetime
 from dateutil.relativedelta import relativedelta
 from typing import Callable
 from Logger import Logger
+from scaling import FontSizes, get_scaled_font
 
 
 class ForecastTab:
     """Handles retirement/net worth forecasting interface"""
 
     def __init__(self, parent_notebook, data_manager, refresh_callback: Callable):
+        self.initialized = False
         self.logger = Logger.get_instance()
         self.logger.debug("Entered")
 
@@ -55,6 +57,7 @@ class ForecastTab:
 
         # Initial update
         self.refresh_data()
+        self.initialized = True
 
     def _create_layout(self):
         """Create the main layout with controls, asset list, and chart"""
@@ -151,18 +154,18 @@ class ForecastTab:
 
         ttk.Label(profile_info_frame, text="Current Age:", width=18).grid(row=0, column=0, sticky='w')
         ttk.Label(profile_info_frame, textvariable=self.profile_age_var,
-                  font=("Arial", 9, "bold")).grid(row=0, column=1, sticky='w')
+                  font=get_scaled_font("Arial", FontSizes.SMALL, "bold")).grid(row=0, column=1, sticky='w')
 
         ttk.Label(profile_info_frame, text="Retirement Age:", width=18).grid(row=1, column=0, sticky='w')
         ttk.Label(profile_info_frame, textvariable=self.profile_retire_age_var,
-                  font=("Arial", 9, "bold")).grid(row=1, column=1, sticky='w')
+                  font=get_scaled_font("Arial", FontSizes.SMALL, "bold")).grid(row=1, column=1, sticky='w')
 
         ttk.Label(profile_info_frame, text="Monthly Withdrawal:", width=18).grid(row=2, column=0, sticky='w')
         withdrawal_frame = ttk.Frame(profile_info_frame)
         withdrawal_frame.grid(row=2, column=1, sticky='w')
-        ttk.Label(withdrawal_frame, text="$", font=("Arial", 9)).pack(side='left')
+        ttk.Label(withdrawal_frame, text="$", font=get_scaled_font("Arial", FontSizes.SMALL)).pack(side='left')
         self.withdrawal_entry = ttk.Entry(withdrawal_frame, textvariable=self.profile_withdrawal_var,
-                  font=("Arial", 9, "bold"), width=10)
+                  font=get_scaled_font("Arial", FontSizes.SMALL, "bold"), width=10)
         self.withdrawal_entry.pack(side='left')
         self.withdrawal_entry.bind('<KeyRelease>', self._on_withdrawal_changed)
         self.withdrawal_entry.bind('<FocusOut>', self._save_withdrawal_to_profile)
@@ -170,7 +173,7 @@ class ForecastTab:
         # Status label for retirement status
         self.retirement_status_var = tk.StringVar(value="")
         self.retirement_status_label = ttk.Label(profile_info_frame, textvariable=self.retirement_status_var,
-                  font=("Arial", 9, "italic"), foreground="orange")
+                  font=get_scaled_font("Arial", FontSizes.SMALL, "italic"), foreground="orange")
         self.retirement_status_label.grid(row=4, column=0, columnspan=2, sticky='w', pady=(5, 0))
 
         # Save button at bottom of left panel
@@ -206,8 +209,8 @@ class ForecastTab:
         for i, (key, label) in enumerate(summaries):
             frame = ttk.Frame(summary_frame)
             frame.pack(side='left', expand=True, padx=10)
-            ttk.Label(frame, text=label, font=("Arial", 9)).pack()
-            self.summary_labels[key] = ttk.Label(frame, text="$0", font=("Arial", 11, "bold"))
+            ttk.Label(frame, text=label, font=get_scaled_font("Arial", FontSizes.SMALL)).pack()
+            self.summary_labels[key] = ttk.Label(frame, text="$0", font=get_scaled_font("Arial", FontSizes.MEDIUM, "bold"))
             self.summary_labels[key].pack()
 
     def _populate_assets_list(self):
@@ -246,7 +249,7 @@ class ForecastTab:
         # Section: Investments
         if not investments.empty:
             ttk.Label(self.assets_container, text="INVESTMENTS",
-                      font=("Arial", 10, "bold")).grid(row=row, column=0, columnspan=5,
+                      font=get_scaled_font("Arial", FontSizes.NORMAL, "bold")).grid(row=row, column=0, columnspan=5,
                                                         sticky='w', pady=(10, 5))
             row += 1
 
@@ -263,7 +266,7 @@ class ForecastTab:
         # Section: Savings
         if not savings.empty:
             ttk.Label(self.assets_container, text="SAVINGS",
-                      font=("Arial", 10, "bold")).grid(row=row, column=0, columnspan=5,
+                      font=get_scaled_font("Arial", FontSizes.NORMAL, "bold")).grid(row=row, column=0, columnspan=5,
                                                         sticky='w', pady=(10, 5))
             row += 1
 
@@ -280,7 +283,7 @@ class ForecastTab:
         # Section: Loans (negative)
         if not loans.empty:
             ttk.Label(self.assets_container, text="LOANS",
-                      font=("Arial", 10, "bold")).grid(row=row, column=0, columnspan=5,
+                      font=get_scaled_font("Arial", FontSizes.NORMAL, "bold")).grid(row=row, column=0, columnspan=5,
                                                         sticky='w', pady=(10, 5))
             row += 1
 
@@ -300,7 +303,7 @@ class ForecastTab:
         if investments.empty and savings.empty and loans.empty:
             ttk.Label(self.assets_container,
                       text="No assets or loans found.\nAdd some in the Assets tab.",
-                      font=("Arial", 10)).grid(row=0, column=0, pady=20)
+                      font=get_scaled_font("Arial", FontSizes.NORMAL)).grid(row=0, column=0, pady=20)
 
     def _add_asset_row(self, row, asset_id, name, asset_type, current_value, rate,
                        default_contribution=0, type_index=0, type_count=1):
@@ -316,9 +319,9 @@ class ForecastTab:
         info_frame = ttk.Frame(self.assets_container)
         info_frame.grid(row=row, column=1, sticky='ew', padx=5, pady=2)
 
-        ttk.Label(info_frame, text=name, font=("Arial", 9, "bold")).pack(anchor='w')
+        ttk.Label(info_frame, text=name, font=get_scaled_font("Arial", FontSizes.SMALL, "bold")).pack(anchor='w')
         value_text = f"${current_value:,.0f}"
-        ttk.Label(info_frame, text=value_text, font=("Arial", 8)).pack(anchor='w')
+        ttk.Label(info_frame, text=value_text, font=get_scaled_font("Arial", FontSizes.TINY)).pack(anchor='w')
 
         # Rate entry
         rate_frame = ttk.Frame(self.assets_container)

@@ -39,7 +39,8 @@ logger.info("Finance Dashboard starting...")
 import tkinter as tk
 from tkinter import ttk
 import ttkbootstrap as tb
-from dashboard import FinanceDashboard
+from loading_screen import LoadingScreen
+from scaling import ScalingManager
 
 
 def get_resource_path(relative_path):
@@ -52,6 +53,193 @@ def get_resource_path(relative_path):
     return os.path.join(base_path, relative_path)
 
 
+import threading
+import queue
+
+
+class AppLauncher:
+    """Manages the application startup with loading screen.
+
+    Uses a background thread for heavy data loading while keeping
+    the loading animation smooth on the main thread.
+    """
+
+    def __init__(self, root):
+        self.root = root
+        self.loading_screen = None
+        self.dashboard = None
+        self.data_manager = None
+        self._progress_queue = queue.Queue()
+        self._init_complete = False
+        self._init_error = None
+
+    def start(self):
+        """Start the application with loading screen"""
+        # Show loading screen
+        self.loading_screen = LoadingScreen(self.root)
+        logger.info("Loading screen displayed")
+
+        # Start background initialization thread
+        init_thread = threading.Thread(target=self._background_init, daemon=True)
+        init_thread.start()
+
+        # Start polling for progress updates on main thread
+        self._poll_progress()
+
+    def _background_init(self):
+        """Run all initialization in background thread"""
+        import time
+
+        try:
+            # Step 1: Initialize scaling (must be done on main thread)
+            self._update_progress(10, "Initializing scaling...")
+            self._schedule_on_main(lambda: ScalingManager.initialize(self.root))
+            time.sleep(0.1)
+
+            # Step 2: Connect to database
+            self._update_progress(20, "Connecting to database...")
+            self._init_database()
+
+            # Step 3: Load transactions (pre-cache)
+            self._update_progress(30, "Loading transactions...")
+            self._load_transactions()
+
+            # Step 4: Initialize stock cache directory
+            self._update_progress(55, "Initializing cache...")
+            self._load_stock_cache()
+
+            # Step 5: Create dashboard (must be on main thread)
+            self._update_progress(70, "Creating interface...")
+            self._schedule_on_main(self._create_dashboard_on_main)
+
+            # Wait for dashboard creation
+            while self.dashboard is None and self._init_error is None:
+                time.sleep(0.05)
+
+            if self._init_error:
+                raise self._init_error
+
+            # Step 6: Complete - don't do heavy refresh here
+            # Let dashboard load data lazily when user views tabs
+            self._update_progress(100, "Ready!")
+            time.sleep(0.1)
+            self._init_complete = True
+
+        except Exception as e:
+            logger.exception("Error during initialization", e)
+            self._init_error = e
+            self._update_progress(0, f"Error: {str(e)}")
+
+    def _update_progress(self, progress, status):
+        """Thread-safe progress update"""
+        self._progress_queue.put(('progress', progress, status))
+
+    def _schedule_on_main(self, func):
+        """Schedule a function to run on main thread"""
+        self._progress_queue.put(('run', func, None))
+
+    def _poll_progress(self):
+        """Poll for progress updates on main thread"""
+        try:
+            while True:
+                try:
+                    msg_type, arg1, arg2 = self._progress_queue.get_nowait()
+                    if msg_type == 'progress':
+                        if self.loading_screen:
+                            self.loading_screen.update_progress(arg1, arg2)
+                    elif msg_type == 'run':
+                        # Run function on main thread
+                        try:
+                            arg1()
+                        except Exception as e:
+                            logger.exception("Error running on main thread", e)
+                            self._init_error = e
+                except queue.Empty:
+                    break
+
+            # Check if initialization is complete
+            if self._init_complete:
+                self._finish_loading()
+                return
+            elif self._init_error:
+                # Show error but don't transition
+                return
+
+            # Continue polling
+            self.root.after(30, self._poll_progress)
+
+        except Exception as e:
+            logger.exception("Error in poll_progress", e)
+
+    def _init_database(self):
+        """Initialize database connection and data manager"""
+        from dashboard import get_data_path
+        from data_manager import DataManager
+        db_path = get_data_path("finance_data.db")
+        self.data_manager = DataManager(db_path)
+        logger.info(f"Database initialized: {db_path}")
+
+    def _load_transactions(self):
+        """Pre-load transaction data into memory"""
+        if self.data_manager:
+            _ = self.data_manager.get_transactions_df()
+            logger.info("Transactions loaded to memory")
+
+    def _load_stock_cache(self):
+        """Initialize stock cache (from disk only, no API calls)"""
+        from stock_cache import StockCache, get_cache
+        from dashboard import get_cache_path
+        StockCache.set_cache_dir(get_cache_path())
+        cache = get_cache()
+        stats = cache.get_cache_stats()
+        logger.info(f"Stock cache initialized: {stats}")
+
+    def _load_assets_budgets(self):
+        """Pre-load assets and budget data"""
+        if self.data_manager:
+            _ = self.data_manager.get_possessions_df()
+            _ = self.data_manager.get_investments_df()
+            _ = self.data_manager.get_budgets()
+            logger.info("Assets and budgets loaded to memory")
+
+    def _create_dashboard_on_main(self):
+        """Create dashboard on main thread"""
+        try:
+            from dashboard import FinanceDashboard
+            logger.info("Creating Finance Dashboard...")
+            self.dashboard = FinanceDashboard(
+                self.root,
+                data_manager=self.data_manager,
+                skip_initial_refresh=False
+            )
+            logger.info("Finance Dashboard created successfully")
+        except Exception as e:
+            logger.exception("Error creating dashboard", e)
+            self._init_error = e
+
+    def _refresh_display_on_main(self):
+        """Refresh display on main thread"""
+        if self.dashboard:
+            self.dashboard.refresh_all_tabs(cache_only=True)
+            logger.info("Initial display refreshed from cache")
+
+    def _finish_loading(self):
+        """Complete loading and show dashboard"""
+        if self.loading_screen:
+            self.loading_screen.complete()
+        logger.info("Loading complete, transitioning to dashboard")
+
+        # Schedule background stock updates after dashboard is visible
+        if self.dashboard:
+            self.root.after(2000, self._start_background_updates)
+
+    def _start_background_updates(self):
+        """Start background updates for stock data"""
+        logger.info("Starting background stock data updates...")
+        if self.dashboard and hasattr(self.dashboard, 'trigger_background_stock_update'):
+            self.dashboard.trigger_background_stock_update()
+
+
 def main():
     """Main function to start the finance dashboard application"""
     logger.info("Initializing main window...")
@@ -59,8 +247,16 @@ def main():
     root = tb.Window(themename="darkly")
     root.title("Finance Dashboard")
 
-    # Hide window while setting up to prevent flash
-    root.withdraw()
+    # Set initial window size for loading screen
+    window_width = 1280
+    window_height = 960
+
+    # Center window on screen
+    screen_width = root.winfo_screenwidth()
+    screen_height = root.winfo_screenheight()
+    x = (screen_width - window_width) // 2
+    y = (screen_height - window_height) // 2
+    root.geometry(f"{window_width}x{window_height}+{x}+{y}")
 
     # Set icon using resource path helper
     try:
@@ -71,31 +267,13 @@ def main():
     except Exception as e:
         logger.warning(f"Could not load icon: {e}")
 
-    # Set window icon and other properties if needed
+    # Set window properties
     root.resizable(True, True)
     root.protocol("WM_DELETE_WINDOW", root.quit)
 
-    # Create and run the application
-    logger.info("Creating Finance Dashboard...")
-    app = FinanceDashboard(root)
-    logger.info("Finance Dashboard created successfully")
-
-    # Center window on screen and show it
-    root.update_idletasks()
-    screen_width = root.winfo_screenwidth()
-    screen_height = root.winfo_screenheight()
-    # Use requested dimensions since window is withdrawn
-    window_width = root.winfo_reqwidth()
-    window_height = root.winfo_reqheight() - 200
-    # Fallback to known size if requested dimensions are too small
-    if window_width < 100:
-        window_width = 1280
-    if window_height < 100:
-        window_height = 960
-    x = (screen_width - window_width) // 2
-    y = (screen_height - window_height) // 2
-    root.geometry(f"{window_width}x{window_height}+{x}+{y}")
-    root.deiconify()
+    # Create launcher and start with loading screen
+    launcher = AppLauncher(root)
+    launcher.start()
 
     try:
         logger.info("Starting main event loop...")

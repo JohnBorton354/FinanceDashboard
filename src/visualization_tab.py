@@ -14,6 +14,7 @@ from Logger import *
 from utils import center_dialog, show_info, show_warning, show_error
 class VisualizationTab:
     def __init__(self, notebook, transaction_manager, refresh_callback: Callable):
+        self.initialized = False
         self.notebook = notebook
         self.transaction_manager = transaction_manager
         self.selected_category = None
@@ -32,6 +33,7 @@ class VisualizationTab:
 
         # Initial update
         self.update_all_visualizations()
+        self.initialized = True
 
     # ---------------- UI CONTROLS ---------------- #
     def _create_controls(self):

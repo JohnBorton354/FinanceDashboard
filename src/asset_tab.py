@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from typing import Callable
 from Logger import *
 from utils import center_dialog, show_info, show_warning, show_error, ask_yes_no
+from scaling import FontSizes, get_scaled_font
 
 class AssetTab:
     """Asset Management Tab"""
@@ -25,6 +26,7 @@ class AssetTab:
         # Main frame
         self.frame = ttk.Frame(self.notebook)
         self.notebook.add(self.frame, text="Manage Assets")
+        self.initialized = False
         
         self.logger = Logger.get_instance()
         self.logger.debug("Entered")
@@ -44,16 +46,16 @@ class AssetTab:
         summary_grid = ttk.Frame(summary_frame)
         summary_grid.pack(fill='x')
         
-        self.total_assets_label = ttk.Label(summary_grid, text="Total Assets: $0.00", 
-                                           font=('Arial', 12, 'bold'), foreground='green')
+        self.total_assets_label = ttk.Label(summary_grid, text="Total Assets: $0.00",
+                                           font=get_scaled_font('Arial', FontSizes.LARGE, 'bold'), foreground='green')
         self.total_assets_label.grid(row=0, column=0, padx=20, pady=5)
-        
-        self.total_debt_label = ttk.Label(summary_grid, text="Total Liabilities: $0.00", 
-                                         font=('Arial', 12, 'bold'), foreground='red')
+
+        self.total_debt_label = ttk.Label(summary_grid, text="Total Liabilities: $0.00",
+                                         font=get_scaled_font('Arial', FontSizes.LARGE, 'bold'), foreground='red')
         self.total_debt_label.grid(row=0, column=1, padx=20, pady=5)
-        
-        self.net_worth_label = ttk.Label(summary_grid, text="Assets-Liabilities: $0.00", 
-                                        font=('Arial', 12, 'bold'), foreground='blue')
+
+        self.net_worth_label = ttk.Label(summary_grid, text="Assets-Liabilities: $0.00",
+                                        font=get_scaled_font('Arial', FontSizes.LARGE, 'bold'), foreground='blue')
         self.net_worth_label.grid(row=0, column=2, padx=20, pady=5)
         
         # Notebook for different asset types
@@ -66,6 +68,7 @@ class AssetTab:
         self._create_savings_tab()
         self._create_loans_tab()
         self._create_calculator_tab()
+        self.initialized = True
     
     def _create_possessions_tab(self):
         self.logger.debug("Entered")

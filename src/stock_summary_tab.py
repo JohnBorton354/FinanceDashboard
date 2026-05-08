@@ -13,19 +13,20 @@ import pandas as pd
 from typing import Callable, Dict, List, Tuple
 from concurrent.futures import ThreadPoolExecutor
 import threading
-import yfinance as yf
 import queue
 
 from Logger import Logger
 from utils import show_info, show_warning
 from stock_discovery_tab import get_stock_data, SECTORS, batch_fetch_performance
-from stock_cache import get_cache
+from stock_cache import get_cache, rate_limited_ticker
+from scaling import FontSizes, get_scaled_font
 
 
 class StockSummaryTab:
     """Tab showing market summary, sector performance, and stock valuations"""
 
     def __init__(self, notebook, data_manager, refresh_callback: Callable):
+        self.initialized = False
         self.notebook = notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
@@ -57,6 +58,7 @@ class StockSummaryTab:
 
         # Load data in background
         self._start_analysis()
+        self.initialized = True
 
     def set_discovery_tab(self, discovery_tab):
         """Set reference to discovery tab for navigation"""
@@ -92,14 +94,14 @@ class StockSummaryTab:
 
         # Title
         ttk.Label(control_frame, text="S&P 500 Market Summary",
-                  font=('Segoe UI', 16, 'bold')).pack(side='left')
+                  font=get_scaled_font('Segoe UI', FontSizes.TITLE, 'bold')).pack(side='left')
 
         # Period selector
         period_frame = ttk.Frame(control_frame)
         period_frame.pack(side='right')
 
         ttk.Label(period_frame, text="Analysis Period:").pack(side='left', padx=(0, 5))
-        periods = [("1 Week", "5d"), ("1 Month", "1mo"), ("3 Months", "3mo"), ("1 Year", "1y")]
+        periods = [("2 Day", "2d"), ("1 Week", "5d"), ("1 Month", "1mo"), ("3 Months", "3mo"), ("1 Year", "1y")]
         for label, value in periods:
             ttk.Radiobutton(period_frame, text=label, variable=self.period_var,
                            value=value, command=self._on_period_change).pack(side='left', padx=3)
@@ -161,7 +163,7 @@ class StockSummaryTab:
         undervalued_frame.pack(fill='both', expand=True)
 
         ttk.Label(undervalued_frame, text="Stocks performing below sector average with favorable metrics",
-                  font=('Segoe UI', 9), foreground='gray').pack(anchor='w')
+                  font=get_scaled_font('Segoe UI', FontSizes.SMALL), foreground='gray').pack(anchor='w')
 
         columns = ('symbol', 'name', 'diff', 'pe', 'pb', 'peg', 'yield', 'reason')
         self.undervalued_tree = ttk.Treeview(undervalued_frame, columns=columns, show='headings', height=8)
@@ -201,7 +203,7 @@ class StockSummaryTab:
         overvalued_frame.pack(fill='both', expand=True, pady=(10, 0))
 
         ttk.Label(overvalued_frame, text="Stocks significantly outperforming sector with stretched valuations",
-                  font=('Segoe UI', 9), foreground='gray').pack(anchor='w')
+                  font=get_scaled_font('Segoe UI', FontSizes.SMALL), foreground='gray').pack(anchor='w')
 
         overvalued_columns = ('symbol', 'name', 'diff', 'pe', 'pb', 'peg', 'yield', 'reason')
         self.overvalued_tree = ttk.Treeview(overvalued_frame, columns=overvalued_columns, show='headings', height=8)
@@ -379,7 +381,7 @@ class StockSummaryTab:
         def fetch_fundamentals(symbol):
             """Fetch fundamentals for a single symbol"""
             try:
-                ticker = yf.Ticker(symbol)
+                ticker = rate_limited_ticker(symbol)
                 info = ticker.info
                 fund_data = {
                     'pe_ratio': info.get('trailingPE') or info.get('forwardPE'),
@@ -760,7 +762,7 @@ class StockSummaryTab:
             spine.set_color('wheat')
             spine.set_alpha(0.3)
 
-        period_labels = {'5d': '1 Week', '1mo': '1 Month', '3mo': '3 Months', '1y': '1 Year'}
+        period_labels = {'2d': '2 Days', '5d': '1 Week', '1mo': '1 Month', '3mo': '3 Months', '1y': '1 Year'}
         self.sector_ax.set_title(f"S&P 500 Sector Performance ({period_labels.get(self.period_var.get(), '')})",
                                 fontsize=11, color='wheat', fontweight='bold')
 

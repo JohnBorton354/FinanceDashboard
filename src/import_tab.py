@@ -12,6 +12,7 @@ from typing import Callable
 from constants import *
 from Logger import *
 from utils import *
+from scaling import FontSizes, get_scaled_font
 
 # Common credit card statement column name mappings
 CREDIT_CARD_DATE_COLUMNS = [
@@ -35,6 +36,7 @@ class ImportTab:
     """Handles CSV import interface with intelligent category mapping and inline editing"""
 
     def __init__(self, parent_notebook, data_manager, refresh_callback: Callable):
+        self.initialized = False
         self.parent_notebook = parent_notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
@@ -65,6 +67,7 @@ class ImportTab:
         
         # Learn from existing data
         self.data_manager.learn_from_existing_data()
+        self.initialized = True
     
     def create_instructions(self):
         self.logger.debug("Entered")
@@ -84,7 +87,7 @@ class ImportTab:
 • Click column headers to sort
 • Unidentified transactions will be exported to a separate CSV for manual review"""
         
-        ttk.Label(instructions_frame, text=instructions, justify='left', font=('Courier', 9)).pack(anchor='center')
+        ttk.Label(instructions_frame, text=instructions, justify='left', font=get_scaled_font('Courier', FontSizes.SMALL)).pack(anchor='center')
     
     def create_file_selection(self):
         self.logger.debug("Entered")
@@ -611,17 +614,17 @@ class ImportTab:
         result = {'choice': 'skip'}
 
         ttk.Label(dialog, text=f"A {asset_type.lower()} named '{name}' already exists.",
-                 font=("Arial", 10, "bold")).pack(pady=(15, 10))
+                 font=get_scaled_font("Arial", FontSizes.NORMAL, "bold")).pack(pady=(15, 10))
 
         # Comparison frame
         compare_frame = ttk.Frame(dialog)
         compare_frame.pack(fill='x', padx=20, pady=10)
 
-        ttk.Label(compare_frame, text="Existing:", font=("Arial", 9, "bold")).grid(row=0, column=0, sticky='w')
-        ttk.Label(compare_frame, text=f"${old_value:,.2f}", font=("Arial", 10)).grid(row=0, column=1, sticky='e', padx=(20, 0))
+        ttk.Label(compare_frame, text="Existing:", font=get_scaled_font("Arial", FontSizes.SMALL, "bold")).grid(row=0, column=0, sticky='w')
+        ttk.Label(compare_frame, text=f"${old_value:,.2f}", font=get_scaled_font("Arial", FontSizes.NORMAL)).grid(row=0, column=1, sticky='e', padx=(20, 0))
 
-        ttk.Label(compare_frame, text="From Backup:", font=("Arial", 9, "bold")).grid(row=1, column=0, sticky='w', pady=(5, 0))
-        ttk.Label(compare_frame, text=f"${new_value:,.2f}", font=("Arial", 10)).grid(row=1, column=1, sticky='e', padx=(20, 0), pady=(5, 0))
+        ttk.Label(compare_frame, text="From Backup:", font=get_scaled_font("Arial", FontSizes.SMALL, "bold")).grid(row=1, column=0, sticky='w', pady=(5, 0))
+        ttk.Label(compare_frame, text=f"${new_value:,.2f}", font=get_scaled_font("Arial", FontSizes.NORMAL)).grid(row=1, column=1, sticky='e', padx=(20, 0), pady=(5, 0))
 
         ttk.Label(dialog, text="What would you like to do?").pack(pady=10)
 
@@ -658,7 +661,7 @@ class ImportTab:
         dialog.resizable(False, False)
 
         label_var = tk.StringVar(value="Preparing...")
-        ttk.Label(dialog, textvariable=label_var, font=("Arial", 10)).pack(pady=(15, 10))
+        ttk.Label(dialog, textvariable=label_var, font=get_scaled_font("Arial", FontSizes.NORMAL)).pack(pady=(15, 10))
 
         progress_var = tk.DoubleVar(value=0)
         progress_bar = ttk.Progressbar(dialog, variable=progress_var, maximum=total_items, length=350)
@@ -690,7 +693,7 @@ class ImportTab:
 
             if not items:
                 ttk.Label(frame, text=f"No {title.lower()} in backup file",
-                         font=("Arial", 10)).pack(pady=20)
+                         font=get_scaled_font("Arial", FontSizes.NORMAL)).pack(pady=20)
                 return
 
             # Create treeview
@@ -731,7 +734,7 @@ class ImportTab:
             # Calculate total
             total = sum(float(item.get(value_key, 0) or 0) for item in items)
             ttk.Label(frame, text=f"Total: ${total:,.2f}",
-                     font=("Arial", 10, "bold")).pack(pady=5)
+                     font=get_scaled_font("Arial", FontSizes.NORMAL, "bold")).pack(pady=5)
 
         # Create tabs for each asset type
         create_asset_tab(notebook, "Investments", sections.get('INVESTMENTS', []),
@@ -761,7 +764,7 @@ class ImportTab:
         net_worth = inv_total + sav_total + poss_total - loan_total
 
         ttk.Label(summary_frame, text=f"Net Worth: ${net_worth:,.2f}",
-                 font=("Arial", 11, "bold")).pack(side='left')
+                 font=get_scaled_font("Arial", FontSizes.MEDIUM, "bold")).pack(side='left')
 
         ttk.Button(summary_frame, text="Close", command=dialog.destroy).pack(side='right')
 

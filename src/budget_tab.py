@@ -13,10 +13,12 @@ from typing import Callable
 from Logger import *
 from utils import center_dialog, show_info, show_error
 from constants import *
+from scaling import FontSizes, get_scaled_font, get_scaled_dimension, ScalingManager
 
 # Categories that only have annual budgets
 class BudgetTab:
     def __init__(self, notebook, data_manager, refresh_callback: Callable):
+        self.initialized = False
         self.notebook = notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
@@ -46,6 +48,7 @@ class BudgetTab:
 
         # Bind to tab change event to check for initial budget setup
         self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+        self.initialized = True
 
     def _create_controls(self):
         self.logger.debug("Entered")
@@ -219,7 +222,7 @@ class BudgetTab:
                 year_row.pack(fill='x', pady=2)
 
                 # Year label
-                ttk.Label(year_row, text=f"{year}:", font=('Arial', 10, 'bold')).pack(side='left', padx=(5, 10))
+                ttk.Label(year_row, text=f"{year}:", font=get_scaled_font('Arial', FontSizes.NORMAL, 'bold')).pack(side='left', padx=(5, 10))
 
                 # Sort months for this year (1-12)
                 year_months = sorted(years_data[year], key=lambda x: x[1])
@@ -266,7 +269,7 @@ class BudgetTab:
                 btn = tk.Button(button_container, text=period_str,
                                command=lambda p=period_str: self._select_period(p),
                                relief='raised', borderwidth=2,
-                               font=('Arial', 12, 'bold'), width=8, height=1)
+                               font=get_scaled_font('Arial', FontSizes.LARGE, 'bold'), width=8, height=1)
 
                 # Set color based on budget status
                 status = self.period_budget_status.get(period_str, 'on_track')
@@ -455,13 +458,13 @@ class BudgetTab:
         # Title with icon
         title_text = f"📊  Set {period_type} Budgets"
         title_label = ttk.Label(header_frame, text=title_text,
-                               font=('Segoe UI', 18, 'bold'))
+                               font=get_scaled_font('Segoe UI', FontSizes.HEADER, 'bold'))
         title_label.pack(anchor='center')
 
         # Subtitle
         subtitle_label = ttk.Label(header_frame,
                                   text="Configure your spending limits for each category",
-                                  font=('Segoe UI', 11), foreground='#a8dadc')
+                                  font=get_scaled_font('Segoe UI', FontSizes.MEDIUM), foreground='#a8dadc')
         subtitle_label.pack(anchor='center', pady=(8, 0))
 
         # Info note with styled background
@@ -476,7 +479,7 @@ class BudgetTab:
             note_color = '#6bcf7f'
 
         note_label = ttk.Label(note_frame, text=note_text,
-                              font=('Segoe UI', 10), foreground=note_color)
+                              font=get_scaled_font('Segoe UI', FontSizes.NORMAL), foreground=note_color)
         note_label.pack(anchor='center')
 
         # Separator
@@ -552,28 +555,28 @@ class BudgetTab:
             if period_type_lower == 'monthly' and is_annual_only:
                 # For annual-only categories in monthly view, show them as disabled/info only
                 cat_label = ttk.Label(inner_frame, text=cat_display,
-                                     font=('Segoe UI', 11), width=18, anchor='e')
+                                     font=get_scaled_font('Segoe UI', FontSizes.MEDIUM), width=18, anchor='e')
                 cat_label.pack(side='left', padx=(0, 15))
 
                 status_label = ttk.Label(inner_frame, text="(Annual Only)",
-                                        font=('Segoe UI', 10, 'italic'),
+                                        font=get_scaled_font('Segoe UI', FontSizes.NORMAL, 'italic'),
                                         foreground='#ffd93d', width=20)
                 status_label.pack(side='left')
 
             else:
                 # Category label
                 cat_label = ttk.Label(inner_frame, text=cat_display,
-                                     font=('Segoe UI', 11), width=18, anchor='e')
+                                     font=get_scaled_font('Segoe UI', FontSizes.MEDIUM), width=18, anchor='e')
                 cat_label.pack(side='left', padx=(0, 15))
 
                 # Dollar sign prefix
                 dollar_label = ttk.Label(inner_frame, text="$",
-                                        font=('Segoe UI', 11, 'bold'),
+                                        font=get_scaled_font('Segoe UI', FontSizes.MEDIUM, 'bold'),
                                         foreground='#6bcf7f')
                 dollar_label.pack(side='left', padx=(0, 5))
 
                 # Entry field - larger and more prominent
-                entry = ttk.Entry(inner_frame, width=15, font=('Segoe UI', 11),
+                entry = ttk.Entry(inner_frame, width=15, font=get_scaled_font('Segoe UI', FontSizes.MEDIUM),
                                  justify='right')
                 entry.pack(side='left')
 

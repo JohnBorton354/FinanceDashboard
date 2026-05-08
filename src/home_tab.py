@@ -16,11 +16,14 @@ from Logger import *
 from utils import show_info, show_error, ask_yes_no
 from constants import (INCOME_CATEGORIES, EXPENSE_CATEGORIES, CONTRIBUTION_CATEGORIES,
                        INCOME_SUBCATEGORIES, EXPENSE_SUBCATEGORIES, CONTRIBUTION_SUBCATEGORIES)
+from scaling import (ScalingManager, FontSizes, get_scaled_font, get_scaled_dimension)
+from stock_cache import rate_limited_ticker
 
 
 class HomeTab:
     def __init__(self, notebook, transaction_manager, refresh_callback: Callable,
                  tutorial_callback: Callable = None):
+        self.initialized = False
         self.notebook = notebook
         self.transaction_manager = transaction_manager
         self.refresh_callback = refresh_callback
@@ -48,6 +51,7 @@ class HomeTab:
 
         # Initial update
         self.update_dashboard()
+        self.initialized = True
 
     # ---------------- CONTROLS ---------------- #
     def _create_controls(self):
@@ -60,23 +64,24 @@ class HomeTab:
         toggle_frame = ttk.Frame(ctrl_frame)
         toggle_frame.pack(side=tk.LEFT, padx=(0, 20))
 
+        btn_width = max(12, int(14 * ScalingManager.get_scale_factor()))
         self.btn_net_worth = tk.Button(
-            toggle_frame, text="Net Worth", font=("Arial", 11, "bold"),
-            width=14, height=1, relief=tk.RAISED, cursor="hand2",
+            toggle_frame, text="Net Worth", font=get_scaled_font("Arial", FontSizes.MEDIUM, "bold"),
+            width=btn_width, height=1, relief=tk.RAISED, cursor="hand2",
             command=lambda: self._select_chart_type("Net Worth")
         )
         self.btn_net_worth.pack(side=tk.LEFT, padx=(0, 2))
 
         self.btn_transactions = tk.Button(
-            toggle_frame, text="Transactions", font=("Arial", 11, "bold"),
-            width=14, height=1, relief=tk.RAISED, cursor="hand2",
+            toggle_frame, text="Transactions", font=get_scaled_font("Arial", FontSizes.MEDIUM, "bold"),
+            width=btn_width, height=1, relief=tk.RAISED, cursor="hand2",
             command=lambda: self._select_chart_type("Transactions")
         )
         self.btn_transactions.pack(side=tk.LEFT, padx=(0, 2))
 
         self.btn_portfolios = tk.Button(
-            toggle_frame, text="Portfolios", font=("Arial", 11, "bold"),
-            width=14, height=1, relief=tk.RAISED, cursor="hand2",
+            toggle_frame, text="Portfolios", font=get_scaled_font("Arial", FontSizes.MEDIUM, "bold"),
+            width=btn_width, height=1, relief=tk.RAISED, cursor="hand2",
             command=lambda: self._select_chart_type("Portfolios")
         )
         self.btn_portfolios.pack(side=tk.LEFT)
@@ -501,7 +506,7 @@ class HomeTab:
         self.total_income_label = ttk.Label(
             top_row1_frame,
             text="Total Income: $0.00",
-            font=("Arial", 11, "bold"),
+            font=get_scaled_font("Arial", FontSizes.MEDIUM, "bold"),
             foreground="green"
         )
         self.total_income_label.pack(side="left", expand=True, padx=5)
@@ -509,7 +514,7 @@ class HomeTab:
         self.total_assets_label = ttk.Label(
             top_row1_frame,
             text="Total Assets: $0.00",
-            font=("Arial", 11, "bold"),
+            font=get_scaled_font("Arial", FontSizes.MEDIUM, "bold"),
             foreground="green"
         )
         self.total_assets_label.pack(side="left", expand=True, padx=5)
@@ -521,7 +526,7 @@ class HomeTab:
         self.total_expense_label = ttk.Label(
             top_row2_frame,
             text="Total Expenses: $0.00",
-            font=("Arial", 11, "bold"),
+            font=get_scaled_font("Arial", FontSizes.MEDIUM, "bold"),
             foreground="red"
         )
         self.total_expense_label.pack(side="left", expand=True, padx=5)
@@ -529,7 +534,7 @@ class HomeTab:
         self.total_liabilities_label = ttk.Label(
             top_row2_frame,
             text="Total Liabilities: $0.00",
-            font=("Arial", 11, "bold"),
+            font=get_scaled_font("Arial", FontSizes.MEDIUM, "bold"),
             foreground="red"
         )
         self.total_liabilities_label.pack(side="left", expand=True, padx=5)
@@ -541,7 +546,7 @@ class HomeTab:
         self.net_worth_label = ttk.Label(
             middle_kpi_frame,
             text="Net Worth: $0.00",
-            font=("Arial", 14, "bold"),
+            font=get_scaled_font("Arial", FontSizes.XLARGE, "bold"),
             foreground="white"
         )
         self.net_worth_label.pack(side="left", expand=True)
@@ -553,14 +558,14 @@ class HomeTab:
         self.avg_income_label = ttk.Label(
             bottom_kpi_frame,
             text="Avg Monthly Income: $0.00",
-            font=("Arial", 10)
+            font=get_scaled_font("Arial", FontSizes.NORMAL)
         )
         self.avg_income_label.pack(side="left", expand=True, padx=5)
 
         self.avg_expense_label = ttk.Label(
             bottom_kpi_frame,
             text="Avg Monthly Expense: $0.00",
-            font=("Arial", 10)
+            font=get_scaled_font("Arial", FontSizes.NORMAL)
         )
         self.avg_expense_label.pack(side="left", expand=True, padx=5)
 
@@ -576,26 +581,26 @@ class HomeTab:
         year_column = ttk.Frame(budget_columns)
         year_column.pack(side="left", expand=True, fill="both")
 
-        ttk.Label(year_column, text="Annual", font=("Arial", 12, "bold")).pack(anchor="w")
+        ttk.Label(year_column, text="Annual", font=get_scaled_font("Arial", FontSizes.LARGE, "bold")).pack(anchor="w")
 
         year_header = ttk.Frame(year_column)
         year_header.pack(fill="x", pady=(0, 5))
 
-        self.year_label = ttk.Label(year_header, text="", font=("Arial", 11, "bold"))
+        self.year_label = ttk.Label(year_header, text="", font=get_scaled_font("Arial", FontSizes.MEDIUM, "bold"))
         self.year_label.pack(side="left", padx=(0, 10))
 
-        self.year_status_label = ttk.Label(year_header, text="No budget set", font=("Arial", 11))
+        self.year_status_label = ttk.Label(year_header, text="No budget set", font=get_scaled_font("Arial", FontSizes.MEDIUM))
         self.year_status_label.pack(side="left", padx=(0, 10))
 
-        self.year_progress = ttk.Progressbar(year_header, length=120, mode='determinate')
+        self.year_progress = ttk.Progressbar(year_header, length=get_scaled_dimension(120), mode='determinate')
         self.year_progress.pack(side="left", padx=(0, 10))
 
-        self.year_details_label = ttk.Label(year_header, text="", font=("Arial", 10))
+        self.year_details_label = ttk.Label(year_header, text="", font=get_scaled_font("Arial", FontSizes.NORMAL))
         self.year_details_label.pack(side="left")
 
         # Annual categories at risk
-        self.year_risk_label = ttk.Label(year_column, text="", font=("Arial", 9),
-                                         wraplength=380, justify="left")
+        self.year_risk_label = ttk.Label(year_column, text="", font=get_scaled_font("Arial", FontSizes.SMALL),
+                                         wraplength=get_scaled_dimension(380), justify="left")
         self.year_risk_label.pack(fill="x", anchor="w")
 
         # Vertical separator
@@ -606,26 +611,26 @@ class HomeTab:
         month_column = ttk.Frame(budget_columns)
         month_column.pack(side="left", expand=True, fill="both")
 
-        ttk.Label(month_column, text="Monthly", font=("Arial", 12, "bold")).pack(anchor="w")
+        ttk.Label(month_column, text="Monthly", font=get_scaled_font("Arial", FontSizes.LARGE, "bold")).pack(anchor="w")
 
         month_header = ttk.Frame(month_column)
         month_header.pack(fill="x", pady=(0, 5))
 
-        self.current_month_label = ttk.Label(month_header, text="", font=("Arial", 11, "bold"))
+        self.current_month_label = ttk.Label(month_header, text="", font=get_scaled_font("Arial", FontSizes.MEDIUM, "bold"))
         self.current_month_label.pack(side="left", padx=(0, 10))
 
-        self.current_month_status = ttk.Label(month_header, text="No budget set", font=("Arial", 11))
+        self.current_month_status = ttk.Label(month_header, text="No budget set", font=get_scaled_font("Arial", FontSizes.MEDIUM))
         self.current_month_status.pack(side="left", padx=(0, 10))
 
-        self.current_month_progress = ttk.Progressbar(month_header, length=120, mode='determinate')
+        self.current_month_progress = ttk.Progressbar(month_header, length=get_scaled_dimension(120), mode='determinate')
         self.current_month_progress.pack(side="left", padx=(0, 10))
 
-        self.current_month_details = ttk.Label(month_header, text="", font=("Arial", 10))
+        self.current_month_details = ttk.Label(month_header, text="", font=get_scaled_font("Arial", FontSizes.NORMAL))
         self.current_month_details.pack(side="left")
 
         # Monthly categories at risk
-        self.month_risk_label = ttk.Label(month_column, text="", font=("Arial", 9),
-                                          wraplength=380, justify="left")
+        self.month_risk_label = ttk.Label(month_column, text="", font=get_scaled_font("Arial", FontSizes.SMALL),
+                                          wraplength=get_scaled_dimension(380), justify="left")
         self.month_risk_label.pack(fill="x", anchor="w")
 
         # Bottom bar with Show Tutorial button (right-aligned)
@@ -1068,11 +1073,6 @@ class HomeTab:
 
     def _get_stock_holdings_networth_value(self) -> float:
         """Calculate total value of stock holdings that count towards net worth"""
-        try:
-            import yfinance as yf
-        except ImportError:
-            return 0.0
-
         # Get holdings for portfolios that count in net worth (plus unassigned)
         holdings_df = self.transaction_manager.get_holdings_for_networth()
 
@@ -1090,7 +1090,7 @@ class HomeTab:
             # Get current price (cached)
             if symbol not in price_cache:
                 try:
-                    ticker = yf.Ticker(symbol)
+                    ticker = rate_limited_ticker(symbol)
                     info = ticker.info
                     price = info.get('currentPrice') or info.get('regularMarketPrice') or purchase_price
                     price_cache[symbol] = price
@@ -1664,15 +1664,6 @@ class HomeTab:
 
     def _render_portfolio_chart(self):
         """Render the Portfolio Tracking chart showing portfolio value over time as line graphs"""
-        try:
-            import yfinance as yf
-        except ImportError:
-            self.ax_networth.text(
-                0.5, 0.5, "yfinance not installed - cannot display portfolio data",
-                ha='center', va='center', fontsize=12, color='wheat',
-                transform=self.ax_networth.transAxes
-            )
-            return
 
         # Get all portfolios
         portfolios = self.transaction_manager.get_portfolios()
@@ -1758,7 +1749,7 @@ class HomeTab:
 
         for symbol in symbols:
             try:
-                ticker = yf.Ticker(symbol)
+                ticker = rate_limited_ticker(symbol)
                 # Fetch max history to cover all date ranges
                 hist = ticker.history(period="5y")
                 if not hist.empty:
@@ -1921,7 +1912,7 @@ class HomeTab:
         for widget in self.portfolio_btns_frame.winfo_children():
             widget.destroy()
 
-        ttk.Label(self.portfolio_btns_frame, text="Show:", font=('Segoe UI', 9)).pack(side='left', padx=(5, 10))
+        ttk.Label(self.portfolio_btns_frame, text="Show:", font=get_scaled_font('Segoe UI', FontSizes.SMALL)).pack(side='left', padx=(5, 10))
 
         color_palette = ['#4a90e2', '#6bcf7f', '#ff6b6b', '#ffd93d', '#9b59b6', '#1abc9c', '#e67e22', '#e91e63']
 
@@ -1941,7 +1932,7 @@ class HomeTab:
                 text=name,
                 variable=self._portfolio_toggles[portfolio_id],
                 command=self.update_dashboard,
-                font=('Segoe UI', 9),
+                font=get_scaled_font('Segoe UI', FontSizes.SMALL),
                 bg='#2b3e50',
                 fg=color,
                 selectcolor='#1e1e1e',
