@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional
 import threading
 import requests
+import os 
 
 from Logger import Logger
 from utils import show_info, show_warning, show_error
@@ -38,39 +39,137 @@ GICS_SECTOR_MAP = {
 
 # ETF data (static - these are useful for comparison)
 ETF_DATA = [
-    # ETFs - Index
-    ('SPY', 'SPDR S&P 500 ETF', 'Index', 'ETF', False),
-    ('VOO', 'Vanguard S&P 500 ETF', 'Index', 'ETF', False),
-    ('VTI', 'Vanguard Total Stock Market', 'Index', 'ETF', False),
-    ('QQQ', 'Invesco Nasdaq 100 ETF', 'Index', 'ETF', False),
-    ('IWM', 'iShares Russell 2000 ETF', 'Index', 'ETF', False),
-    ('DIA', 'SPDR Dow Jones ETF', 'Index', 'ETF', False),
-    ('IVV', 'iShares Core S&P 500 ETF', 'Index', 'ETF', False),
-    # ETFs - Sector
-    ('XLK', 'Technology Select Sector', 'Technology', 'ETF', False),
-    ('XLF', 'Financial Select Sector', 'Finance', 'ETF', False),
-    ('XLV', 'Health Care Select Sector', 'Healthcare', 'ETF', False),
-    ('XLE', 'Energy Select Sector', 'Energy', 'ETF', False),
-    ('XLY', 'Consumer Discretionary Sector', 'Consumer', 'ETF', False),
-    ('XLP', 'Consumer Staples Sector', 'Consumer', 'ETF', False),
-    ('XLI', 'Industrial Select Sector', 'Industrial', 'ETF', False),
-    ('XLU', 'Utilities Select Sector', 'Utilities', 'ETF', False),
-    ('XLRE', 'Real Estate Select Sector', 'Real Estate', 'ETF', False),
-    # ETFs - Bond/Fixed Income
-    ('BND', 'Vanguard Total Bond Market', 'Bonds', 'ETF', False),
-    ('AGG', 'iShares Core US Aggregate Bond', 'Bonds', 'ETF', False),
-    ('TLT', 'iShares 20+ Year Treasury', 'Bonds', 'ETF', False),
-    ('LQD', 'iShares Investment Grade Corp', 'Bonds', 'ETF', False),
-    # ETFs - International
-    ('VEA', 'Vanguard FTSE Developed Markets', 'International', 'ETF', False),
-    ('VWO', 'Vanguard FTSE Emerging Markets', 'International', 'ETF', False),
-    ('EFA', 'iShares MSCI EAFE ETF', 'International', 'ETF', False),
-    # ETFs - Thematic
-    ('ARKK', 'ARK Innovation ETF', 'Thematic', 'ETF', False),
-    ('SCHD', 'Schwab US Dividend Equity', 'Dividend', 'ETF', False),
-    ('VIG', 'Vanguard Dividend Appreciation', 'Dividend', 'ETF', False),
-    ('GLD', 'SPDR Gold Shares', 'Commodities', 'ETF', False),
-    ('SLV', 'iShares Silver Trust', 'Commodities', 'ETF', False),
+    # ── Vanguard: Broad Market ───────────────────────────────────────────────
+    ('VOO',  'Vanguard S&P 500 ETF',                    'Index',         'ETF', False),
+    ('VTI',  'Vanguard Total Stock Market ETF',          'Index',         'ETF', False),
+    ('VT',   'Vanguard Total World Stock ETF',           'International', 'ETF', False),
+    ('VXUS', 'Vanguard Total International Stock ETF',   'International', 'ETF', False),
+    ('VV',   'Vanguard Large-Cap ETF',                   'Index',         'ETF', False),
+    ('VO',   'Vanguard Mid-Cap ETF',                     'Index',         'ETF', False),
+    ('VB',   'Vanguard Small-Cap ETF',                   'Index',         'ETF', False),
+    # ── Vanguard: Style ─────────────────────────────────────────────────────
+    ('VUG',  'Vanguard Growth ETF',                      'Index',         'ETF', False),
+    ('VTV',  'Vanguard Value ETF',                       'Index',         'ETF', False),
+    ('VBK',  'Vanguard Small-Cap Growth ETF',            'Index',         'ETF', False),
+    ('VBR',  'Vanguard Small-Cap Value ETF',             'Index',         'ETF', False),
+    ('VOT',  'Vanguard Mid-Cap Growth ETF',              'Index',         'ETF', False),
+    ('VOE',  'Vanguard Mid-Cap Value ETF',               'Index',         'ETF', False),
+    # ── Vanguard: Sector ────────────────────────────────────────────────────
+    ('VGT',  'Vanguard Information Technology ETF',      'Technology',    'ETF', False),
+    ('VHT',  'Vanguard Health Care ETF',                 'Healthcare',    'ETF', False),
+    ('VFH',  'Vanguard Financials ETF',                  'Finance',       'ETF', False),
+    ('VNQ',  'Vanguard Real Estate ETF',                 'Real Estate',   'ETF', False),
+    ('VDE',  'Vanguard Energy ETF',                      'Energy',        'ETF', False),
+    ('VIS',  'Vanguard Industrials ETF',                 'Industrial',    'ETF', False),
+    ('VCR',  'Vanguard Consumer Discretionary ETF',      'Consumer',      'ETF', False),
+    ('VDC',  'Vanguard Consumer Staples ETF',            'Consumer',      'ETF', False),
+    ('VOX',  'Vanguard Communication Services ETF',      'Communication', 'ETF', False),
+    ('VAW',  'Vanguard Materials ETF',                   'Materials',     'ETF', False),
+    ('VPU',  'Vanguard Utilities ETF',                   'Utilities',     'ETF', False),
+    # ── Vanguard: International ─────────────────────────────────────────────
+    ('VEA',  'Vanguard FTSE Developed Markets ETF',      'International', 'ETF', False),
+    ('VWO',  'Vanguard FTSE Emerging Markets ETF',       'International', 'ETF', False),
+    ('VGK',  'Vanguard FTSE Europe ETF',                 'International', 'ETF', False),
+    ('VPL',  'Vanguard FTSE Pacific ETF',                'International', 'ETF', False),
+    ('VNQI', 'Vanguard Global ex-US Real Estate ETF',    'Real Estate',   'ETF', False),
+    # ── Vanguard: Dividend ──────────────────────────────────────────────────
+    ('VIG',  'Vanguard Dividend Appreciation ETF',       'Dividend',      'ETF', False),
+    ('VYM',  'Vanguard High Dividend Yield ETF',         'Dividend',      'ETF', False),
+    ('VYMI', 'Vanguard International High Dividend ETF', 'Dividend',      'ETF', False),
+    # ── Vanguard: Fixed Income ──────────────────────────────────────────────
+    ('BND',  'Vanguard Total Bond Market ETF',           'Bonds',         'ETF', False),
+    ('BNDX', 'Vanguard Total International Bond ETF',    'Bonds',         'ETF', False),
+    ('BSV',  'Vanguard Short-Term Bond ETF',             'Bonds',         'ETF', False),
+    ('BIV',  'Vanguard Intermediate-Term Bond ETF',      'Bonds',         'ETF', False),
+    ('BLV',  'Vanguard Long-Term Bond ETF',              'Bonds',         'ETF', False),
+    ('VCSH', 'Vanguard Short-Term Corp Bond ETF',        'Bonds',         'ETF', False),
+    ('VCIT', 'Vanguard Intermediate-Term Corp Bond ETF', 'Bonds',         'ETF', False),
+    ('VCLT', 'Vanguard Long-Term Corp Bond ETF',         'Bonds',         'ETF', False),
+    ('VGSH', 'Vanguard Short-Term Treasury ETF',         'Bonds',         'ETF', False),
+    ('VGIT', 'Vanguard Intermediate-Term Treasury ETF',  'Bonds',         'ETF', False),
+    ('VGLT', 'Vanguard Long-Term Treasury ETF',          'Bonds',         'ETF', False),
+    ('VTIP', 'Vanguard Short-Term Inflation-Protected',  'Bonds',         'ETF', False),
+    ('VMBS', 'Vanguard Mortgage-Backed Securities ETF',  'Bonds',         'ETF', False),
+    ('EDV',  'Vanguard Extended Duration Treasury ETF',  'Bonds',         'ETF', False),
+    # ── Schwab: Broad Market ────────────────────────────────────────────────
+    ('SCHB', 'Schwab U.S. Broad Market ETF',             'Index',         'ETF', False),
+    ('SCHX', 'Schwab U.S. Large-Cap ETF',                'Index',         'ETF', False),
+    ('SCHM', 'Schwab U.S. Mid-Cap ETF',                  'Index',         'ETF', False),
+    ('SCHA', 'Schwab U.S. Small-Cap ETF',                'Index',         'ETF', False),
+    # ── Schwab: Style ───────────────────────────────────────────────────────
+    ('SCHG', 'Schwab U.S. Large-Cap Growth ETF',         'Index',         'ETF', False),
+    ('SCHV', 'Schwab U.S. Large-Cap Value ETF',          'Index',         'ETF', False),
+    # ── Schwab: International ───────────────────────────────────────────────
+    ('SCHF', 'Schwab International Equity ETF',          'International', 'ETF', False),
+    ('SCHE', 'Schwab Emerging Markets Equity ETF',       'International', 'ETF', False),
+    ('SCHC', 'Schwab International Small-Cap ETF',       'International', 'ETF', False),
+    # ── Schwab: Dividend & Real Estate ──────────────────────────────────────
+    ('SCHD', 'Schwab U.S. Dividend Equity ETF',          'Dividend',      'ETF', False),
+    ('SCHH', 'Schwab U.S. REIT ETF',                     'Real Estate',   'ETF', False),
+    # ── Schwab: Fixed Income ────────────────────────────────────────────────
+    ('SCHZ', 'Schwab U.S. Aggregate Bond ETF',           'Bonds',         'ETF', False),
+    ('SCHP', 'Schwab U.S. TIPS ETF',                     'Bonds',         'ETF', False),
+    ('SCHO', 'Schwab Short-Term U.S. Treasury ETF',      'Bonds',         'ETF', False),
+    ('SCHR', 'Schwab Intermediate-Term Treasury ETF',    'Bonds',         'ETF', False),
+    ('SCHQ', 'Schwab Long-Term U.S. Treasury ETF',       'Bonds',         'ETF', False),
+    # ── SPDR: Index & Sector ────────────────────────────────────────────────
+    ('SPY',  'SPDR S&P 500 ETF',                         'Index',         'ETF', False),
+    ('IVV',  'iShares Core S&P 500 ETF',                 'Index',         'ETF', False),
+    ('DIA',  'SPDR Dow Jones Industrial Average ETF',    'Index',         'ETF', False),
+    ('MDY',  'SPDR S&P MidCap 400 ETF',                  'Index',         'ETF', False),
+    # ('SLY',  'SPDR S&P 600 Small Cap ETF',               'Index',         'ETF', False),
+    ('XLK',  'SPDR Technology Select Sector ETF',        'Technology',    'ETF', False),
+    ('XLF',  'SPDR Financial Select Sector ETF',         'Finance',       'ETF', False),
+    ('XLV',  'SPDR Health Care Select Sector ETF',       'Healthcare',    'ETF', False),
+    ('XLE',  'SPDR Energy Select Sector ETF',            'Energy',        'ETF', False),
+    ('XLY',  'SPDR Consumer Discretionary ETF',          'Consumer',      'ETF', False),
+    ('XLP',  'SPDR Consumer Staples Select Sector ETF',  'Consumer',      'ETF', False),
+    ('XLI',  'SPDR Industrial Select Sector ETF',        'Industrial',    'ETF', False),
+    ('XLU',  'SPDR Utilities Select Sector ETF',         'Utilities',     'ETF', False),
+    ('XLRE', 'SPDR Real Estate Select Sector ETF',       'Real Estate',   'ETF', False),
+    ('XLB',  'SPDR Materials Select Sector ETF',         'Materials',     'ETF', False),
+    ('XLC',  'SPDR Communication Services ETF',          'Communication', 'ETF', False),
+    ('GLD',  'SPDR Gold Shares',                         'Commodities',   'ETF', False),
+    ('GLDM', 'SPDR Gold MiniShares',                     'Commodities',   'ETF', False),
+    # ── iShares: Index & Sector ─────────────────────────────────────────────
+    ('IWM',  'iShares Russell 2000 ETF',                 'Index',         'ETF', False),
+    ('IWB',  'iShares Russell 1000 ETF',                 'Index',         'ETF', False),
+    ('IWV',  'iShares Russell 3000 ETF',                 'Index',         'ETF', False),
+    ('IJH',  'iShares Core S&P Mid-Cap ETF',             'Index',         'ETF', False),
+    ('IJR',  'iShares Core S&P Small-Cap ETF',           'Index',         'ETF', False),
+    ('AGG',  'iShares Core U.S. Aggregate Bond ETF',     'Bonds',         'ETF', False),
+    ('TLT',  'iShares 20+ Year Treasury Bond ETF',       'Bonds',         'ETF', False),
+    ('SHY',  'iShares 1-3 Year Treasury Bond ETF',       'Bonds',         'ETF', False),
+    ('IEF',  'iShares 7-10 Year Treasury Bond ETF',      'Bonds',         'ETF', False),
+    ('LQD',  'iShares Investment Grade Corporate Bond',  'Bonds',         'ETF', False),
+    ('HYG',  'iShares High Yield Corporate Bond ETF',    'Bonds',         'ETF', False),
+    ('TIP',  'iShares TIPS Bond ETF',                    'Bonds',         'ETF', False),
+    ('MBB',  'iShares MBS ETF',                          'Bonds',         'ETF', False),
+    ('EFA',  'iShares MSCI EAFE ETF',                    'International', 'ETF', False),
+    ('EEM',  'iShares MSCI Emerging Markets ETF',        'International', 'ETF', False),
+    ('IEFA', 'iShares Core MSCI EAFE ETF',               'International', 'ETF', False),
+    ('IEMG', 'iShares Core MSCI Emerging Markets ETF',   'International', 'ETF', False),
+    ('IAU',  'iShares Gold Trust',                       'Commodities',   'ETF', False),
+    ('SLV',  'iShares Silver Trust',                     'Commodities',   'ETF', False),
+    # ── Invesco ─────────────────────────────────────────────────────────────
+    ('QQQ',  'Invesco Nasdaq 100 ETF',                   'Index',         'ETF', False),
+    ('QQQM', 'Invesco Nasdaq 100 ETF (smaller shares)',  'Index',         'ETF', False),
+    ('RSP',  'Invesco S&P 500 Equal Weight ETF',         'Index',         'ETF', False),
+    ('QQEW', 'First Trust Nasdaq 100 Equal Weight ETF',  'Index',         'ETF', False),
+    # ── ARK / Thematic ──────────────────────────────────────────────────────
+    ('ARKK', 'ARK Innovation ETF',                       'Thematic',      'ETF', False),
+    ('ARKW', 'ARK Next Generation Internet ETF',         'Thematic',      'ETF', False),
+    ('ARKG', 'ARK Genomic Revolution ETF',               'Thematic',      'ETF', False),
+    ('ARKF', 'ARK Fintech Innovation ETF',               'Thematic',      'ETF', False),
+    ('ARKQ', 'ARK Autonomous Tech & Robotics ETF',       'Thematic',      'ETF', False),
+    ('BOTZ', 'Global X Robotics & AI ETF',               'Thematic',      'ETF', False),
+    ('ROBO', 'ROBO Global Robotics & Automation ETF',    'Thematic',      'ETF', False),
+    ('WCLD', 'WisdomTree Cloud Computing ETF',           'Thematic',      'ETF', False),
+    ('CLOU', 'Global X Cloud Computing ETF',             'Thematic',      'ETF', False),
+    ('CIBR', 'First Trust Cybersecurity ETF',            'Thematic',      'ETF', False),
+    ('BUG',  'Global X Cybersecurity ETF',               'Thematic',      'ETF', False),
+    ('ICLN', 'iShares Global Clean Energy ETF',          'Thematic',      'ETF', False),
+    ('QCLN', 'First Trust NASDAQ Clean Edge Green ETF',  'Thematic',      'ETF', False),
 ]
 
 # Cache for fetched stock data
@@ -337,10 +436,19 @@ def batch_fetch_performance(symbols: List[str], period: str) -> Dict[str, float]
     return results
 
 
-def batch_fetch_price_history(symbols: List[str], years: int = 5) -> Dict[str, Dict[str, float]]:
-    """
-    Fetch 5-year historical closing prices for multiple symbols at once.
-    Returns: {symbol: {date_str: closing_price}}
+def batch_fetch_price_history(symbols: List[str], years: int = 5,
+                              start_date: str = None) -> Dict[str, Dict[str, float]]:
+    """Fetch historical closing prices for multiple symbols at once.
+
+    Args:
+        symbols:    List of ticker symbols.
+        years:      How many years of history to fetch (used when start_date is None).
+        start_date: If provided, fetch only from this date (YYYY-MM-DD) to today.
+                    Use this for incremental updates on symbols that already have
+                    partial history cached.
+
+    Returns:
+        {symbol: {date_str: closing_price}}
     """
     logger = Logger.get_instance()
     results = {}
@@ -349,31 +457,41 @@ def batch_fetch_price_history(symbols: List[str], years: int = 5) -> Dict[str, D
         return results
 
     try:
-        # Download 5 years of data for all symbols at once with rate limiting
-        data = rate_limited_download(
-            symbols,
-            period=f'{years}y',
-            group_by='ticker',
-            progress=False,
-            threads=True
-        )
+        if start_date:
+            # Incremental: only the missing window
+            end_date = (datetime.now() + timedelta(days=1)).strftime('%Y-%m-%d')
+            data = rate_limited_download(
+                symbols,
+                start=start_date,
+                end=end_date,
+                group_by='ticker',
+                progress=False,
+                threads=True,
+            )
+        else:
+            # Full history
+            data = rate_limited_download(
+                symbols,
+                period=f'{years}y',
+                group_by='ticker',
+                progress=False,
+                threads=True,
+            )
 
         if data.empty:
             return results
 
-        # Handle single vs multiple symbols
+        # Handle single vs multiple symbols (yfinance returns different structures)
         if len(symbols) == 1:
             symbol = symbols[0]
             if 'Close' in data.columns:
                 prices = {}
                 for date, price in data['Close'].items():
                     if pd.notna(price):
-                        date_str = date.strftime('%Y-%m-%d')
-                        prices[date_str] = float(price)
+                        prices[date.strftime('%Y-%m-%d')] = float(price)
                 if prices:
                     results[symbol] = prices
         else:
-            # Multiple symbols - data is multi-indexed
             for symbol in symbols:
                 try:
                     if symbol in data.columns.get_level_values(0):
@@ -382,15 +500,14 @@ def batch_fetch_price_history(symbols: List[str], years: int = 5) -> Dict[str, D
                             prices = {}
                             for date, price in symbol_data['Close'].items():
                                 if pd.notna(price):
-                                    date_str = date.strftime('%Y-%m-%d')
-                                    prices[date_str] = float(price)
+                                    prices[date.strftime('%Y-%m-%d')] = float(price)
                             if prices:
                                 results[symbol] = prices
                 except Exception as e:
                     logger.error(f"Error processing {symbol} history: {e}")
-                    continue
 
-        logger.info(f"Batch fetched price history for {len(results)} symbols")
+        logger.info(f"Batch fetched price history for {len(results)} symbols"
+                    + (f" from {start_date}" if start_date else f" ({years}y)"))
 
     except Exception as e:
         logger.error(f"Error in batch price history fetch: {e}")
@@ -398,31 +515,100 @@ def batch_fetch_price_history(symbols: List[str], years: int = 5) -> Dict[str, D
     return results
 
 
-def fetch_russell1000_stocks() -> List[tuple]:
-    """Fetch Russell 1000 components - largest 1000 US stocks"""
+def _fetch_index_from_wikipedia(url: str, list_name: str) -> List[tuple]:
+    """Generic Wikipedia table parser used by S&P 400 and S&P 600 fetchers."""
+    cache = get_cache()
+    logger = Logger.get_instance()
+
+    cached = cache.get_stock_list(list_name)
+    if cached:
+        return cached
+
     try:
-        # Russell 1000 from Wikipedia
-        url = 'https://en.wikipedia.org/wiki/Russell_1000_Index'
-        tables = pd.read_html(url)
+        headers = {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/120 Safari/537.36"
+            )
+        }
+        response = requests.get(url, headers=headers, timeout=15)
+        response.raise_for_status()
+
+        from io import StringIO
+        tables = pd.read_html(StringIO(response.text))
+
+        if not tables:
+            stale = cache.get_stale_stock_list(list_name)
+            return stale or []
+
+        # Find the first table that contains a symbol/ticker column — different
+        # Wikipedia pages place the holdings table at different positions.
+        df = None
+        symbol_col = name_col = sector_col = None
+        for table in tables:
+            cols_lower = {str(c).lower(): c for c in table.columns}
+            sc = next((cols_lower[n] for n in ['symbol', 'ticker', 'stock symbol'] if n in cols_lower), None)
+            if sc:
+                df = table
+                symbol_col = sc
+                name_col   = next((cols_lower[n] for n in ['security', 'company', 'name'] if n in cols_lower), None)
+                sector_col = next((cols_lower[n] for n in ['gics sector', 'sector', 'industry'] if n in cols_lower), None)
+                break
+
+        if df is None:
+            stale = cache.get_stale_stock_list(list_name)
+            return stale or []
 
         stocks = []
-        for table in tables:
-            # Look for table with ticker/symbol column
-            cols = [c.lower() for c in table.columns]
-            if any('ticker' in c or 'symbol' in c for c in cols):
-                ticker_col = next((c for c in table.columns if 'ticker' in c.lower() or 'symbol' in c.lower()), None)
-                company_col = next((c for c in table.columns if 'company' in c.lower() or 'name' in c.lower()), None)
+        for _, row in df.iterrows():
+            try:
+                symbol = str(row[symbol_col]).replace('.', '-').strip()
+                if not symbol or len(symbol) > 6 or not symbol[0].isalpha():
+                    continue
+                name = str(row[name_col]) if name_col else symbol
+                gics_sector = str(row[sector_col]) if sector_col else 'Other'
+                sector = GICS_SECTOR_MAP.get(gics_sector, 'Other')
+                stocks.append((symbol, name, sector, 'Stock', False))
+            except Exception:
+                continue
 
-                if ticker_col:
-                    for _, row in table.iterrows():
-                        symbol = str(row[ticker_col]).replace('.', '-').strip()
-                        if symbol and len(symbol) <= 5 and symbol.isalpha():
-                            name = row[company_col] if company_col else symbol
-                            stocks.append((symbol, str(name), 'Other', 'Stock', False))
-        return stocks
+        if stocks:
+            cache.save_stock_list(list_name, stocks)
+            logger.info(f"Fetched {len(stocks)} stocks for {list_name}")
+            return stocks
+
+        stale = cache.get_stale_stock_list(list_name)
+        return stale or []
+
     except Exception as e:
-        Logger.get_instance().error(f"Error fetching Russell 1000: {e}")
-        return []
+        logger.error(f"Error fetching {list_name}: {e}")
+        stale = cache.get_stale_stock_list(list_name)
+        return stale or []
+
+
+def fetch_sp400_stocks() -> List[tuple]:
+    """Fetch S&P 400 Mid-Cap components from Wikipedia."""
+    return _fetch_index_from_wikipedia(
+        'https://en.wikipedia.org/wiki/List_of_S%26P_400_companies',
+        'sp400'
+    )
+
+
+def fetch_sp600_stocks() -> List[tuple]:
+    """Fetch S&P 600 Small-Cap components from Wikipedia."""
+    return _fetch_index_from_wikipedia(
+        'https://en.wikipedia.org/wiki/List_of_S%26P_600_companies',
+        'sp600'
+    )
+
+
+def fetch_russell1000_stocks() -> List[tuple]:
+    """Fetch Russell 1000 components — largest 1000 US stocks by market cap."""
+    return _fetch_index_from_wikipedia(
+        'https://en.wikipedia.org/wiki/Russell_1000_Index',
+        'russell1000'
+    )
 
 
 def fetch_additional_large_caps() -> List[tuple]:
@@ -535,7 +721,7 @@ def fetch_additional_large_caps() -> List[tuple]:
 
 
 def load_stock_data() -> List[tuple]:
-    """Load comprehensive stock data from multiple sources"""
+    """Load comprehensive stock data — S&P 1500 + Russell 1000 + ETFs."""
     global _stock_data_cache, _stock_data_loaded
 
     if _stock_data_loaded and _stock_data_cache:
@@ -544,34 +730,56 @@ def load_stock_data() -> List[tuple]:
     logger = Logger.get_instance()
     logger.info("Fetching stock data from online sources...")
 
-    all_stocks = {}  # Use dict to deduplicate by symbol
+    all_stocks = {}  # dict keyed by symbol for deduplication
 
-    # Fetch from multiple sources
+    # S&P 500 — large-cap anchor; keeps is_sp500=True flag
     sp500 = fetch_sp500_stocks()
-    logger.info(f"Fetched {len(sp500)} S&P 500 stocks")
+    logger.info(f"S&P 500: {len(sp500)} stocks")
     for stock in sp500:
         all_stocks[stock[0]] = stock
 
+    # Nasdaq 100 — fills in tech names/sectors where S&P uses generic 'Other'
     nasdaq100 = fetch_nasdaq100_stocks()
-    logger.info(f"Fetched {len(nasdaq100)} Nasdaq 100 stocks")
+    logger.info(f"Nasdaq 100: {len(nasdaq100)} stocks")
     for stock in nasdaq100:
         if stock[0] not in all_stocks:
             all_stocks[stock[0]] = stock
 
-    # Add additional large caps
+    # S&P 400 Mid-Cap
+    sp400 = fetch_sp400_stocks()
+    logger.info(f"S&P 400: {len(sp400)} stocks")
+    for stock in sp400:
+        if stock[0] not in all_stocks:
+            all_stocks[stock[0]] = stock
+
+    # S&P 600 Small-Cap
+    sp600 = fetch_sp600_stocks()
+    logger.info(f"S&P 600: {len(sp600)} stocks")
+    for stock in sp600:
+        if stock[0] not in all_stocks:
+            all_stocks[stock[0]] = stock
+
+    # Russell 1000 — catches large-caps not in S&P indices
+    russell1000 = fetch_russell1000_stocks()
+    logger.info(f"Russell 1000: {len(russell1000)} stocks")
+    for stock in russell1000:
+        if stock[0] not in all_stocks:
+            all_stocks[stock[0]] = stock
+
+    # Manually curated extras (notable stocks not covered above)
     additional = fetch_additional_large_caps()
     for stock in additional:
         if stock[0] not in all_stocks:
             all_stocks[stock[0]] = stock
 
-    # Add ETFs
+    # ETFs always win — overwrite any stock with the same symbol
     for etf in ETF_DATA:
         all_stocks[etf[0]] = etf
 
     _stock_data_cache = list(all_stocks.values())
     _stock_data_loaded = True
 
-    logger.info(f"Total stocks loaded: {len(_stock_data_cache)}")
+    logger.info(f"Total securities loaded: {len(_stock_data_cache)}")
     return _stock_data_cache
 
 
@@ -590,6 +798,40 @@ SECTORS = ['All', 'Technology', 'Healthcare', 'Finance', 'Consumer', 'Energy',
 
 # Asset types for filtering
 ASSET_TYPES = ['All', 'Stocks', 'ETFs', 'S&P 500']
+
+
+def _format_mcap(value) -> str:
+    """Format a raw market cap number into a compact string like '2.5T' or '850B'."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return '—'
+    if v <= 0:
+        return '—'
+    if v >= 1e12:
+        return f'{v/1e12:.1f}T'
+    if v >= 1e9:
+        return f'{v/1e9:.1f}B'
+    if v >= 1e6:
+        return f'{v/1e6:.0f}M'
+    return f'{v:,.0f}'
+
+
+def _parse_mcap_sort(text: str, missing) -> float:
+    """Parse a compact market cap string back to a float for sorting."""
+    t = text.strip()
+    if not t or t == '—':
+        return missing
+    try:
+        if t.endswith('T'):
+            return float(t[:-1]) * 1e12
+        if t.endswith('B'):
+            return float(t[:-1]) * 1e9
+        if t.endswith('M'):
+            return float(t[:-1]) * 1e6
+        return float(t.replace(',', ''))
+    except ValueError:
+        return missing
 
 
 class StockDiscoveryTab:
@@ -612,6 +854,7 @@ class StockDiscoveryTab:
         self.history_cache = {}
         self.performance_cache = {}  # {symbol: {period: change_pct}}
         self.price_history_cache = {}  # {symbol: DataFrame}
+        self._market_caps: Dict[str, float] = {}  # loaded once from disk at preload
 
         # Loading state
         self.is_loading = False
@@ -655,7 +898,7 @@ class StockDiscoveryTab:
         main_frame.pack(fill='both', expand=True)
 
         # Left panel - Stock list with filters
-        left_panel = ttk.Frame(main_frame, width=340)
+        left_panel = ttk.Frame(main_frame, width=430)
         left_panel.pack(side='left', fill='y', padx=(0, 10))
         left_panel.pack_propagate(False)
 
@@ -781,8 +1024,13 @@ class StockDiscoveryTab:
         self.list_frame = ttk.LabelFrame(parent, text="Stocks", padding=5)
         self.list_frame.pack(fill='both', expand=True)
 
+        # Count label shown above the treeview
+        self.count_label = ttk.Label(self.list_frame, text="", foreground='#888888',
+                                     font=get_scaled_font('Segoe UI', FontSizes.SMALL))
+        self.count_label.pack(anchor='w', pady=(0, 3))
+
         # Treeview with additional columns for performance view
-        columns = ('symbol', 'name', 'change')
+        columns = ('symbol', 'name', 'mcap', 'change')
         self.stock_list = ttk.Treeview(self.list_frame, columns=columns, show='headings', height=15)
 
         # Track sort state
@@ -791,11 +1039,13 @@ class StockDiscoveryTab:
 
         # Configure column headings with sort commands
         self.stock_list.heading('symbol', text='Symbol', command=lambda: self._sort_stock_list('symbol'))
-        self.stock_list.heading('name', text='Name', command=lambda: self._sort_stock_list('name'))
-        self.stock_list.heading('change', text='Change', command=lambda: self._sort_stock_list('change'))
-        self.stock_list.column('symbol', width=60, anchor='center')
-        self.stock_list.column('name', width=160, anchor='w')
-        self.stock_list.column('change', width=70, anchor='e')
+        self.stock_list.heading('name',   text='Name',   command=lambda: self._sort_stock_list('name'))
+        self.stock_list.heading('mcap',   text='Mkt Cap', command=lambda: self._sort_stock_list('mcap'))
+        self.stock_list.heading('change', text='Change',  command=lambda: self._sort_stock_list('change'))
+        self.stock_list.column('symbol', width=58,  anchor='center')
+        self.stock_list.column('name',   width=148, anchor='w')
+        self.stock_list.column('mcap',   width=68,  anchor='e')
+        self.stock_list.column('change', width=68,  anchor='e')
 
         # Configure tags for coloring
         self.stock_list.tag_configure('gain', foreground='#6bcf7f')
@@ -831,22 +1081,25 @@ class StockDiscoveryTab:
             items.append((item_id, values, tags))
 
         # Define sort key based on column
+        missing_lo = float('-inf') if not self._sort_reverse else float('inf')
+        missing_hi = float('inf')  if not self._sort_reverse else float('-inf')
+
         def get_sort_key(item):
             values = item[1]
             if column == 'symbol':
                 return values[0].lower()
             elif column == 'name':
                 return values[1].lower()
+            elif column == 'mcap':
+                return _parse_mcap_sort(values[2] if len(values) > 2 else '', missing_lo)
             elif column == 'change':
-                # Parse change value (e.g., "+12.5%" or "-3.2%")
-                change_str = values[2] if len(values) > 2 else ''
-                if not change_str or change_str == '':
-                    return float('-inf') if not self._sort_reverse else float('inf')
+                change_str = values[3] if len(values) > 3 else ''
+                if not change_str:
+                    return missing_lo
                 try:
-                    # Remove % and parse as float
                     return float(change_str.replace('%', '').replace('+', ''))
                 except ValueError:
-                    return float('-inf') if not self._sort_reverse else float('inf')
+                    return missing_lo
             return ''
 
         # Sort items
@@ -858,24 +1111,21 @@ class StockDiscoveryTab:
 
         # Update column heading to show sort direction
         sort_indicator = ' ▼' if self._sort_reverse else ' ▲'
-        for col in ('symbol', 'name', 'change'):
-            base_text = {'symbol': 'Symbol', 'name': 'Name', 'change': 'Change'}[col]
-            if col == column:
-                self.stock_list.heading(col, text=base_text + sort_indicator)
-            else:
-                self.stock_list.heading(col, text=base_text)
+        base_texts = {'symbol': 'Symbol', 'name': 'Name', 'mcap': 'Mkt Cap', 'change': 'Change'}
+        for col in base_texts:
+            text = base_texts[col] + (sort_indicator if col == column else '')
+            self.stock_list.heading(col, text=text)
 
     def _populate_stock_list(self, stocks=None, show_change=False):
         """Populate the stock list with optional performance data"""
-        # Clear existing items
         for item in self.stock_list.get_children():
             self.stock_list.delete(item)
 
         if stocks is None:
-            # Use filtered stock data
             stocks = self._get_filtered_stocks()
 
         period = self.period_var.get()
+        bulk = self._market_caps
 
         for stock_info in stocks:
             if len(stock_info) >= 5:
@@ -885,22 +1135,29 @@ class StockDiscoveryTab:
                 symbol, name = stock_info[0], stock_info[1]
                 change = None
 
+            mcap_str = _format_mcap(bulk.get(symbol, 0))
+
             if show_change and change is not None:
-                # Use provided change value (for performance sort)
                 change_str = f"{change:+.1f}%"
                 tag = 'gain' if change >= 0 else 'loss'
-                self.stock_list.insert('', 'end', iid=symbol, values=(symbol, name, change_str), tags=(tag,))
+                self.stock_list.insert('', 'end', iid=symbol,
+                                       values=(symbol, name, mcap_str, change_str), tags=(tag,))
             elif self.preload_complete and not show_change:
-                # Show change based on current chart period
                 cached_change = self._get_cached_performance(symbol, period)
                 if cached_change is not None:
                     change_str = f"{cached_change:+.1f}%"
                     tag = 'gain' if cached_change >= 0 else 'loss'
-                    self.stock_list.insert('', 'end', iid=symbol, values=(symbol, name, change_str), tags=(tag,))
+                    self.stock_list.insert('', 'end', iid=symbol,
+                                           values=(symbol, name, mcap_str, change_str), tags=(tag,))
                 else:
-                    self.stock_list.insert('', 'end', iid=symbol, values=(symbol, name, ''))
+                    self.stock_list.insert('', 'end', iid=symbol,
+                                           values=(symbol, name, mcap_str, ''))
             else:
-                self.stock_list.insert('', 'end', iid=symbol, values=(symbol, name, ''))
+                self.stock_list.insert('', 'end', iid=symbol,
+                                       values=(symbol, name, mcap_str, ''))
+
+        count = len(self.stock_list.get_children())
+        self.count_label.config(text=f"{count:,} securities")
 
     def _get_filtered_stocks(self):
         """Get stocks filtered by current settings"""
@@ -1197,83 +1454,142 @@ class StockDiscoveryTab:
             except Exception as e:
                 self.logger.error(f"after() failed: {e}")
 
+    def _load_market_caps_from_cache(self):
+        """Read all cached market caps into self._market_caps using a pandas DataFrame.
+
+        Done once at preload so every subsequent filter/search change is an O(1)
+        dict lookup instead of a full directory scan.
+        """
+        import json as _json
+        cache = get_cache()
+        fund_dir = cache._dirs.get('fundamentals', '')
+        if not os.path.exists(fund_dir):
+            return
+
+        rows = []
+        for symbol in os.listdir(fund_dir):
+            symbol_dir = os.path.join(fund_dir, symbol)
+            if not os.path.isdir(symbol_dir):
+                continue
+            try:
+                files = sorted(f for f in os.listdir(symbol_dir) if f.endswith('.json'))
+                if not files:
+                    continue
+                with open(os.path.join(symbol_dir, files[-1]), 'r', encoding='utf-8') as fh:
+                    data = _json.load(fh)
+                mcap = float(data.get('marketCap') or 0)
+                if mcap > 0:
+                    rows.append({'symbol': symbol, 'marketCap': mcap})
+            except Exception:
+                continue
+
+        if rows:
+            df = pd.DataFrame(rows).set_index('symbol')
+            self._market_caps = df['marketCap'].to_dict()
+            self.logger.info(f"Loaded {len(self._market_caps)} market caps from cache")
+
     def _preload_all_data(self):
-        """Preload performance and price history data using batch fetching"""
+        """Preload performance and price history data using batch fetching."""
         stock_data = get_stock_data()
         symbols = [s[0] for s in stock_data]
-
-        self._safe_after(self._populate_stock_list)
-        self._safe_after(lambda: self.loading_label.config(text="Loading performance data..."))
 
         periods = ['1d', '5d', '1mo', '3mo']
         cache = get_cache()
 
-        # Step 1: Batch fetch performance data for each period
+        # Always load market caps first so the list shows them immediately,
+        # regardless of whether a network fetch is needed.
+        self._load_market_caps_from_cache()
+        self._safe_after(self._populate_stock_list)
+
+        # Fast path: if every period's snapshot is complete for today, skip all
+        # network calls — performance and price history are already up to date.
+        if all(not cache.get_missing_symbols(symbols, p) for p in periods):
+            self.logger.info("Performance cache complete for today — no fetch needed")
+            self._safe_after(self._finish_preload)
+            return
+
+        self._safe_after(lambda: self.loading_label.config(text="Loading performance data..."))
+
+        # Step 1: Fetch missing performance data for each period
         for i, period in enumerate(periods):
             try:
                 self._safe_after(lambda p=period, idx=i: self.loading_label.config(
                     text=f"Fetching {p} performance... ({idx+1}/{len(periods)})"
                 ))
 
-                # Check which symbols need fetching (not in cache)
                 symbols_to_fetch = cache.get_missing_symbols(symbols, period)
 
                 if symbols_to_fetch:
-                    # Batch fetch performance data
                     batch_results = batch_fetch_performance(symbols_to_fetch, period)
-
-                    # Store results in cache
                     for symbol, change in batch_results.items():
                         self.performance_cache[f"{symbol}_{period}"] = change
                         cache.update_performance(symbol, period, change)
 
-                # Update progress (first 40% for performance data)
                 progress = ((i + 1) / len(periods)) * 40
                 self._safe_after(lambda p=progress: self._update_loading_progress(int(p), 100))
 
             except Exception as e:
                 self.logger.error(f"Error batch fetching {period} data: {e}")
 
-        # Step 2: Batch fetch 5-year price history
-        self._safe_after(lambda: self.loading_label.config(text="Fetching 5-year price history..."))
+        # Step 2: Incrementally update price history (only missing dates)
+        self._safe_after(lambda: self.loading_label.config(text="Checking price history cache..."))
 
         try:
-            # Check which symbols need price history
-            symbols_needing_history = cache.get_symbols_needing_price_history(symbols)
+            # Returns {symbol: last_date_str or None}
+            # None  → no history at all (need full 5-year fetch)
+            # date  → has history up to that date (incremental update needed)
+            needs_history = cache.get_symbols_needing_price_history(symbols)
 
-            if symbols_needing_history:
-                self.logger.info(f"Fetching price history for {len(symbols_needing_history)} symbols")
-
-                # Batch in chunks to avoid memory issues (100 symbols at a time)
-                chunk_size = 100
-                total_chunks = (len(symbols_needing_history) + chunk_size - 1) // chunk_size
-
-                for chunk_idx in range(total_chunks):
-                    start_idx = chunk_idx * chunk_size
-                    end_idx = min(start_idx + chunk_size, len(symbols_needing_history))
-                    chunk_symbols = symbols_needing_history[start_idx:end_idx]
-
-                    self._safe_after(lambda c=chunk_idx+1, t=total_chunks: self.loading_label.config(
-                        text=f"Fetching price history... (batch {c}/{t})"
-                    ))
-
-                    # Batch fetch this chunk
-                    history_results = batch_fetch_price_history(chunk_symbols)
-
-                    # Store in cache
-                    for symbol, prices in history_results.items():
-                        cache.update_price_history(symbol, prices)
-
-                    # Update progress (40-100% for price history)
-                    progress = 40 + ((chunk_idx + 1) / total_chunks) * 60
-                    self._safe_after(lambda p=progress: self._update_loading_progress(int(p), 100))
-
-            else:
+            if not needs_history:
                 self.logger.info("Price history cache is up to date")
                 self._safe_after(lambda: self._update_loading_progress(100, 100))
+            else:
+                new_symbols    = [s for s, d in needs_history.items() if d is None]
+                update_symbols = {s: d for s, d in needs_history.items() if d is not None}
+
+                # Total progress steps: one per new-symbol chunk + one incremental batch
+                chunk_size    = 100
+                new_chunks    = (len(new_symbols) + chunk_size - 1) // chunk_size if new_symbols else 0
+                total_steps   = new_chunks + (1 if update_symbols else 0)
+                steps_done    = [0]
+
+                def advance(label=""):
+                    steps_done[0] += 1
+                    pct = 40 + int((steps_done[0] / max(total_steps, 1)) * 60)
+                    self._safe_after(lambda p=pct: self._update_loading_progress(p, 100))
+                    if label:
+                        self._safe_after(lambda l=label: self.loading_label.config(text=l))
+
+                # Fetch full 5-year history for brand-new symbols
+                if new_symbols:
+                    self.logger.info(f"Fetching full 5-year history for {len(new_symbols)} new symbols")
+                    for chunk_idx in range(new_chunks):
+                        chunk = new_symbols[chunk_idx * chunk_size:(chunk_idx + 1) * chunk_size]
+                        self._safe_after(lambda c=chunk_idx+1, t=new_chunks: self.loading_label.config(
+                            text=f"Fetching full price history... (batch {c}/{t})"
+                        ))
+                        history_results = batch_fetch_price_history(chunk)
+                        for symbol, prices in history_results.items():
+                            cache.update_price_history(symbol, prices)
+                        advance()
+
+                # Incremental fetch for symbols that have partial history
+                if update_symbols:
+                    oldest_date = min(update_symbols.values())
+                    all_update = list(update_symbols.keys())
+                    self.logger.info(
+                        f"Incrementally updating {len(all_update)} symbols from {oldest_date}"
+                    )
+                    self._safe_after(lambda n=len(all_update), d=oldest_date: self.loading_label.config(
+                        text=f"Updating recent prices for {n} symbols (since {d})..."
+                    ))
+                    history_results = batch_fetch_price_history(all_update, start_date=oldest_date)
+                    for symbol, prices in history_results.items():
+                        cache.update_price_history(symbol, prices)
+                    advance()
 
         except Exception as e:
-            self.logger.error(f"Error batch fetching price history: {e}")
+            self.logger.error(f"Error updating price history: {e}")
 
         # Mark complete
         self._safe_after(self._finish_preload)
@@ -1390,29 +1706,30 @@ class StockDiscoveryTab:
         self.volume_label = ttk.Label(info_frame, text="-")
         self.volume_label.grid(row=2, column=5, padx=5, pady=3, sticky='w')
 
-        # Add to holdings button
-        btn_frame = ttk.Frame(details_frame)
-        btn_frame.pack(fill='x', pady=(10, 0))
+        # Row 1: Add to Holdings + period radio buttons
+        ctrl_row1 = ttk.Frame(details_frame)
+        ctrl_row1.pack(fill='x', pady=(10, 2))
 
-        self.add_btn = tb.Button(btn_frame, text="Add to Holdings", command=self._add_to_holdings,
+        self.add_btn = tb.Button(ctrl_row1, text="Add to Holdings", command=self._add_to_holdings,
                                  bootstyle="success", state='disabled')
         self.add_btn.pack(side='left')
 
-        # Period selector
-        ttk.Label(btn_frame, text="Chart Period:").pack(side='left', padx=(20, 5))
+        ttk.Label(ctrl_row1, text="Period:").pack(side='left', padx=(15, 5))
         periods = [("1M", "1mo"), ("3M", "3mo"), ("6M", "6mo"), ("1Y", "1y"), ("5Y", "5y")]
         for label, value in periods:
-            ttk.Radiobutton(btn_frame, text=label, variable=self.period_var, value=value,
-                           command=self._update_chart).pack(side='left', padx=3)
+            ttk.Radiobutton(ctrl_row1, text=label, variable=self.period_var, value=value,
+                           command=self._update_chart).pack(side='left', padx=2)
 
-        # Chart view toggle (line vs daily bars)
-        ttk.Separator(btn_frame, orient='vertical').pack(side='left', fill='y', padx=10)
-        ttk.Label(btn_frame, text="View:").pack(side='left', padx=(0, 5))
-        self.line_btn = tb.Button(btn_frame, text="Line", width=6,
+        # Row 2: Chart view toggle
+        ctrl_row2 = ttk.Frame(details_frame)
+        ctrl_row2.pack(fill='x', pady=(2, 0))
+
+        ttk.Label(ctrl_row2, text="View:").pack(side='left', padx=(0, 5))
+        self.line_btn = tb.Button(ctrl_row2, text="Line", width=6,
                                   command=lambda: self._set_chart_view('line'),
                                   bootstyle="info")
         self.line_btn.pack(side='left', padx=2)
-        self.bars_btn = tb.Button(btn_frame, text="Daily ±", width=7,
+        self.bars_btn = tb.Button(ctrl_row2, text="Daily ±", width=7,
                                   command=lambda: self._set_chart_view('bars'),
                                   bootstyle="info-outline")
         self.bars_btn.pack(side='left', padx=2)
@@ -1422,7 +1739,7 @@ class StockDiscoveryTab:
         chart_frame = ttk.LabelFrame(parent, text="Price History", padding=5)
         chart_frame.pack(fill='both', expand=True)
 
-        self.fig, self.ax = plt.subplots(figsize=(10, 5))
+        self.fig, self.ax = plt.subplots(figsize=(8, 5))
         self.fig.patch.set_facecolor("#1e1e1e")
         self.ax.set_facecolor("#1e1e1e")
 
@@ -1437,22 +1754,28 @@ class StockDiscoveryTab:
         search_term = self.search_var.get().upper()
         self.industry_view_mode = False
 
-        # Clear and repopulate
         for item in self.stock_list.get_children():
             self.stock_list.delete(item)
 
-        # Get change for current chart period
         period = self.period_var.get()
+        bulk = self._market_caps
 
         for symbol, name, sector, stype, is_sp500 in get_stock_data():
             if search_term in symbol or search_term in name.upper():
+                mcap_str = _format_mcap(bulk.get(symbol, 0))
                 change = self._get_cached_performance(symbol, period)
                 if change is not None:
                     change_str = f"{change:+.1f}%"
                     tag = 'gain' if change >= 0 else 'loss'
-                    self.stock_list.insert('', 'end', iid=symbol, values=(symbol, name, change_str), tags=(tag,))
+                    self.stock_list.insert('', 'end', iid=symbol,
+                                           values=(symbol, name, mcap_str, change_str), tags=(tag,))
                 else:
-                    self.stock_list.insert('', 'end', iid=symbol, values=(symbol, name, ''))
+                    self.stock_list.insert('', 'end', iid=symbol,
+                                           values=(symbol, name, mcap_str, ''))
+
+        count = len(self.stock_list.get_children())
+        label = f'{count:,} match{"es" if count != 1 else ""}' if search_term else f'{count:,} securities'
+        self.count_label.config(text=label)
 
     def _search_stock(self):
         """Search for a specific stock symbol"""
@@ -1471,64 +1794,102 @@ class StockDiscoveryTab:
             self._load_stock_details(symbol)
 
     def _load_stock_details(self, symbol: str):
-        """Load and display details for a stock"""
+        """Load and display details for a stock — cache-first, live update in background."""
         self.selected_symbol = symbol
 
-        try:
-            # Get stock info
-            if symbol in self.info_cache:
-                info = self.info_cache[symbol]
-            else:
-                ticker = rate_limited_ticker(symbol)
-                info = ticker.info
-                self.info_cache[symbol] = info
+        # Try in-memory cache, then disk cache (today-fresh first, then any date)
+        cache = get_cache()
+        info = self.info_cache.get(symbol) or cache.get_fundamentals(symbol) or cache.get_any_fundamentals(symbol)
 
-            # Update labels
+        if info:
+            self.info_cache[symbol] = info
+            self._apply_stock_info(symbol, info)
+            # Refresh live data quietly in background
+            threading.Thread(target=self._fetch_live_info, args=(symbol,), daemon=True).start()
+        else:
+            # No cache yet — show placeholders immediately, then fetch
             self.symbol_label.config(text=symbol)
-
-            current_price = info.get('currentPrice') or info.get('regularMarketPrice') or 0
-            self.price_label.config(text=f"${current_price:,.2f}")
-
-            # Store current price for interval change calculation
-            self._current_stock_price = current_price
-
-            # Update the change label based on selected period
-            self._update_change_display()
-
-            self.name_label.config(text=info.get('longName') or info.get('shortName') or symbol)
-
-            market_cap = info.get('marketCap') or 0
-            if market_cap >= 1e12:
-                mcap_str = f"${market_cap/1e12:.2f}T"
-            elif market_cap >= 1e9:
-                mcap_str = f"${market_cap/1e9:.2f}B"
-            elif market_cap >= 1e6:
-                mcap_str = f"${market_cap/1e6:.2f}M"
-            else:
-                mcap_str = f"${market_cap:,.0f}"
-            self.mcap_label.config(text=mcap_str)
-
-            self.high_label.config(text=f"${info.get('fiftyTwoWeekHigh', 0):,.2f}")
-            self.low_label.config(text=f"${info.get('fiftyTwoWeekLow', 0):,.2f}")
-
-            volume = info.get('volume') or info.get('regularMarketVolume') or 0
-            if volume >= 1e6:
-                vol_str = f"{volume/1e6:.2f}M"
-            elif volume >= 1e3:
-                vol_str = f"{volume/1e3:.1f}K"
-            else:
-                vol_str = f"{volume:,.0f}"
-            self.volume_label.config(text=vol_str)
-
-            # Enable add button
-            self.add_btn.config(state='normal')
-
-            # Update chart
+            self.name_label.config(text=symbol)
+            self.price_label.config(text="Loading...")
+            self.mcap_label.config(text="...")
+            self.high_label.config(text="...")
+            self.low_label.config(text="...")
+            self.volume_label.config(text="...")
+            self.change_label.config(text="-", foreground='gray')
+            self.add_btn.config(state='disabled')
             self._update_chart()
+            threading.Thread(target=self._fetch_live_info, args=(symbol,), daemon=True).start()
 
+    def _apply_stock_info(self, symbol: str, info: dict):
+        """Apply a stock info dict to the detail labels. Must be called from main thread."""
+        self.symbol_label.config(text=symbol)
+
+        current_price = info.get('currentPrice') or info.get('regularMarketPrice') or 0
+        self.price_label.config(text=f"${current_price:,.2f}" if current_price else "N/A")
+        self._current_stock_price = current_price
+        self._update_change_display()
+
+        self.name_label.config(text=info.get('longName') or info.get('shortName') or symbol)
+
+        market_cap = info.get('marketCap') or 0
+        if market_cap >= 1e12:
+            mcap_str = f"${market_cap/1e12:.2f}T"
+        elif market_cap >= 1e9:
+            mcap_str = f"${market_cap/1e9:.2f}B"
+        elif market_cap >= 1e6:
+            mcap_str = f"${market_cap/1e6:.2f}M"
+        else:
+            mcap_str = f"${market_cap:,.0f}" if market_cap else "N/A"
+        self.mcap_label.config(text=mcap_str)
+
+        self.high_label.config(text=f"${info.get('fiftyTwoWeekHigh', 0):,.2f}")
+        self.low_label.config(text=f"${info.get('fiftyTwoWeekLow', 0):,.2f}")
+
+        volume = info.get('volume') or info.get('regularMarketVolume') or 0
+        if volume >= 1e6:
+            vol_str = f"{volume/1e6:.2f}M"
+        elif volume >= 1e3:
+            vol_str = f"{volume/1e3:.1f}K"
+        else:
+            vol_str = f"{volume:,.0f}" if volume else "N/A"
+        self.volume_label.config(text=vol_str)
+
+        self.add_btn.config(state='normal')
+        self._update_chart()
+
+    def _fetch_live_info(self, symbol: str):
+        """Background thread: fetch fresh ticker.info and update UI if still selected."""
+        try:
+            ticker = rate_limited_ticker(symbol)
+            info = ticker.info
+            if not info:
+                return
+            # Save full info dict to in-memory and disk cache
+            self.info_cache[symbol] = info
+            cache = get_cache()
+            fund_data = {
+                'longName':         info.get('longName') or info.get('shortName', ''),
+                'marketCap':        info.get('marketCap', 0),
+                'volume':           info.get('volume') or info.get('regularMarketVolume', 0),
+                'currentPrice':     info.get('currentPrice') or info.get('regularMarketPrice') or 0,
+                'fiftyTwoWeekHigh': info.get('fiftyTwoWeekHigh', 0),
+                'fiftyTwoWeekLow':  info.get('fiftyTwoWeekLow', 0),
+                'pe_ratio':         info.get('trailingPE') or info.get('forwardPE'),
+                'pb_ratio':         info.get('priceToBook'),
+                'peg_ratio':        info.get('pegRatio'),
+                'dividend_yield':   info.get('dividendYield'),
+                'forward_pe':       info.get('forwardPE'),
+                'profit_margin':    info.get('profitMargins'),
+            }
+            cache.save_fundamentals(symbol, fund_data)
+            # Keep in-memory market cap dict current
+            if fund_data.get('marketCap'):
+                self._market_caps[symbol] = float(fund_data['marketCap'])
+            # Update UI only if this symbol is still selected
+            if self.selected_symbol == symbol:
+                self.frame.after(0, lambda s=symbol, i=info: self._apply_stock_info(s, i))
         except Exception as e:
-            self.logger.error(f"Error loading stock {symbol}: {e}")
-            show_error(self.frame, f"Could not load data for {symbol}")
+            self.logger.error(f"Error fetching live info for {symbol}: {e}")
 
     def _update_change_display(self):
         """Update the change label based on selected period interval"""

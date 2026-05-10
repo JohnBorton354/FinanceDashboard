@@ -244,6 +244,16 @@ def main():
     """Main function to start the finance dashboard application"""
     logger.info("Initializing main window...")
 
+    # Tell Windows this is its own app, not just python.exe — required for the
+    # taskbar to show our icon instead of the Python icon.
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            'FinanceDashboard.App.1'
+        )
+    except Exception:
+        pass
+
     root = tb.Window(themename="darkly")
     root.title("Finance Dashboard")
 
@@ -258,18 +268,30 @@ def main():
     y = (screen_height - window_height) // 2
     root.geometry(f"{window_width}x{window_height}+{x}+{y}")
 
-    # Set icon using resource path helper
+    # Set icon — must be called after geometry is applied so Windows picks it up
     try:
         icon_path = get_resource_path("dashImage.ico")
         if os.path.exists(icon_path):
-            root.iconbitmap(icon_path)
+            root.iconbitmap(default=icon_path)
             logger.debug(f"Icon loaded from: {icon_path}")
     except Exception as e:
         logger.warning(f"Could not load icon: {e}")
 
     # Set window properties
     root.resizable(True, True)
-    root.protocol("WM_DELETE_WINDOW", root.quit)
+
+    def _on_close():
+        import time, os
+        from stock_cache import signal_shutdown
+        signal_shutdown()
+        root.quit()
+        # Force-exit after 3 s in case non-daemon threads are still running
+        threading.Thread(
+            target=lambda: (time.sleep(3), os._exit(0)),
+            daemon=True
+        ).start()
+
+    root.protocol("WM_DELETE_WINDOW", _on_close)
 
     # Create launcher and start with loading screen
     launcher = AppLauncher(root)

@@ -11,14 +11,12 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import numpy as np
 import pandas as pd
 from typing import Callable, Dict, List, Tuple
-from concurrent.futures import ThreadPoolExecutor
 import threading
-import queue
 
 from Logger import Logger
 from utils import show_info, show_warning
 from stock_discovery_tab import get_stock_data, SECTORS, batch_fetch_performance
-from stock_cache import get_cache, rate_limited_ticker
+from stock_cache import get_cache, rate_limited_ticker, calculate_period_change, is_shutting_down
 from scaling import FontSizes, get_scaled_font
 
 
@@ -88,32 +86,30 @@ class StockSummaryTab:
         self._create_valuation_section(right_frame)
 
     def _create_controls(self, parent):
-        """Create control panel"""
-        control_frame = ttk.Frame(parent)
-        control_frame.pack(fill='x')
+        """Create control panel — two rows so controls fit on smaller screens."""
+        # Row 1: title + refresh + loading indicator
+        row1 = ttk.Frame(parent)
+        row1.pack(fill='x', pady=(0, 2))
 
-        # Title
-        ttk.Label(control_frame, text="S&P 500 Market Summary",
+        ttk.Label(row1, text="S&P 500 Market Summary",
                   font=get_scaled_font('Segoe UI', FontSizes.TITLE, 'bold')).pack(side='left')
 
-        # Period selector
-        period_frame = ttk.Frame(control_frame)
-        period_frame.pack(side='right')
-
-        ttk.Label(period_frame, text="Analysis Period:").pack(side='left', padx=(0, 5))
-        periods = [("2 Day", "2d"), ("1 Week", "5d"), ("1 Month", "1mo"), ("3 Months", "3mo"), ("1 Year", "1y")]
-        for label, value in periods:
-            ttk.Radiobutton(period_frame, text=label, variable=self.period_var,
-                           value=value, command=self._on_period_change).pack(side='left', padx=3)
-
-        # Refresh button
-        self.refresh_btn = tb.Button(period_frame, text="Refresh", command=self._start_analysis,
+        self.refresh_btn = tb.Button(row1, text="Refresh", command=self._start_analysis,
                                      bootstyle="info-outline")
-        self.refresh_btn.pack(side='left', padx=(15, 0))
+        self.refresh_btn.pack(side='right')
 
-        # Loading indicator
-        self.loading_label = ttk.Label(control_frame, text="", foreground='#ffd93d')
-        self.loading_label.pack(side='right', padx=10)
+        self.loading_label = ttk.Label(row1, text="", foreground='#ffd93d')
+        self.loading_label.pack(side='right', padx=(0, 10))
+
+        # Row 2: period radio buttons
+        row2 = ttk.Frame(parent)
+        row2.pack(fill='x')
+
+        ttk.Label(row2, text="Period:").pack(side='left', padx=(0, 5))
+        periods = [("2D", "2d"), ("1W", "5d"), ("1M", "1mo"), ("3M", "3mo"), ("1Y", "1y")]
+        for label, value in periods:
+            ttk.Radiobutton(row2, text=label, variable=self.period_var,
+                           value=value, command=self._on_period_change).pack(side='left', padx=3)
 
     def _create_sector_section(self, parent):
         """Create sector performance section"""
@@ -312,31 +308,14 @@ class StockSummaryTab:
         self._start_analysis()
 
     def _start_analysis(self):
-        """Start background analysis"""
+        """Start background analysis."""
         if self.is_loading:
             return
-
         self.is_loading = True
-        self.loading_label.config(text="Analyzing market data...")
+        self.loading_label.config(text="Loading market data...")
         self.refresh_btn.config(state='disabled')
-        # ✅ SAFE: read tkinter state here
         period = self.period_var.get()
-
-        # ✅ SAFE: UI update
-        self.loading_label.config(text="Fetching stock data...")
-
-        threading.Thread(target=self._analyze_market(period), daemon=True).start()
-
-    def _analyze_market(self, period):
-        """Entry point (must run on main thread)"""
-
-        # Start worker thread
-        import threading
-        threading.Thread(
-            target=self._analyze_market_worker,
-            args=(period,),
-            daemon=True
-        ).start()
+        threading.Thread(target=self._analyze_market_worker, args=(period,), daemon=True).start()
 
     def _safe_after(self, func):
         if self.frame:
@@ -346,197 +325,163 @@ class StockSummaryTab:
                 self.logger.error(f"after() failed: {e}")
 
     def _analyze_market_worker(self, period):
-        """Background thread - NO tkinter calls"""
-
-        stock_data = get_stock_data()
-        sp500_stocks = [s for s in stock_data if s[4] and s[3] == 'Stock']
-
-        # Group by sector
-        sector_stocks = {}
-        for symbol, name, sector, stype, is_sp500 in sp500_stocks:
-            sector_stocks.setdefault(sector, []).append((symbol, name))
-
-        all_symbols = [s[0] for s in sp500_stocks]
-        cache = get_cache()
-
-        # Step 1: Batch fetch performance data (efficient - single API call)
-        self._safe_after(lambda: self.loading_label.config(text="Fetching performance data..."))
-
-        symbols_needing_perf = cache.get_missing_symbols(all_symbols, period)
-        if symbols_needing_perf:
-            batch_perf = batch_fetch_performance(symbols_needing_perf, period)
-            for symbol, change in batch_perf.items():
-                cache.update_performance(symbol, period, change)
-
-        # Step 2: Fetch fundamentals only for stocks that need them (individual calls necessary)
-        self._safe_after(lambda: self.loading_label.config(text="Fetching fundamental data..."))
-
-        symbols_needing_fund = cache.get_stale_fundamentals(all_symbols)
-
-        # Shared state for queue processing
-        self._market_queue = queue.Queue()
-        self._market_completed = 0
-        self._market_total = len(all_symbols)
-
-        def fetch_fundamentals(symbol):
-            """Fetch fundamentals for a single symbol"""
-            try:
-                ticker = rate_limited_ticker(symbol)
-                info = ticker.info
-                fund_data = {
-                    'pe_ratio': info.get('trailingPE') or info.get('forwardPE'),
-                    'pb_ratio': info.get('priceToBook'),
-                    'peg_ratio': info.get('pegRatio'),
-                    'dividend_yield': info.get('dividendYield'),
-                    'forward_pe': info.get('forwardPE'),
-                    'profit_margin': info.get('profitMargins'),
-                    'fiftyTwoWeekHigh': info.get('fiftyTwoWeekHigh', 0),
-                    'fiftyTwoWeekLow': info.get('fiftyTwoWeekLow', 0),
-                    'currentPrice': info.get('currentPrice') or info.get('regularMarketPrice') or 0
-                }
-                cache.save_fundamentals(symbol, fund_data)
-                return fund_data
-            except Exception as e:
-                self.logger.error(f"Error fetching fundamentals for {symbol}: {e}")
-                return None
-
-        # Fetch missing fundamentals with limited concurrency
-        if symbols_needing_fund:
-            with ThreadPoolExecutor(max_workers=10) as executor:
-                executor.map(fetch_fundamentals, symbols_needing_fund)
-
-        # Step 3: Build results from cache
-        self._safe_after(lambda: self.loading_label.config(text="Processing data..."))
-
-        for symbol in all_symbols:
-            try:
-                change = cache.get_single_performance(symbol, period)
-                cached_fund = cache.get_fundamentals(symbol) or {}
-
-                pe_ratio = cached_fund.get('pe_ratio')
-                pb_ratio = cached_fund.get('pb_ratio')
-                peg_ratio = cached_fund.get('peg_ratio')
-                dividend_yield = cached_fund.get('dividend_yield')
-                forward_pe = cached_fund.get('forward_pe')
-                profit_margin = cached_fund.get('profit_margin')
-                high = cached_fund.get('fiftyTwoWeekHigh', 0)
-                low = cached_fund.get('fiftyTwoWeekLow', 0)
-                price = cached_fund.get('currentPrice', 0)
-
-                week_52_position = None
-                if high and low and price:
-                    r = high - low
-                    if r > 0:
-                        week_52_position = ((price - low) / r) * 100
-
-                self._market_queue.put({
-                    'symbol': symbol,
-                    'change': change,
-                    'pe_ratio': pe_ratio,
-                    'pb_ratio': pb_ratio,
-                    'peg_ratio': peg_ratio,
-                    'dividend_yield': dividend_yield,
-                    'forward_pe': forward_pe,
-                    'profit_margin': profit_margin,
-                    'week_52_position': week_52_position,
-                    'current_price': price,
-                    'error': None
-                })
-
-            except Exception as e:
-                self._market_queue.put({
-                    'symbol': symbol,
-                    'change': None,
-                    'error': e
-                })
-
-        # Hand control back to main thread for queue processing
-        self._safe_after(lambda: self._process_market_queue(sector_stocks, sp500_stocks))
-
-    def _process_market_queue(self, sector_stocks, sp500_stocks):
-        stock_changes = getattr(self, "_stock_changes", {})
-        stock_info = getattr(self, "_stock_info", {})
-
+        """Background thread: build full analysis from cache, fetch only what's missing."""
         try:
-            while not self._market_queue.empty():
-                result = self._market_queue.get()
+            stock_data = get_stock_data()
+            sp500_stocks = [s for s in stock_data if s[4] and s[3] == 'Stock']
 
-                if result['error']:
-                    self.logger.error(f"Error fetching data for {result['symbol']}: {result['error']}")
-                elif result['change'] is not None:
-                    symbol = result['symbol']
-                    stock_changes[symbol] = result['change']
-                    stock_info[symbol] = result
+            sector_stocks = {}
+            for symbol, name, sector, stype, is_sp500 in sp500_stocks:
+                sector_stocks.setdefault(sector, []).append((symbol, name))
 
-                self._market_completed += 1
+            all_symbols = [s[0] for s in sp500_stocks]
+            cache = get_cache()
 
-            # Save partial state
-            self._stock_changes = stock_changes
-            self._stock_info = stock_info
+            # -- Performance: batch fetch only missing symbols -----------------
+            self._safe_after(lambda: self.loading_label.config(text="Loading performance data..."))
+            symbols_needing_perf = cache.get_missing_symbols(all_symbols, period)
+            if symbols_needing_perf and not is_shutting_down():
+                batch_perf = batch_fetch_performance(symbols_needing_perf, period)
+                for symbol, change in batch_perf.items():
+                    cache.update_performance(symbol, period, change)
 
-            # Throttled UI update
-            self.loading_label.config(
-                text=f"Fetching... {self._market_completed}/{self._market_total}"
-            )
+            # -- Fundamentals: fetch only stale symbols ------------------------
+            self._safe_after(lambda: self.loading_label.config(text="Loading fundamental data..."))
+            symbols_needing_fund = cache.get_stale_fundamentals(all_symbols)
+            if symbols_needing_fund and not is_shutting_down():
+                self._fetch_missing_fundamentals(symbols_needing_fund, cache)
 
-            if self._market_completed < self._market_total:
-                self._safe_after(lambda: self._process_market_queue(sector_stocks, sp500_stocks))
+            if is_shutting_down():
                 return
 
-            # ✅ DONE FETCHING → now compute (still main thread, safe)
-            self._finalize_market_analysis(sector_stocks, sp500_stocks)
+            # -- Build results entirely from cache -----------------------------
+            self._safe_after(lambda: self.loading_label.config(text="Calculating metrics..."))
+            stock_changes = {}
+            stock_info = {}
+
+            for symbol in all_symbols:
+                # Performance: try explicit cache then compute from price history
+                change = cache.get_single_performance(symbol, period)
+                if change is None:
+                    prices = cache.get_price_history(symbol)
+                    if prices:
+                        change = calculate_period_change(prices, period)
+
+                cached_fund = cache.get_fundamentals(symbol) or {}
+                high  = cached_fund.get('fiftyTwoWeekHigh', 0)
+                low   = cached_fund.get('fiftyTwoWeekLow', 0)
+                price = cached_fund.get('currentPrice', 0)
+
+                week_52_pos = None
+                if high and low and price and (high - low) > 0:
+                    week_52_pos = ((price - low) / (high - low)) * 100
+
+                if change is not None:
+                    stock_changes[symbol] = change
+                    stock_info[symbol] = {
+                        'symbol': symbol,
+                        'change': change,
+                        'pe_ratio': cached_fund.get('pe_ratio'),
+                        'pb_ratio': cached_fund.get('pb_ratio'),
+                        'peg_ratio': cached_fund.get('peg_ratio'),
+                        'dividend_yield': cached_fund.get('dividend_yield'),
+                        'forward_pe': cached_fund.get('forward_pe'),
+                        'profit_margin': cached_fund.get('profit_margin'),
+                        'week_52_position': week_52_pos,
+                        'current_price': price,
+                    }
+
+            cache.flush_performance_cache(period)
+
+            self._safe_after(
+                lambda sc=stock_changes, si=stock_info:
+                self._finalize_market_analysis(sc, si, sector_stocks, sp500_stocks)
+            )
 
         except Exception as e:
-            self.logger.error(f"Queue processing error: {e}")
+            self.logger.error(f"Market analysis worker crashed: {e}", exc_info=True)
+            self._safe_after(self._analysis_failed)
 
-    def _finalize_market_analysis(self, sector_stocks, sp500_stocks):
-        self.loading_label.config(text="Calculating sector metrics...")
+    def _fetch_missing_fundamentals(self, symbols, cache):
+        """Fetch fundamentals sequentially with rate-limit-aware backoff."""
+        import time
+        from stock_cache import get_rate_limiter
+        limiter = get_rate_limiter()
 
-        stock_changes = self._stock_changes
-        stock_info = self._stock_info
+        for symbol in symbols:
+            if is_shutting_down():
+                return
 
+            # Retry up to 3 times with exponential backoff on rate-limit errors
+            for attempt in range(3):
+                try:
+                    ticker = rate_limited_ticker(symbol)
+                    info = ticker.info
+                    # info can return an empty/stub dict on soft rate limits
+                    if not info or len(info) < 5:
+                        raise ValueError("Empty or stub response — likely rate limited")
+                    fund_data = {
+                        'longName':         info.get('longName') or info.get('shortName', ''),
+                        'marketCap':        info.get('marketCap', 0),
+                        'volume':           info.get('volume') or info.get('regularMarketVolume', 0),
+                        'pe_ratio':         info.get('trailingPE') or info.get('forwardPE'),
+                        'pb_ratio':         info.get('priceToBook'),
+                        'peg_ratio':        info.get('pegRatio'),
+                        'dividend_yield':   info.get('dividendYield'),
+                        'forward_pe':       info.get('forwardPE'),
+                        'profit_margin':    info.get('profitMargins'),
+                        'fiftyTwoWeekHigh': info.get('fiftyTwoWeekHigh', 0),
+                        'fiftyTwoWeekLow':  info.get('fiftyTwoWeekLow', 0),
+                        'currentPrice':     info.get('currentPrice') or info.get('regularMarketPrice') or 0,
+                    }
+                    cache.save_fundamentals(symbol, fund_data)
+                    limiter.report_success()
+                    break
+                except Exception as e:
+                    err = str(e).lower()
+                    is_rate_limit = any(k in err for k in ('429', 'rate', 'too many', 'timeout', 'empty', 'stub'))
+                    limiter.report_error()
+                    if is_rate_limit and attempt < 2:
+                        backoff = 10 * (2 ** attempt)  # 10s, 20s
+                        self.logger.warning(f"Rate limited on {symbol}, backing off {backoff}s")
+                        time.sleep(backoff)
+                    else:
+                        self.logger.error(f"Failed to fetch fundamentals for {symbol}: {e}")
+                        break
+
+            time.sleep(1.5)
+
+    def _analysis_failed(self):
+        self.is_loading = False
+        self.loading_label.config(text="Analysis failed — try Refresh")
+        self.refresh_btn.config(state='normal')
+
+    def _finalize_market_analysis(self, stock_changes, stock_info, sector_stocks, sp500_stocks):
+        """Compute sector metrics and opportunities, then update the display."""
         sector_metrics = {}
-
         for sector, stocks in sector_stocks.items():
-            changes = []
-            best = (None, float('-inf'))
-            worst = (None, float('inf'))
-
-            for symbol, _ in stocks:
-                if symbol in stock_changes:
-                    c = stock_changes[symbol]
-                    changes.append(c)
-
-                    if c > best[1]:
-                        best = (symbol, c)
-                    if c < worst[1]:
-                        worst = (symbol, c)
-
-            if changes:
-                sector_metrics[sector] = {
-                    'avg_change': np.mean(changes),
-                    'num_stocks': len(changes),
-                    'best': best,
-                    'worst': worst,
-                    'std_dev': np.std(changes) if len(changes) > 1 else 0
-                }
+            sym_changes = [(s, stock_changes[s]) for s, _ in stocks if s in stock_changes]
+            if not sym_changes:
+                continue
+            changes = [c for _, c in sym_changes]
+            best  = max(sym_changes, key=lambda x: x[1])
+            worst = min(sym_changes, key=lambda x: x[1])
+            sector_metrics[sector] = {
+                'avg_change': np.mean(changes),
+                'num_stocks': len(changes),
+                'best':  (best[0],  best[1]),
+                'worst': (worst[0], worst[1]),
+                'std_dev': np.std(changes) if len(changes) > 1 else 0,
+            }
 
         self.sector_performance = sector_metrics
-
-        self.loading_label.config(text="Identifying opportunities...")
+        self.stock_metrics = stock_info
 
         undervalued, overvalued = self._find_opportunities(
             sp500_stocks, stock_changes, stock_info, sector_metrics
         )
-
         self.undervalued_stocks = undervalued[:15]
-        self.overvalued_stocks = overvalued[:15]
-        self.stock_metrics = stock_info
-
-        # Flush performance cache to disk
-        cache = get_cache()
-        cache.flush_performance_cache(self.period_var.get())
-
+        self.overvalued_stocks  = overvalued[:15]
         self.data_loaded = True
         self._update_display()
 
