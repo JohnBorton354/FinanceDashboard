@@ -1084,8 +1084,15 @@ class StockDiscoveryTab:
             items.append((item_id, values, tags))
 
         # Define sort key based on column
-        missing_lo = float('-inf') if not self._sort_reverse else float('inf')
-        missing_hi = float('inf')  if not self._sort_reverse else float('-inf')
+        def _is_missing(item):
+            values = item[1]
+            if column == 'mcap':
+                v = values[2] if len(values) > 2 else ''
+                return not v.strip() or v.strip() == '—'
+            elif column == 'change':
+                v = values[3] if len(values) > 3 else ''
+                return not v.strip()
+            return False
 
         def get_sort_key(item):
             values = item[1]
@@ -1094,19 +1101,20 @@ class StockDiscoveryTab:
             elif column == 'name':
                 return values[1].lower()
             elif column == 'mcap':
-                return _parse_mcap_sort(values[2] if len(values) > 2 else '', missing_lo)
+                return _parse_mcap_sort(values[2] if len(values) > 2 else '', 0)
             elif column == 'change':
                 change_str = values[3] if len(values) > 3 else ''
-                if not change_str:
-                    return missing_lo
                 try:
                     return float(change_str.replace('%', '').replace('+', ''))
-                except ValueError:
-                    return missing_lo
+                except (ValueError, AttributeError):
+                    return 0
             return ''
 
-        # Sort items
-        items.sort(key=get_sort_key, reverse=self._sort_reverse)
+        # Sort: valid items by key, missing items always at the bottom
+        valid_items = [item for item in items if not _is_missing(item)]
+        missing_items = [item for item in items if _is_missing(item)]
+        valid_items.sort(key=get_sort_key, reverse=self._sort_reverse)
+        items = valid_items + missing_items
 
         # Reorder items in treeview
         for index, (item_id, values, tags) in enumerate(items):
@@ -1187,6 +1195,7 @@ class StockDiscoveryTab:
 
     def _apply_filters(self):
         """Apply current filters to the stock list"""
+        self.logger.debug(f"Filters applied: type={self.type_var.get()}, sector={self.sector_var.get()}")
         self.performance_period = None
         self.performance_sort = None
         self.list_frame.config(text="Stocks")
@@ -1203,6 +1212,7 @@ class StockDiscoveryTab:
 
     def _show_performers(self, sort_type: str, period: str):
         """Show top or bottom performers for the given period"""
+        self.logger.debug(f"Performers: {sort_type} for period={period}, preload_complete={self.preload_complete}")
         self.performance_sort = sort_type
         self.performance_period = period
         self.industry_view_mode = False
@@ -1447,6 +1457,7 @@ class StockDiscoveryTab:
 
     def _start_preload(self):
         """Start background preloading of stock data"""
+        self.logger.info("Starting background preload")
         self._show_loading("Fetching stock list...")
         threading.Thread(target=self._preload_all_data, daemon=True).start()
 
@@ -1539,6 +1550,7 @@ class StockDiscoveryTab:
         """Preload performance and price history data using batch fetching."""
         stock_data = get_stock_data()
         symbols = [s[0] for s in stock_data]
+        self.logger.info(f"Preloading {len(symbols)} securities")
 
         periods = ['1d', '5d', '1mo', '3mo']
         cache = get_cache()
@@ -1576,10 +1588,14 @@ class StockDiscoveryTab:
                 symbols_to_fetch = cache.get_missing_symbols(symbols, period)
 
                 if symbols_to_fetch:
+                    self.logger.info(f"Fetching {period} performance for {len(symbols_to_fetch)} symbols")
                     batch_results = batch_fetch_performance(symbols_to_fetch, period)
+                    self.logger.info(f"{period} performance: got {len(batch_results)}/{len(symbols_to_fetch)} results")
                     for symbol, change in batch_results.items():
                         self.performance_cache[f"{symbol}_{period}"] = change
                         cache.update_performance(symbol, period, change)
+                else:
+                    self.logger.debug(f"{period} performance cache already complete")
 
                 progress = ((i + 1) / len(periods)) * 40
                 self._safe_after(lambda p=progress: self._update_loading_progress(int(p), 100))
@@ -1595,6 +1611,9 @@ class StockDiscoveryTab:
             # None  → no history at all (need full 5-year fetch)
             # date  → has history up to that date (incremental update needed)
             needs_history = cache.get_symbols_needing_price_history(symbols)
+            self.debug("")
+            for symbol in symbols:
+                self._load_stock_details(symbol)
 
             if not needs_history:
                 self.logger.info("Price history cache is up to date")
@@ -1629,23 +1648,61 @@ class StockDiscoveryTab:
                             cache.update_price_history(symbol, prices)
                         advance()
 
-                # Incremental fetch for symbols that have partial history
+                # Incremental fetch for symbols that have partial history.
+                # Split into tracked (in current holdings) vs untracked so that a
+                # stale browsed-but-not-held symbol cannot drag oldest_date far back.
                 if update_symbols:
-                    oldest_date = min(update_symbols.values())
-                    all_update = list(update_symbols.keys())
-                    self.logger.info(
-                        f"Incrementally updating {len(all_update)} symbols from {oldest_date}"
-                    )
-                    self._safe_after(lambda n=len(all_update), d=oldest_date: self.loading_label.config(
-                        text=f"Updating recent prices for {n} symbols (since {d})..."
-                    ))
-                    history_results = batch_fetch_price_history(all_update, start_date=oldest_date)
-                    for symbol, prices in history_results.items():
-                        cache.update_price_history(symbol, prices)
+                    try:
+                        held_df = self.data_manager.get_stock_holdings_df()
+                        held_set = set(held_df['symbol'].unique()) if not held_df.empty else set()
+                    except Exception:
+                        held_set = set(update_symbols.keys())
+
+                    tracked_update   = {s: d for s, d in update_symbols.items() if s in held_set}
+                    untracked_update = {s: d for s, d in update_symbols.items() if s not in held_set}
+
+                    if untracked_update:
+                        self.logger.info(
+                            f"Skipping {len(untracked_update)} untracked symbols from incremental "
+                            f"batch (oldest would have been {min(untracked_update.values())})"
+                        )
+
+                    # Fetch tracked holdings from their true oldest date
+                    if tracked_update:
+                        oldest_date = min(tracked_update.values())
+                        all_update  = list(tracked_update.keys())
+                        self.logger.info(
+                            f"Incrementally updating {len(all_update)} tracked symbols from {oldest_date}"
+                        )
+                        self._safe_after(lambda n=len(all_update), d=oldest_date: self.loading_label.config(
+                            text=f"Updating recent prices for {n} holdings (since {d})..."
+                        ))
+                        history_results = batch_fetch_price_history(all_update, start_date=oldest_date)
+                        for symbol, prices in history_results.items():
+                            cache.update_price_history(symbol, prices)
+
+                    # Fetch untracked symbols with a short window (last 30 days) so they
+                    # stay reasonably fresh without pulling years of unnecessary data.
+                    if untracked_update:
+                        short_start = (datetime.now() - timedelta(days=30)).strftime('%Y-%m-%d')
+                        all_untracked = list(untracked_update.keys())
+                        self.logger.info(
+                            f"Short-window update for {len(all_untracked)} untracked symbols from {short_start}"
+                        )
+                        history_results = batch_fetch_price_history(all_untracked, start_date=short_start)
+                        for symbol, prices in history_results.items():
+                            cache.update_price_history(symbol, prices)
+
                     advance()
 
-            for symbol in symbols:
-                self._load_stock_details(symbol)
+                self.logger.debug(f"Updating {len(update_symbols)} stocks")
+                for symbol in update_symbols:
+                    self._load_stock_details(symbol)
+                self.logger.debug(f"Adding {len(new_symbols)} new stocks")
+
+                for symbol in new_symbols:
+                    self._load_stock_details(symbol)
+
         except Exception as e:
             self.logger.error(f"Error updating price history: {e}")
 
@@ -1654,6 +1711,7 @@ class StockDiscoveryTab:
 
     def _finish_preload(self):
         """Finish preloading on main thread"""
+        self.logger.info(f"Preload complete — {len(self.performance_cache)} performance entries, {len(self._market_caps)} market caps, {len(self.info_cache)} fundamentals cached")
         self.preload_complete = True
         self._on_preload_complete()
         
@@ -1841,6 +1899,7 @@ class StockDiscoveryTab:
         if not symbol:
             return
 
+        self.logger.debug(f"Search: '{symbol}'")
         # Try to load the stock
         self._load_stock_details(symbol)
 
@@ -1849,6 +1908,7 @@ class StockDiscoveryTab:
         selection = self.stock_list.selection()
         if selection:
             symbol = selection[0]
+            self.logger.debug(f"Stock selected: {symbol}")
             self.selected_symbol = symbol
             self._load_stock_details(symbol)
             self._apply_stock_info(symbol, self.info_cache[symbol])
@@ -1858,18 +1918,22 @@ class StockDiscoveryTab:
         cache = get_cache()
 
         # Prefer in-memory cache (already complete), then today-fresh disk, then any date
+        in_memory = symbol in self.info_cache
         info = self.info_cache.get(symbol) or cache.get_fundamentals(symbol) or cache.get_any_fundamentals(symbol)
 
         if info:
+            has_full = bool(info.get('longName'))
+            source = 'memory' if in_memory else 'disk'
             self.info_cache[symbol] = info
 
             # Only fetch live if this stock doesn't have complete data yet.
             # 'longName' is written by the full ticker.info fetch; its absence
             # means the background preload hasn't reached this stock yet.
-            if not info.get('longName'):
+            if not has_full:
                 threading.Thread(target=self._fetch_live_info, args=(symbol,), daemon=True).start()
         else:
             # No cache at all — show placeholders and fetch immediately
+            self.logger.debug(f"Load details: {symbol} — no cache, fetching live")
             self.symbol_label.config(text=symbol)
             self.name_label.config(text=symbol)
             self.price_label.config(text="Loading...")
@@ -1921,10 +1985,12 @@ class StockDiscoveryTab:
 
     def _fetch_live_info(self, symbol: str):
         """Background thread: fetch fresh ticker.info and update UI if still selected."""
+        self.logger.debug(f"Fetching live info: {symbol}")
         try:
             ticker = rate_limited_ticker(symbol)
             info = ticker.info
             if not info:
+                self.logger.warning(f"Empty info returned for {symbol}")
                 return
             # Save full info dict to in-memory and disk cache
             self.info_cache[symbol] = info
@@ -1944,9 +2010,12 @@ class StockDiscoveryTab:
                 'profit_margin':    info.get('profitMargins'),
             }
             cache.save_fundamentals(symbol, fund_data)
+            price = fund_data.get('currentPrice', 0)
+            mcap_raw = fund_data.get('marketCap', 0)
+            self.logger.info(f"Live info fetched: {symbol} — price=${price}, mcap={_format_mcap(mcap_raw)}, name='{fund_data.get('longName', '')}'")
             # Keep in-memory market cap dict current and refresh that row in the list
-            if fund_data.get('marketCap'):
-                mcap = float(fund_data['marketCap'])
+            if mcap_raw:
+                mcap = float(mcap_raw)
                 self._market_caps[symbol] = mcap
                 mcap_str = _format_mcap(mcap)
                 self.frame.after(0, lambda s=symbol, m=mcap_str: self._update_list_row_mcap(s, m))
@@ -2030,10 +2099,12 @@ class StockDiscoveryTab:
 
         try:
             hist = None
+            data_source = None
 
             # Check memory cache first
             if cache_key in self.history_cache:
                 hist = self.history_cache[cache_key]
+                data_source = 'memory'
             else:
                 # Try to use file-cached price history
                 cache = get_cache()
@@ -2042,18 +2113,25 @@ class StockDiscoveryTab:
                 if cached_prices:
                     # Convert cached data to DataFrame
                     hist = self._convert_cached_prices_to_df(cached_prices, period)
+                    if hist is not None and not hist.empty:
+                        data_source = 'disk'
 
                 if hist is None or hist.empty:
                     # Fallback to yfinance with rate limiting
+                    self.logger.debug(f"Chart: {symbol} {period} — no cache, fetching from yfinance")
                     ticker = rate_limited_ticker(symbol)
                     hist = ticker.history(period=period)
+                    data_source = 'live'
 
                 if hist is not None and not hist.empty:
                     self.history_cache[cache_key] = hist
 
             if hist is None or hist.empty:
+                self.logger.warning(f"Chart: {symbol} {period} — no data available")
                 self._show_empty_chart("No historical data available")
                 return
+
+            self.logger.debug(f"Chart: {symbol} {period} — {data_source}, {len(hist)} bars")
 
             # Check which chart view to display
             if self.chart_view_var.get() == 'bars':
@@ -2350,6 +2428,7 @@ class StockDiscoveryTab:
     def _plot_industry_chart(self, sector: str, sector_stocks: List[tuple]):
         """Plot industry chart showing individual stocks and sector average using cached data"""
         period = self.period_var.get()
+        self.logger.debug(f"Industry chart: sector={sector}, {len(sector_stocks)} stocks, period={period}")
 
         self.ax.clear()
         self.ax.set_facecolor("#1e1e1e")
@@ -2387,8 +2466,10 @@ class StockDiscoveryTab:
                 self.logger.error(f"Error fetching {symbol} for industry chart: {e}")
 
         if not all_histories:
+            self.logger.warning(f"Industry chart: no data available for {sector}")
             self._show_empty_chart(f"No data available for {sector} sector")
             return
+        self.logger.debug(f"Industry chart: plotting {len(all_histories)} stocks for {sector}")
 
         # Convert to sorted list
         common_dates = sorted(list(common_dates))
@@ -2519,6 +2600,7 @@ class StockDiscoveryTab:
                 show_warning(dialog, "Shares must be greater than 0.")
                 return
 
+            self.logger.info(f"Adding from discovery: {shares}x {symbol} @ ${price:.2f} on {date_entry.entry.get()}")
             result = self.data_manager.add_stock_holding(
                 symbol=symbol,
                 shares=shares,
@@ -2527,10 +2609,12 @@ class StockDiscoveryTab:
             )
 
             if result:
+                self.logger.info(f"Holding added: {shares}x {symbol}")
                 dialog.destroy()
                 self.refresh_callback()
                 show_info(self.frame, f"Added {shares} shares of {symbol} to holdings.")
             else:
+                self.logger.error(f"Failed to add holding: {shares}x {symbol}")
                 show_error(dialog, "Failed to add holding.")
 
         tb.Button(btn_frame, text="Add", command=add_holding, bootstyle="success").pack(side='left', padx=10)

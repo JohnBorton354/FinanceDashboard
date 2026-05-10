@@ -122,7 +122,7 @@ class AppLauncher:
             # Step 6: Complete - don't do heavy refresh here
             # Let dashboard load data lazily when user views tabs
             self._update_progress(100, "Ready!")
-            time.sleep(2)
+            time.sleep(5)
             self._init_complete = True
 
         except Exception as e:

@@ -241,8 +241,9 @@ class FinanceDashboard:
 
     def _create_layout(self):
         """Create the main layout with sidebar and content area"""
-        # Get scaled dimensions
-        sidebar_width = get_scaled_dimension(Dimensions.SIDEBAR_WIDTH)
+        # Get scaled dimensions — sidebar has a floor of 190px so "Finance Dashboard"
+        # label is never clipped on small/lower-DPI screens
+        sidebar_width = max(190, get_scaled_dimension(Dimensions.SIDEBAR_WIDTH))
         frame_padding = get_scaled_dimension(Dimensions.FRAME_PADDING)
         btn_width = max(14, int(16 * ScalingManager.get_scale_factor()))
 
@@ -258,7 +259,8 @@ class FinanceDashboard:
         # Sidebar header
         header_label = ttk.Label(self.sidebar, text="Finance Dashboard",
                                 font=get_scaled_font("Segoe UI", FontSizes.XLARGE, "bold"),
-                                foreground="#a8dadc")
+                                foreground="#a8dadc", wraplength=sidebar_width - 10,
+                                justify='center')
         header_label.pack(pady=(frame_padding, frame_padding * 2))
 
         # Section buttons

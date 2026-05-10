@@ -1087,15 +1087,15 @@ class HomeTab:
             shares = row['shares']
             purchase_price = row.get('purchase_price', 0)
 
-            # Get current price (cached)
-            if symbol not in price_cache:
-                try:
-                    ticker = rate_limited_ticker(symbol)
-                    info = ticker.info
-                    price = info.get('currentPrice') or info.get('regularMarketPrice') or purchase_price
-                    price_cache[symbol] = price
-                except Exception:
-                    price_cache[symbol] = purchase_price
+            # # Get current price (cached)
+            # if symbol not in price_cache:
+            #     try:
+            #         ticker = rate_limited_ticker(symbol)
+            #         info = ticker.info
+            #         price = info.get('currentPrice') or info.get('regularMarketPrice') or purchase_price
+            #         price_cache[symbol] = price
+            #     except Exception:
+            #         price_cache[symbol] = purchase_price
 
             current_price = price_cache.get(symbol, purchase_price)
             total_value += shares * current_price
@@ -1747,15 +1747,15 @@ class HomeTab:
         symbols = all_holdings['symbol'].unique().tolist()
         price_history = {}
 
-        for symbol in symbols:
-            try:
-                ticker = rate_limited_ticker(symbol)
-                # Fetch max history to cover all date ranges
-                hist = ticker.history(period="5y")
-                if not hist.empty:
-                    price_history[symbol] = hist['Close'].to_dict()
-            except Exception as e:
-                self.logger.error(f"Error fetching history for {symbol}: {e}")
+        # for symbol in symbols:
+        #     try:
+        #         ticker = rate_limited_ticker(symbol)
+        #         # Fetch max history to cover all date ranges
+        #         hist = ticker.history(period="5y")
+        #         if not hist.empty:
+        #             price_history[symbol] = hist['Close'].to_dict()
+        #     except Exception as e:
+        #         self.logger.error(f"Error fetching history for {symbol}: {e}")
 
         if not price_history:
             self.chart_dates = []

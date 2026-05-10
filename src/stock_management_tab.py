@@ -219,8 +219,10 @@ class StockManagementTab:
 
     def _select_portfolio(self, portfolio_id):
         """Select a portfolio to filter holdings"""
+        self.logger.debug(f"Portfolio selected: id={portfolio_id}")
         self.selected_portfolio_id = portfolio_id
         self._update_portfolio_cards()
+        self._update_portfolio_combo()
         self._update_holdings_table()
 
     def _create_portfolio_dialog(self):
@@ -450,6 +452,14 @@ class StockManagementTab:
         self._portfolio_map = {p['name']: p['id'] for p in portfolios}
         self._portfolio_map["(None)"] = None
 
+        # Default add-form portfolio to the currently selected portfolio
+        if self.selected_portfolio_id and self.selected_portfolio_id != -1:
+            for p in portfolios:
+                if p['id'] == self.selected_portfolio_id:
+                    self.portfolio_var.set(p['name'])
+                    return
+        self.portfolio_var.set("(None)")
+
     def _create_holdings_table(self, parent):
         """Create table showing all holdings"""
         self.table_frame = ttk.LabelFrame(parent, text="Your Stock Holdings", padding=10)
@@ -614,8 +624,10 @@ class StockManagementTab:
                 return
         except ValueError:
             return
+        self.logger.debug(f"Date changed in add form: {symbol} on {date_str} — looking up historical price")
         price = self._lookup_historical_price(symbol, date_str)
         if price:
+            self.logger.debug(f"Historical price for {symbol} on {date_str}: ${price:.2f}")
             self.price_var.set(f"{price:.2f}")
 
     def _lookup_price(self):
@@ -626,12 +638,14 @@ class StockManagementTab:
             return
 
         date_str = self.date_entry.entry.get().strip()
+        self.logger.debug(f"Lookup price: {symbol}, date={date_str or '(none)'}")
         try:
             if date_str:
                 target = datetime.strptime(date_str, '%Y-%m-%d').date()
                 if target < datetime.today().date():
                     price = self._lookup_historical_price(symbol, date_str)
                     if price:
+                        self.logger.info(f"Historical price lookup: {symbol} on {date_str} = ${price:.2f}")
                         self.price_var.set(f"{price:.2f}")
                         show_info(self.frame, f"{symbol} on {date_str}: ${price:.2f} (historical)")
                         return
@@ -643,9 +657,11 @@ class StockManagementTab:
             info = ticker.info
             current_price = info.get('currentPrice') or info.get('regularMarketPrice')
             if current_price:
+                self.logger.info(f"Current price lookup: {symbol} = ${current_price:.2f}")
                 self.price_var.set(f"{current_price:.2f}")
                 show_info(self.frame, f"{symbol}: ${current_price:.2f}")
             else:
+                self.logger.warning(f"No price returned for {symbol}")
                 show_warning(self.frame, f"Could not find price for {symbol}")
         except Exception as e:
             self.logger.error(f"Error looking up price for {symbol}: {e}")
@@ -686,6 +702,8 @@ class StockManagementTab:
         portfolio_name = self.portfolio_var.get()
         portfolio_id = self._portfolio_map.get(portfolio_name) if hasattr(self, '_portfolio_map') else None
 
+        self.logger.info(f"Adding holding: {shares}x {symbol} @ ${purchase_price:.2f} on {purchase_date}, portfolio_id={portfolio_id}")
+
         # Add to database
         result = self.data_manager.add_stock_holding(
             symbol=symbol,
@@ -697,6 +715,7 @@ class StockManagementTab:
         )
 
         if result:
+            self.logger.info(f"Holding added successfully: {shares}x {symbol}")
             # Clear form
             self.symbol_var.set("")
             self.shares_var.set("")
@@ -708,6 +727,7 @@ class StockManagementTab:
             self.refresh_callback()
             show_info(self.frame, f"Added {shares} shares of {symbol}.")
         else:
+            self.logger.error(f"Failed to add holding: {shares}x {symbol}")
             show_error(self.frame, "Failed to add stock holding.")
 
     def _edit_selected(self):

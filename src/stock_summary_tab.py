@@ -124,6 +124,9 @@ class StockSummaryTab:
         self.sector_canvas = FigureCanvasTkAgg(self.sector_fig, chart_frame)
         self.sector_canvas.get_tk_widget().pack(fill='both', expand=True)
 
+    def _create_valuation_section(self, parent):
+        """Create valuation analysis section"""
+
         # Sector metrics table
         metrics_frame = ttk.LabelFrame(parent, text="Sector Metrics", padding=5)
         metrics_frame.pack(fill='x', pady=(10, 0))
@@ -152,8 +155,6 @@ class StockSummaryTab:
         self.sector_tree.pack(side='left', fill='both', expand=True)
         scrollbar.pack(side='right', fill='y')
 
-    def _create_valuation_section(self, parent):
-        """Create valuation analysis section"""
         # Undervalued stocks
         undervalued_frame = ttk.LabelFrame(parent, text="Potentially Undervalued Stocks", padding=5)
         undervalued_frame.pack(fill='both', expand=True)

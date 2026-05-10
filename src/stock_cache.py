@@ -702,15 +702,37 @@ def get_rate_limiter() -> YFinanceRateLimiter:
     return YFinanceRateLimiter.get_instance()
 
 
+# ── yfinance query counter ────────────────────────────────────────────────────
+_yf_query_count = 0
+_yf_query_lock = threading.Lock()
+
+
+def _increment_query_count(label: str) -> int:
+    """Increment the global yfinance query counter and log the new total."""
+    global _yf_query_count
+    with _yf_query_lock:
+        _yf_query_count += 1
+        count = _yf_query_count
+    Logger.get_instance().info(f"[yfinance] query #{count} — {label}")
+    return count
+
+
+def get_yfinance_query_count() -> int:
+    """Return the current total number of yfinance API calls made this session."""
+    return _yf_query_count
+
+
 def rate_limited_ticker(symbol: str):
     import yfinance as yf
     get_rate_limiter().wait()
+    _increment_query_count(f"Ticker({symbol})")
     return yf.Ticker(symbol)
 
 
 def rate_limited_download(*args, **kwargs):
     import yfinance as yf
     get_rate_limiter().wait_for_batch()
+    _increment_query_count(f"download({args[0] if args else '?'})")
     # threads=False avoids yfinance spawning non-daemon threads that delay app shutdown
     kwargs.setdefault('threads', False)
     return yf.download(*args, **kwargs)

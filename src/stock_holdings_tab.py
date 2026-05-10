@@ -9,10 +9,11 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import numpy as np
 import pandas as pd
+import threading
 from datetime import datetime, timedelta
 from typing import Callable
 from Logger import Logger
-from stock_cache import rate_limited_ticker
+from stock_cache import rate_limited_ticker, get_cache
 from scaling import FontSizes, get_scaled_font, scaled_figsize
 
 
@@ -31,12 +32,16 @@ class StockHoldingsTab:
         self.frame = ttk.Frame(notebook)
         self.notebook.add(self.frame, text="Holdings")
 
-        # Price cache
+        # Price cache (populated from disk then live API in background)
         self.price_cache = {}
         self.history_cache = {}
 
         # History period derived from holding dates; updated before each chart render
         self.history_period = "2y"
+
+        # Background fetch generation counter — incremented on each update_display()
+        # so stale background threads know to abort
+        self._fetch_gen = 0
 
         # Portfolio selection
         self.selected_portfolio_id = None  # None means "All Holdings"
@@ -107,6 +112,15 @@ class StockHoldingsTab:
                                     font=get_scaled_font('Segoe UI', FontSizes.HEADER, 'bold'), foreground='#87ceeb')
         self.cash_label.pack()
 
+        # Loading progress bar (hidden until a background fetch is running)
+        self._progress_frame = ttk.Frame(summary_frame)
+        self._progress_bar = ttk.Progressbar(self._progress_frame, mode='determinate')
+        self._progress_bar.pack(side='left', fill='x', expand=True, padx=(0, 8))
+        self._progress_label = ttk.Label(
+            self._progress_frame, text='',
+            font=get_scaled_font('Segoe UI', FontSizes.SMALL), foreground='#87ceeb')
+        self._progress_label.pack(side='left')
+
     def _create_charts_section(self, parent):
         """Create charts area"""
         # Paned window for charts
@@ -115,9 +129,9 @@ class StockHoldingsTab:
 
         # Left - Portfolio pie chart
         pie_frame = ttk.LabelFrame(paned, text="Portfolio Allocation", padding=5)
-        paned.add(pie_frame, weight=1)
+        paned.add(pie_frame, weight=2)
 
-        self.pie_fig, self.pie_ax = plt.subplots(figsize=scaled_figsize(5, 4))
+        self.pie_fig, self.pie_ax = plt.subplots(figsize=scaled_figsize(3.5, 3.5))
         self.pie_fig.patch.set_facecolor("#1e1e1e")
         self.pie_ax.set_facecolor("#1e1e1e")
         self.pie_canvas = FigureCanvasTkAgg(self.pie_fig, pie_frame)
@@ -125,7 +139,7 @@ class StockHoldingsTab:
 
         # Right - Portfolio trend chart
         trend_frame = ttk.LabelFrame(paned, text="Portfolio Value Trend", padding=5)
-        paned.add(trend_frame, weight=2)
+        paned.add(trend_frame, weight=3)
 
         self.trend_fig, self.trend_ax = plt.subplots(figsize=scaled_figsize(8, 4))
         self.trend_fig.patch.set_facecolor("#1e1e1e")
@@ -147,6 +161,7 @@ class StockHoldingsTab:
                 if p['name'] == selection:
                     self.selected_portfolio_id = p['id']
                     break
+        self.logger.debug(f"Portfolio selected: '{selection}' (id={self.selected_portfolio_id})")
         self.update_display()
 
     def _update_portfolio_combo(self):
@@ -161,20 +176,19 @@ class StockHoldingsTab:
             self.portfolio_var.set("All Holdings")
             self.selected_portfolio_id = None
 
-    def _get_current_price(self, symbol: str) -> float:
-        """Get current price for a symbol"""
-        if symbol in self.price_cache:
-            return self.price_cache[symbol]
+    def _show_progress(self, current: int, total: int, msg: str):
+        """Show/update the loading progress bar (main thread only)."""
+        self._progress_frame.pack(fill='x', pady=(4, 0))
+        self._progress_bar.config(maximum=max(total, 1), value=current)
+        self._progress_label.config(text=msg)
 
-        try:
-            ticker = rate_limited_ticker(symbol)
-            info = ticker.info
-            price = info.get('currentPrice') or info.get('regularMarketPrice') or 0
-            self.price_cache[symbol] = price
-            return price
-        except Exception as e:
-            self.logger.error(f"Error getting price for {symbol}: {e}")
-            return 0
+    def _hide_progress(self):
+        """Hide the loading progress bar (main thread only)."""
+        self._progress_frame.pack_forget()
+
+    def _get_current_price(self, symbol: str) -> float:
+        """Return price from memory cache only. Live fetching happens in background."""
+        return self.price_cache.get(symbol, 0)
 
     def _compute_history_period(self, holdings_df) -> str:
         """Choose a yfinance period string that reaches back to the earliest purchase date"""
@@ -196,19 +210,133 @@ class StockHoldingsTab:
             return "2y"
 
     def _get_price_history(self, symbol: str) -> pd.DataFrame:
-        """Get historical prices for a symbol"""
-        cache_key = f"{symbol}_{self.history_period}"
-        if cache_key in self.history_cache:
-            return self.history_cache[cache_key]
+        """Return history from memory cache only. Live fetching happens in background."""
+        return self.history_cache.get(f"{symbol}_{self.history_period}", pd.DataFrame())
 
-        try:
-            ticker = rate_limited_ticker(symbol)
-            hist = ticker.history(period=self.history_period)
-            self.history_cache[cache_key] = hist
-            return hist
-        except Exception as e:
-            self.logger.error(f"Error getting history for {symbol}: {e}")
-            return pd.DataFrame()
+    def _prefetch_from_disk(self, symbols: list):
+        """Pre-populate memory caches from disk without any API calls."""
+        self.logger.debug(f"Disk prefetch: {len(symbols)} symbols, period={self.history_period}")
+        cache = get_cache()
+        prices_loaded = 0
+        histories_loaded = 0
+        for symbol in symbols:
+            if symbol not in self.price_cache:
+                data = cache.get_any_fundamentals(symbol)
+                if data:
+                    price = data.get('currentPrice') or data.get('regularMarketPrice') or 0
+                    if price:
+                        self.price_cache[symbol] = float(price)
+                        prices_loaded += 1
+
+            cache_key = f"{symbol}_{self.history_period}"
+            if cache_key not in self.history_cache:
+                prices = cache.get_price_history(symbol)
+                if prices:
+                    try:
+                        df = pd.DataFrame(
+                            list(prices.values()),
+                            index=pd.to_datetime(list(prices.keys())),
+                            columns=['Close']
+                        )
+                        self.history_cache[cache_key] = df.sort_index()
+                        histories_loaded += 1
+                    except Exception:
+                        pass
+        self.logger.info(f"Disk prefetch complete: {prices_loaded}/{len(symbols)} prices, {histories_loaded}/{len(symbols)} histories")
+
+    def _get_holdings_df(self):
+        """Return holdings DataFrame for the currently selected portfolio."""
+        if self.selected_portfolio_id is None:
+            return self.data_manager.get_stock_holdings_df()
+        elif self.selected_portfolio_id == -1:
+            return self.data_manager.get_portfolio_holdings(None)
+        return self.data_manager.get_portfolio_holdings(self.selected_portfolio_id)
+
+    def _fetch_live_data_bg(self, holdings_df, symbols: list, gen: int):
+        """Background thread: fetch live prices then history, driving the progress bar."""
+        self.logger.info(f"Background fetch started: gen={gen}, {len(symbols)} symbols, period={self.history_period}")
+        total_steps = len(symbols) * 2
+        rate_limited = False
+
+        # ── Phase 1: current prices ──────────────────────────────────────────
+        for i, symbol in enumerate(symbols):
+            if gen != self._fetch_gen:
+                return
+
+            if not rate_limited:
+                try:
+                    ticker = rate_limited_ticker(symbol)
+                    info = ticker.info
+                    price = info.get('currentPrice') or info.get('regularMarketPrice') or 0
+                    if price:
+                        self.price_cache[symbol] = float(price)
+                except Exception as e:
+                    err = str(e) + repr(e)
+                    if '429' in err or 'too many' in err.lower():
+                        rate_limited = True
+                        self.logger.warning(f"Rate limited on {symbol} (prices), using cache")
+                    else:
+                        self.logger.error(f"Price fetch error {symbol}: {e}")
+
+            step = i + 1
+            suffix = " [rate limited — using cache]" if rate_limited else ""
+            msg = f"Prices {step}/{len(symbols)}{suffix}"
+            self.frame.after(0, lambda s=step, m=msg:
+                self._show_progress(s, total_steps, m) if gen == self._fetch_gen else None)
+
+        if gen != self._fetch_gen:
+            return
+
+        # Re-render summary + pie on main thread with fresh prices
+        self.frame.after(0, lambda: self._on_prices_ready(holdings_df, gen))
+
+        # ── Phase 2: price history ────────────────────────────────────────────
+        for i, symbol in enumerate(symbols):
+            if gen != self._fetch_gen:
+                return
+
+            cache_key = f"{symbol}_{self.history_period}"
+            if cache_key not in self.history_cache and not rate_limited:
+                try:
+                    ticker = rate_limited_ticker(symbol)
+                    hist = ticker.history(period=self.history_period)
+                    self.history_cache[cache_key] = hist
+                except Exception as e:
+                    err = str(e) + repr(e)
+                    if '429' in err or 'too many' in err.lower():
+                        rate_limited = True
+                        self.logger.warning(f"Rate limited on {symbol} (history), using cache")
+                    else:
+                        self.logger.error(f"History fetch error {symbol}: {e}")
+
+            step = len(symbols) + i + 1
+            suffix = " [rate limited — using cache]" if rate_limited else ""
+            msg = f"History {i+1}/{len(symbols)}{suffix}"
+            self.frame.after(0, lambda s=step, m=msg:
+                self._show_progress(s, total_steps, m) if gen == self._fetch_gen else None)
+
+        if gen != self._fetch_gen:
+            return
+
+        self.frame.after(0, lambda: self._on_history_ready(holdings_df, gen))
+
+    def _on_prices_ready(self, holdings_df, gen: int):
+        """Main-thread callback: re-render summary and pie after prices are loaded."""
+        if gen != self._fetch_gen:
+            self.logger.debug(f"Prices ready: gen={gen} stale (current={self._fetch_gen}), skipping")
+            return
+        self.logger.debug(f"Prices ready: gen={gen} — refreshing summary and pie chart")
+        self._update_summary(holdings_df)
+        self._update_pie_chart(holdings_df)
+
+    def _on_history_ready(self, holdings_df, gen: int):
+        """Main-thread callback: re-render trend chart then hide progress bar."""
+        if gen != self._fetch_gen:
+            self.logger.debug(f"History ready: gen={gen} stale (current={self._fetch_gen}), skipping")
+            return
+        self.logger.debug(f"History ready: gen={gen} — refreshing trend chart")
+        self._update_trend_chart(holdings_df)
+        self._hide_progress()
 
     def _update_summary(self, holdings_df):
         """Update portfolio summary cards"""
@@ -370,11 +498,30 @@ class StockHoldingsTab:
         # Plot individual stock lines and collect per-symbol value series for markers
         colors = plt.cm.tab10(np.linspace(0, 1, len(stock_histories)))
         stock_value_series = {}
+        chart_end = max(all_dates)
         for i, (symbol, (hist, shares)) in enumerate(stock_histories.items()):
             stock_values = hist['Close'] * shares
             stock_value_series[symbol] = stock_values
+            color = colors[i]
             self.trend_ax.plot(hist.index, stock_values, linewidth=1.5, alpha=0.7,
-                              color=colors[i], label=symbol, linestyle='--')
+                              color=color, label=symbol, linestyle='--')
+
+            # Mark the end of data for any stock whose history ends before the chart edge
+            stock_end = hist.index[-1]
+            try:
+                gap_days = (pd.Timestamp(chart_end).tz_localize(None) - pd.Timestamp(stock_end).tz_localize(None)).days
+            except Exception:
+                gap_days = 0
+            if gap_days > 3:
+                end_val = float(stock_values.iloc[-1])
+                self.trend_ax.plot([stock_end], [end_val], marker='o', color=color,
+                                   markersize=7, zorder=7, linestyle='', alpha=0.9)
+                self.trend_ax.annotate(
+                    f'{symbol}\nlast data\n{pd.Timestamp(stock_end).strftime("%m/%d/%y")}',
+                    xy=(stock_end, end_val),
+                    xytext=(6, 0), textcoords='offset points',
+                    fontsize=6, color=color, alpha=0.8, va='center'
+                )
 
         # --- Buy markers (▲ green) from holdings purchase dates ---
         buy_plotted = set()
@@ -440,23 +587,42 @@ class StockHoldingsTab:
         self.trend_canvas.draw()
 
     def update_display(self):
-        """Refresh all displays"""
+        """Refresh all displays. Renders cached data immediately, then fetches live data."""
         self.logger.debug("Entered")
 
+        # Invalidate any in-flight background fetch
+        self._fetch_gen += 1
+        my_gen = self._fetch_gen
+
         self._update_portfolio_combo()
+        holdings_df = self._get_holdings_df()
+        symbols = holdings_df['symbol'].unique().tolist() if not holdings_df.empty else []
 
-        # Get holdings based on selected portfolio
-        if self.selected_portfolio_id is None:
-            # All holdings
-            holdings_df = self.data_manager.get_stock_holdings_df()
-        elif self.selected_portfolio_id == -1:
-            # Unassigned holdings
-            holdings_df = self.data_manager.get_portfolio_holdings(None)
-        else:
-            # Specific portfolio
-            holdings_df = self.data_manager.get_portfolio_holdings(self.selected_portfolio_id)
+        self.logger.info(f"update_display: gen={my_gen}, portfolio_id={self.selected_portfolio_id}, {len(symbols)} symbol(s): {symbols}")
 
-        # Update all components
+        # Recompute history period and clear stale history if it changed
+        if symbols:
+            new_period = self._compute_history_period(holdings_df)
+            if new_period != self.history_period:
+                self.logger.info(f"History period changed: {self.history_period} → {new_period}, clearing history cache")
+                self.history_cache.clear()
+                self.history_period = new_period
+            # Pre-populate memory caches from disk (fast, no API calls)
+            self._prefetch_from_disk(symbols)
+
+        # Render immediately with whatever is already cached
         self._update_summary(holdings_df)
         self._update_pie_chart(holdings_df)
         self._update_trend_chart(holdings_df)
+
+        if not symbols:
+            self._hide_progress()
+            return
+
+        # Kick off background fetch for live data
+        self._show_progress(0, len(symbols) * 2, f"Fetching live data (0/{len(symbols) * 2})...")
+        threading.Thread(
+            target=self._fetch_live_data_bg,
+            args=(holdings_df, symbols, my_gen),
+            daemon=True
+        ).start()
