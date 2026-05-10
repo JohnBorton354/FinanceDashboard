@@ -437,12 +437,8 @@ class BudgetTab:
         dialog = tk.Toplevel(self.frame)
         dialog.withdraw()
         dialog.title("Set Budgets")
-        dialog.geometry("700x750")
         dialog.transient(self.frame)
         dialog.configure(bg='#2b3e50')
-        center_dialog(dialog, self.frame)
-        dialog.deiconify()
-        dialog.grab_set()
 
         period_type = self.period_type_var.get()
         period_type_lower = period_type.lower()
@@ -647,6 +643,10 @@ class BudgetTab:
                               command=cancel_dialog, bootstyle="secondary-outline-round",
                               width=15)
         cancel_btn.pack(anchor='center')
+
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
 
     def update_display(self):
         self.logger.debug("Entered")

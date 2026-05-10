@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from typing import Callable
 from Logger import Logger
 from stock_cache import rate_limited_ticker
-from scaling import FontSizes, get_scaled_font
+from scaling import FontSizes, get_scaled_font, scaled_figsize
 
 
 class StockHoldingsTab:
@@ -35,8 +35,8 @@ class StockHoldingsTab:
         self.price_cache = {}
         self.history_cache = {}
 
-        # Period for charts
-        self.period_var = tk.StringVar(value="3mo")
+        # History period derived from holding dates; updated before each chart render
+        self.history_period = "2y"
 
         # Portfolio selection
         self.selected_portfolio_id = None  # None means "All Holdings"
@@ -101,16 +101,11 @@ class StockHoldingsTab:
                                          font=get_scaled_font('Segoe UI', FontSizes.HEADER, 'bold'), foreground='wheat')
         self.gain_loss_label.pack()
 
-        # Period selector
-        period_frame = ttk.Frame(summary_frame)
-        period_frame.pack(fill='x', pady=(10, 0))
-
-        ttk.Label(period_frame, text="Chart Period:").pack(side='left', padx=(0, 10))
-        periods = [("1 Week", "5d"), ("1 Month", "1mo"), ("3 Months", "3mo"),
-                  ("6 Months", "6mo"), ("1 Year", "1y"), ("5 Years", "5y")]
-        for label, value in periods:
-            ttk.Radiobutton(period_frame, text=label, variable=self.period_var, value=value,
-                           command=self._on_period_change).pack(side='left', padx=5)
+        # Cash Balance card (shown when a portfolio with cash is selected)
+        self.cash_frame = ttk.LabelFrame(cards_frame, text="Portfolio Cash", padding=10)
+        self.cash_label = ttk.Label(self.cash_frame, text="$0.00",
+                                    font=get_scaled_font('Segoe UI', FontSizes.HEADER, 'bold'), foreground='#87ceeb')
+        self.cash_label.pack()
 
     def _create_charts_section(self, parent):
         """Create charts area"""
@@ -122,7 +117,7 @@ class StockHoldingsTab:
         pie_frame = ttk.LabelFrame(paned, text="Portfolio Allocation", padding=5)
         paned.add(pie_frame, weight=1)
 
-        self.pie_fig, self.pie_ax = plt.subplots(figsize=(5, 4))
+        self.pie_fig, self.pie_ax = plt.subplots(figsize=scaled_figsize(5, 4))
         self.pie_fig.patch.set_facecolor("#1e1e1e")
         self.pie_ax.set_facecolor("#1e1e1e")
         self.pie_canvas = FigureCanvasTkAgg(self.pie_fig, pie_frame)
@@ -132,16 +127,11 @@ class StockHoldingsTab:
         trend_frame = ttk.LabelFrame(paned, text="Portfolio Value Trend", padding=5)
         paned.add(trend_frame, weight=2)
 
-        self.trend_fig, self.trend_ax = plt.subplots(figsize=(8, 4))
+        self.trend_fig, self.trend_ax = plt.subplots(figsize=scaled_figsize(8, 4))
         self.trend_fig.patch.set_facecolor("#1e1e1e")
         self.trend_ax.set_facecolor("#1e1e1e")
         self.trend_canvas = FigureCanvasTkAgg(self.trend_fig, trend_frame)
         self.trend_canvas.get_tk_widget().pack(fill='both', expand=True)
-
-    def _on_period_change(self):
-        """Handle period selection change"""
-        self.history_cache.clear()
-        self.update_display()
 
     def _on_portfolio_selected(self, event=None):
         """Handle portfolio selection change"""
@@ -186,15 +176,34 @@ class StockHoldingsTab:
             self.logger.error(f"Error getting price for {symbol}: {e}")
             return 0
 
+    def _compute_history_period(self, holdings_df) -> str:
+        """Choose a yfinance period string that reaches back to the earliest purchase date"""
+        dates = holdings_df['purchase_date'].dropna() if not holdings_df.empty else pd.Series(dtype=str)
+        if dates.empty:
+            return "2y"
+        try:
+            earliest = min(pd.Timestamp(d) for d in dates if d)
+            days_back = (pd.Timestamp.now().tz_localize(None) - earliest.tz_localize(None)).days + 30
+            if days_back <= 365:
+                return "1y"
+            elif days_back <= 730:
+                return "2y"
+            elif days_back <= 1825:
+                return "5y"
+            else:
+                return "max"
+        except Exception:
+            return "2y"
+
     def _get_price_history(self, symbol: str) -> pd.DataFrame:
         """Get historical prices for a symbol"""
-        cache_key = f"{symbol}_{self.period_var.get()}"
+        cache_key = f"{symbol}_{self.history_period}"
         if cache_key in self.history_cache:
             return self.history_cache[cache_key]
 
         try:
             ticker = rate_limited_ticker(symbol)
-            hist = ticker.history(period=self.period_var.get())
+            hist = ticker.history(period=self.history_period)
             self.history_cache[cache_key] = hist
             return hist
         except Exception as e:
@@ -218,7 +227,6 @@ class StockHoldingsTab:
         gain_loss = total_value - total_cost
         gain_loss_pct = (gain_loss / total_cost * 100) if total_cost > 0 else 0
 
-        # Update labels
         self.total_value_label.config(text=f"${total_value:,.2f}")
         self.total_cost_label.config(text=f"${total_cost:,.2f}")
 
@@ -232,6 +240,15 @@ class StockHoldingsTab:
                 text=f"-${abs(gain_loss):,.2f} ({gain_loss_pct:.1f}%)",
                 foreground='#ff6b6b'
             )
+
+        # Show cash card only for a named portfolio
+        pid = self.selected_portfolio_id
+        if pid and pid != -1:
+            cash = self.data_manager.get_portfolio_cash(pid)
+            self.cash_label.config(text=f"${cash:,.2f}")
+            self.cash_frame.pack(side='left', fill='both', expand=True, padx=5)
+        else:
+            self.cash_frame.pack_forget()
 
     def _update_pie_chart(self, holdings_df):
         """Update portfolio allocation pie chart"""
@@ -277,8 +294,28 @@ class StockHoldingsTab:
         self.pie_fig.tight_layout()
         self.pie_canvas.draw()
 
+    def _find_value_at_date(self, stock_values: pd.Series, target_date_str: str):
+        """Return the stock value (Close * shares) at the nearest available date"""
+        try:
+            target = pd.Timestamp(target_date_str)
+            # Normalise timezone
+            idx = stock_values.index.tz_localize(None) if stock_values.index.tz else stock_values.index
+            target = target.tz_localize(None) if target.tz else target
+            available = idx[idx <= target]
+            if available.empty:
+                available = idx[idx >= target]
+            if available.empty:
+                return None, None
+            nearest_naive = available[-1] if not idx[idx <= target].empty else available[0]
+            # Map back to the original (possibly tz-aware) index position
+            pos = (idx == nearest_naive).argmax()
+            orig_ts = stock_values.index[pos]
+            return orig_ts, float(stock_values.iloc[pos])
+        except Exception:
+            return None, None
+
     def _update_trend_chart(self, holdings_df):
-        """Update portfolio trend chart"""
+        """Update portfolio trend chart with buy/sell event markers"""
         self.trend_ax.clear()
         self.trend_ax.set_facecolor("#1e1e1e")
 
@@ -288,7 +325,13 @@ class StockHoldingsTab:
             self.trend_canvas.draw()
             return
 
-        # Get historical data for each holding
+        # Determine history period to cover all purchase dates
+        new_period = self._compute_history_period(holdings_df)
+        if new_period != self.history_period:
+            self.history_cache.clear()
+            self.history_period = new_period
+
+        # Gather historical data
         all_dates = set()
         stock_histories = {}
 
@@ -296,7 +339,6 @@ class StockHoldingsTab:
             symbol = row['symbol']
             shares = row['shares']
             hist = self._get_price_history(symbol)
-
             if not hist.empty:
                 stock_histories[symbol] = (hist, shares)
                 all_dates.update(hist.index.tolist())
@@ -307,33 +349,76 @@ class StockHoldingsTab:
             self.trend_canvas.draw()
             return
 
-        # Create combined portfolio value series
+        # Build portfolio total value series
         all_dates = sorted(all_dates)
         portfolio_values = []
-
         for date in all_dates:
             total = 0
             for symbol, (hist, shares) in stock_histories.items():
                 if date in hist.index:
                     total += hist.loc[date, 'Close'] * shares
                 else:
-                    # Use nearest available price
                     available_dates = hist.index[hist.index <= date]
                     if len(available_dates) > 0:
-                        nearest_date = available_dates[-1]
-                        total += hist.loc[nearest_date, 'Close'] * shares
+                        total += hist.loc[available_dates[-1], 'Close'] * shares
             portfolio_values.append(total)
 
-        # Plot portfolio trend
+        # Plot portfolio total
         self.trend_ax.fill_between(all_dates, portfolio_values, alpha=0.3, color='#4a90e2')
         self.trend_ax.plot(all_dates, portfolio_values, linewidth=2, color='#4a90e2', label='Portfolio')
 
-        # Plot individual stock trends
+        # Plot individual stock lines and collect per-symbol value series for markers
         colors = plt.cm.tab10(np.linspace(0, 1, len(stock_histories)))
+        stock_value_series = {}
         for i, (symbol, (hist, shares)) in enumerate(stock_histories.items()):
             stock_values = hist['Close'] * shares
+            stock_value_series[symbol] = stock_values
             self.trend_ax.plot(hist.index, stock_values, linewidth=1.5, alpha=0.7,
                               color=colors[i], label=symbol, linestyle='--')
+
+        # --- Buy markers (▲ green) from holdings purchase dates ---
+        buy_plotted = set()
+        for _, row in holdings_df.iterrows():
+            symbol = row['symbol']
+            purchase_date = row.get('purchase_date')
+            if not purchase_date or symbol not in stock_value_series:
+                continue
+            key = (symbol, str(purchase_date))
+            if key in buy_plotted:
+                continue
+            buy_plotted.add(key)
+            ts, val = self._find_value_at_date(stock_value_series[symbol], str(purchase_date))
+            if ts is not None:
+                self.trend_ax.plot([ts], [val], marker='^', color='#6bcf7f',
+                                   markersize=10, zorder=6, linestyle='')
+                self.trend_ax.annotate(f'Buy\n{symbol}', xy=(ts, val),
+                                       xytext=(0, 10), textcoords='offset points',
+                                       fontsize=7, color='#6bcf7f', ha='center')
+
+        # --- Sell markers (▼ red) from stock_transactions ---
+        try:
+            pid = self.selected_portfolio_id if self.selected_portfolio_id and self.selected_portfolio_id != -1 else None
+            sell_df = self.data_manager.get_stock_transactions(
+                portfolio_id=pid, transaction_type='sell'
+            )
+            for _, txn in sell_df.iterrows():
+                symbol = txn['symbol']
+                sell_date = txn.get('transaction_date')
+                if not sell_date or symbol not in stock_value_series:
+                    continue
+                # Use the sell price * shares_sold as the y position
+                shares_sold = txn['shares']
+                price = txn['price_per_share']
+                sell_val = shares_sold * price
+                ts, _ = self._find_value_at_date(stock_value_series[symbol], str(sell_date))
+                if ts is not None:
+                    self.trend_ax.plot([ts], [sell_val], marker='v', color='#ff6b6b',
+                                       markersize=10, zorder=6, linestyle='')
+                    self.trend_ax.annotate(f'Sell\n{symbol}', xy=(ts, sell_val),
+                                           xytext=(0, -18), textcoords='offset points',
+                                           fontsize=7, color='#ff6b6b', ha='center')
+        except Exception as e:
+            self.logger.error(f"Error plotting sell markers: {e}")
 
         # Styling
         self.trend_ax.set_xlabel("Date", fontsize=10, color='wheat')
@@ -342,12 +427,10 @@ class StockHoldingsTab:
         for spine in self.trend_ax.spines.values():
             spine.set_color('wheat')
 
-        # Legend
         legend = self.trend_ax.legend(loc='upper left', fontsize=8, framealpha=0.9)
         for text in legend.get_texts():
             text.set_color('wheat')
 
-        # Format y-axis as currency
         self.trend_ax.yaxis.set_major_formatter(
             plt.FuncFormatter(lambda x, p: f'${x:,.0f}')
         )
@@ -360,7 +443,6 @@ class StockHoldingsTab:
         """Refresh all displays"""
         self.logger.debug("Entered")
 
-        # Update portfolio dropdown
         self._update_portfolio_combo()
 
         # Get holdings based on selected portfolio

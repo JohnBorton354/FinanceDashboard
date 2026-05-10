@@ -83,11 +83,9 @@ class VisualizationTab:
 
         # Create calendar window
         cal_window = tk.Toplevel(self.frame)
+        cal_window.withdraw()
         cal_window.title(f"Select {'Start' if date_type == 'start' else 'End'} Date")
-        cal_window.geometry("300x320")
         cal_window.transient(self.frame)
-        cal_window.grab_set()
-        center_dialog(cal_window, self.frame)
 
         # Get current date from entry or use today
         current_year = datetime.date.today().year
@@ -162,21 +160,9 @@ class VisualizationTab:
         ttk.Button(button_frame, text="Select", command=select_date).pack(side=tk.LEFT, padx=5)
         ttk.Button(button_frame, text="Cancel", command=cancel).pack(side=tk.LEFT, padx=5)
 
-        # Center the window
-        try:
-            cal_window.transient(self.frame)
-            cal_window.grab_set()
-        except:
-            pass
-
-        # Center on screen
-        try:
-            cal_window.update_idletasks()
-            x = (cal_window.winfo_screenwidth() // 2) - (cal_window.winfo_width() // 2)
-            y = (cal_window.winfo_screenheight() // 2) - (cal_window.winfo_height() // 2)
-            cal_window.geometry(f"+{x}+{y}")
-        except:
-            pass
+        center_dialog(cal_window, self.frame)
+        cal_window.deiconify()
+        cal_window.grab_set()
 
     def _refresh_category_menus(self, df):
         self.logger.debug("Entered")

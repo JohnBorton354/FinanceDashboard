@@ -417,11 +417,7 @@ class InputTab:
         dialog = tk.Toplevel(self.frame)
         dialog.withdraw()
         dialog.title("Edit Transaction")
-        dialog.geometry("450x350")
         dialog.transient(self.frame)
-        center_dialog(dialog, self.frame)
-        dialog.deiconify()
-        dialog.grab_set()
         
         # Date
         ttk.Label(dialog, text="Date:").grid(row=0, column=0, sticky='w', padx=10, pady=5)
@@ -548,12 +544,10 @@ class InputTab:
         
         ttk.Button(button_frame, text="Save", command=save_edit).pack(side=tk.LEFT, padx=5)
         ttk.Button(button_frame, text="Cancel", command=dialog.destroy).pack(side=tk.LEFT, padx=5)
-        
-        # Center dialog
-        dialog.update_idletasks()
-        x = (dialog.winfo_screenwidth() // 2) - (dialog.winfo_width() // 2)
-        y = (dialog.winfo_screenheight() // 2) - (dialog.winfo_height() // 2)
-        dialog.geometry(f"+{x}+{y}")
+
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
 
     def _update_tree_items_after_edit(self, edited_id, original_description,
                                        new_date, new_type, new_category, new_subcategory,

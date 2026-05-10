@@ -20,7 +20,7 @@ import os
 from Logger import Logger
 from utils import show_info, show_warning, show_error
 from stock_cache import get_cache, rate_limited_ticker, rate_limited_download, get_rate_limiter
-from scaling import FontSizes, get_scaled_font
+from scaling import FontSizes, get_scaled_font, scaled_dialog_size
 
 # GICS Sector mapping
 GICS_SECTOR_MAP = {
@@ -898,7 +898,7 @@ class StockDiscoveryTab:
         main_frame.pack(fill='both', expand=True)
 
         # Left panel - Stock list with filters
-        left_panel = ttk.Frame(main_frame, width=430)
+        left_panel = ttk.Frame(main_frame, width=510)
         left_panel.pack(side='left', fill='y', padx=(0, 10))
         left_panel.pack_propagate(False)
 
@@ -1031,7 +1031,7 @@ class StockDiscoveryTab:
 
         # Treeview with additional columns for performance view
         columns = ('symbol', 'name', 'mcap', 'change')
-        self.stock_list = ttk.Treeview(self.list_frame, columns=columns, show='headings', height=15)
+        self.stock_list = ttk.Treeview(self.list_frame, columns=columns, show='headings', height=25)
 
         # Track sort state
         self._sort_column = None
@@ -1042,10 +1042,10 @@ class StockDiscoveryTab:
         self.stock_list.heading('name',   text='Name',   command=lambda: self._sort_stock_list('name'))
         self.stock_list.heading('mcap',   text='Mkt Cap', command=lambda: self._sort_stock_list('mcap'))
         self.stock_list.heading('change', text='Change',  command=lambda: self._sort_stock_list('change'))
-        self.stock_list.column('symbol', width=58,  anchor='center')
-        self.stock_list.column('name',   width=148, anchor='w')
-        self.stock_list.column('mcap',   width=68,  anchor='e')
-        self.stock_list.column('change', width=68,  anchor='e')
+        self.stock_list.column('symbol', width=65,  anchor='center', minwidth=55)
+        self.stock_list.column('name',   width=200, anchor='w',      minwidth=100)
+        self.stock_list.column('mcap',   width=95,  anchor='e',      minwidth=60)
+        self.stock_list.column('change', width=80,  anchor='e',      minwidth=55)
 
         # Configure tags for coloring
         self.stock_list.tag_configure('gain', foreground='#6bcf7f')
@@ -1057,6 +1057,9 @@ class StockDiscoveryTab:
 
         self.stock_list.pack(side='left', fill='both', expand=True)
         scrollbar.pack(side='right', fill='y')
+
+        # Load market caps from disk before first render so they show immediately
+        self._load_market_caps_from_cache()
 
         # Populate with all stocks initially
         self._populate_stock_list()
@@ -1454,6 +1457,50 @@ class StockDiscoveryTab:
             except Exception as e:
                 self.logger.error(f"after() failed: {e}")
 
+    def _preload_info_from_disk(self, stock_data, cache):
+        """Read every cached fundamentals file into info_cache (no API calls).
+
+        Runs in the preload background thread so the first click on any stock
+        is always instant.  Also updates self._market_caps for any symbol
+        whose cached file already contains a marketCap.
+        """
+        for stock_info in stock_data:
+            symbol = stock_info[0]
+            if symbol in self.info_cache:
+                continue
+            try:
+                info = cache.get_any_fundamentals(symbol)
+                if not info:
+                    continue
+                self.info_cache[symbol] = info
+                mcap = float(info.get('marketCap') or 0)
+                if mcap > 0 and symbol not in self._market_caps:
+                    self._market_caps[symbol] = mcap
+            except Exception:
+                continue
+
+    def _fetch_missing_market_caps_bg(self, stock_data, cache):
+        """Background thread: run _fetch_live_info for every stock in the tree.
+
+        Performs the same data loading that a treeview click triggers, but for
+        every stock up-front so subsequent clicks are instant.  S&P 500 stocks
+        are processed first.  Stocks that already have a longName cached are
+        skipped (longName is only present after a full ticker.info fetch).
+        """
+        from stock_cache import is_shutting_down
+
+        # S&P 500 first, then everything else alphabetically
+        ordered = sorted(stock_data, key=lambda s: (0 if s[4] else 1, s[0]))
+
+        for stock_info in ordered:
+            symbol = stock_info[0]
+            if is_shutting_down():
+                return
+            # Already fully loaded — skip
+            if self.info_cache.get(symbol, {}).get('longName'):
+                continue
+            self._fetch_live_info(symbol)
+
     def _load_market_caps_from_cache(self):
         """Read all cached market caps into self._market_caps using a pandas DataFrame.
 
@@ -1496,10 +1543,19 @@ class StockDiscoveryTab:
         periods = ['1d', '5d', '1mo', '3mo']
         cache = get_cache()
 
-        # Always load market caps first so the list shows them immediately,
-        # regardless of whether a network fetch is needed.
-        self._load_market_caps_from_cache()
+        # Step 0: Load all cached fundamentals from disk into info_cache immediately.
+        # This must happen before starting _fetch_missing_market_caps_bg so the
+        # background thread knows which stocks already have complete data (longName).
+        self._preload_info_from_disk(stock_data, cache)
+
+        # Refresh the list so any market caps already on disk show up right away.
         self._safe_after(self._populate_stock_list)
+
+        # Start the background full-info fetch NOW — before the performance preload —
+        # so it gets as much head-start as possible.  It runs in its own daemon thread
+        # and updates each treeview row individually as results arrive.
+        threading.Thread(target=self._fetch_missing_market_caps_bg,
+                         args=(stock_data, cache), daemon=True).start()
 
         # Fast path: if every period's snapshot is complete for today, skip all
         # network calls — performance and price history are already up to date.
@@ -1588,6 +1644,8 @@ class StockDiscoveryTab:
                         cache.update_price_history(symbol, prices)
                     advance()
 
+            for symbol in symbols:
+                self._load_stock_details(symbol)
         except Exception as e:
             self.logger.error(f"Error updating price history: {e}")
 
@@ -1791,23 +1849,27 @@ class StockDiscoveryTab:
         selection = self.stock_list.selection()
         if selection:
             symbol = selection[0]
+            self.selected_symbol = symbol
             self._load_stock_details(symbol)
+            self._apply_stock_info(symbol, self.info_cache[symbol])
 
     def _load_stock_details(self, symbol: str):
-        """Load and display details for a stock — cache-first, live update in background."""
-        self.selected_symbol = symbol
-
-        # Try in-memory cache, then disk cache (today-fresh first, then any date)
+        """Load and display details for a stock — cache-first, no live fetch if complete."""
         cache = get_cache()
+
+        # Prefer in-memory cache (already complete), then today-fresh disk, then any date
         info = self.info_cache.get(symbol) or cache.get_fundamentals(symbol) or cache.get_any_fundamentals(symbol)
 
         if info:
             self.info_cache[symbol] = info
-            self._apply_stock_info(symbol, info)
-            # Refresh live data quietly in background
-            threading.Thread(target=self._fetch_live_info, args=(symbol,), daemon=True).start()
+
+            # Only fetch live if this stock doesn't have complete data yet.
+            # 'longName' is written by the full ticker.info fetch; its absence
+            # means the background preload hasn't reached this stock yet.
+            if not info.get('longName'):
+                threading.Thread(target=self._fetch_live_info, args=(symbol,), daemon=True).start()
         else:
-            # No cache yet — show placeholders immediately, then fetch
+            # No cache at all — show placeholders and fetch immediately
             self.symbol_label.config(text=symbol)
             self.name_label.config(text=symbol)
             self.price_label.config(text="Loading...")
@@ -1882,14 +1944,24 @@ class StockDiscoveryTab:
                 'profit_margin':    info.get('profitMargins'),
             }
             cache.save_fundamentals(symbol, fund_data)
-            # Keep in-memory market cap dict current
+            # Keep in-memory market cap dict current and refresh that row in the list
             if fund_data.get('marketCap'):
-                self._market_caps[symbol] = float(fund_data['marketCap'])
+                mcap = float(fund_data['marketCap'])
+                self._market_caps[symbol] = mcap
+                mcap_str = _format_mcap(mcap)
+                self.frame.after(0, lambda s=symbol, m=mcap_str: self._update_list_row_mcap(s, m))
             # Update UI only if this symbol is still selected
             if self.selected_symbol == symbol:
                 self.frame.after(0, lambda s=symbol, i=info: self._apply_stock_info(s, i))
         except Exception as e:
             self.logger.error(f"Error fetching live info for {symbol}: {e}")
+
+    def _update_list_row_mcap(self, symbol: str, mcap_str: str):
+        """Refresh the mcap cell for a single treeview row. Called on main thread."""
+        try:
+            self.stock_list.set(symbol, 'mcap', mcap_str)
+        except Exception:
+            pass  # row may not be visible
 
     def _update_change_display(self):
         """Update the change label based on selected period interval"""
@@ -2392,12 +2464,8 @@ class StockDiscoveryTab:
         dialog = tk.Toplevel(self.frame)
         dialog.withdraw()
         dialog.title(f"Add {symbol} to Holdings")
-        dialog.geometry("380x320")
         dialog.transient(self.frame)
         dialog.configure(bg='#2b3e50')
-        center_dialog(dialog, self.frame)
-        dialog.deiconify()
-        dialog.grab_set()
 
         main_frame = ttk.Frame(dialog, padding=20)
         main_frame.pack(fill='both', expand=True)

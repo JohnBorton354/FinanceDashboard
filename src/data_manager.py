@@ -190,6 +190,29 @@ class DataManager:
             if 'portfolio_id' not in columns:
                 cursor.execute('ALTER TABLE stock_holdings ADD COLUMN portfolio_id INTEGER')
 
+            # Create stock_transactions table for buy/sell history
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS stock_transactions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    holding_id INTEGER,
+                    symbol TEXT NOT NULL,
+                    transaction_type TEXT NOT NULL,
+                    shares REAL NOT NULL,
+                    price_per_share REAL DEFAULT 0,
+                    transaction_date DATE,
+                    portfolio_id INTEGER,
+                    notes TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (portfolio_id) REFERENCES portfolios(id)
+                )
+            ''')
+
+            # Add cash_balance to portfolios if missing
+            cursor.execute("PRAGMA table_info(portfolios)")
+            columns = [col[1] for col in cursor.fetchall()]
+            if 'cash_balance' not in columns:
+                cursor.execute('ALTER TABLE portfolios ADD COLUMN cash_balance REAL DEFAULT 0')
+
             # ============================================================
             # INDEXES FOR PERFORMANCE
             # ============================================================
@@ -1539,6 +1562,115 @@ class DataManager:
         except Exception as e:
             self.logger.error(f"Error getting stock holding: {e}")
             return None
+
+    def add_stock_transaction(self, holding_id: int, symbol: str, transaction_type: str,
+                               shares: float, price_per_share: float, transaction_date: str,
+                               portfolio_id: int = None, notes: str = None) -> Optional[int]:
+        """Record a stock buy or sell transaction"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    INSERT INTO stock_transactions
+                        (holding_id, symbol, transaction_type, shares, price_per_share,
+                         transaction_date, portfolio_id, notes)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ''', (holding_id, symbol.upper(), transaction_type, shares,
+                      price_per_share, transaction_date, portfolio_id, notes))
+                return cursor.lastrowid
+        except Exception as e:
+            self.logger.error(f"Error adding stock transaction: {e}")
+            return None
+
+    def get_stock_transactions(self, symbol: str = None, portfolio_id: int = None,
+                                transaction_type: str = None) -> pd.DataFrame:
+        """Get stock transactions, optionally filtered"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                conditions = []
+                params = []
+                if symbol:
+                    conditions.append("symbol = ?")
+                    params.append(symbol.upper())
+                if portfolio_id is not None:
+                    conditions.append("portfolio_id = ?")
+                    params.append(portfolio_id)
+                if transaction_type:
+                    conditions.append("transaction_type = ?")
+                    params.append(transaction_type)
+                where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+                df = pd.read_sql_query(
+                    f"SELECT * FROM stock_transactions {where} ORDER BY transaction_date",
+                    conn, params=params
+                )
+                return df
+        except Exception as e:
+            self.logger.error(f"Error getting stock transactions: {e}")
+            return pd.DataFrame()
+
+    def sell_stock_holding(self, holding_id: int, shares_to_sell: float,
+                            price_per_share: float, sell_date: str) -> bool:
+        """Sell shares from a holding and add proceeds to portfolio cash"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT * FROM stock_holdings WHERE id = ?', (holding_id,))
+                row = cursor.fetchone()
+                if not row:
+                    return False
+                holding = dict(row)
+                current_shares = holding['shares']
+                portfolio_id = holding['portfolio_id']
+                symbol = holding['symbol']
+
+                if shares_to_sell > current_shares + 1e-9:
+                    return False
+
+                proceeds = shares_to_sell * price_per_share
+
+                cursor.execute('''
+                    INSERT INTO stock_transactions
+                        (holding_id, symbol, transaction_type, shares, price_per_share,
+                         transaction_date, portfolio_id)
+                    VALUES (?, ?, 'sell', ?, ?, ?, ?)
+                ''', (holding_id, symbol, shares_to_sell, price_per_share, sell_date, portfolio_id))
+
+                remaining = current_shares - shares_to_sell
+                if remaining < 1e-9:
+                    cursor.execute('DELETE FROM stock_holdings WHERE id = ?', (holding_id,))
+                else:
+                    cursor.execute('''
+                        UPDATE stock_holdings SET shares = ?, updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                    ''', (remaining, holding_id))
+
+                if portfolio_id:
+                    cursor.execute('''
+                        UPDATE portfolios
+                        SET cash_balance = COALESCE(cash_balance, 0) + ?,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                    ''', (proceeds, portfolio_id))
+                return True
+        except Exception as e:
+            self.logger.error(f"Error selling stock holding: {e}")
+            return False
+
+    def get_portfolio_cash(self, portfolio_id: int) -> float:
+        """Get the cash balance of a portfolio"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT cash_balance FROM portfolios WHERE id = ?', (portfolio_id,))
+                row = cursor.fetchone()
+                return float(row[0] or 0) if row else 0.0
+        except Exception as e:
+            self.logger.error(f"Error getting portfolio cash: {e}")
+            return 0.0
 
     # ============================================================
     # PORTFOLIO MANAGEMENT

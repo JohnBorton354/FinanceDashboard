@@ -122,6 +122,25 @@ def get_scaled_dimension(base_value: int) -> int:
     return ScalingManager.scale(base_value)
 
 
+def scaled_dialog_size(base_width: int, base_height: int) -> str:
+    """Return a WxH geometry string scaled to the current screen size.
+
+    Keeps dialogs proportional to screen resolution so they never overflow
+    on small screens and don't look tiny on high-DPI / large displays.
+    A 10% lower-bound ensures the dialog is never unusably small.
+    """
+    scale = ScalingManager.get_scale_factor()
+    w = max(int(base_width * scale), int(base_width * 0.7))
+    h = max(int(base_height * scale), int(base_height * 0.7))
+    return f"{w}x{h}"
+
+
+def scaled_figsize(base_width: float, base_height: float) -> tuple:
+    """Return a (w, h) figsize tuple scaled to the current screen size."""
+    scale = ScalingManager.get_scale_factor()
+    return (base_width * scale, base_height * scale)
+
+
 def configure_widget_scaling(root: tk.Tk):
     """Configure ttk widget scaling based on screen size"""
     scale = ScalingManager.get_scale_factor()

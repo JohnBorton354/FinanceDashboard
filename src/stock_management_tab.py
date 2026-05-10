@@ -7,7 +7,8 @@ import tkinter as tk
 from tkinter import ttk
 import ttkbootstrap as tb
 from ttkbootstrap.widgets import DateEntry
-from datetime import datetime
+from datetime import datetime, timedelta
+import pandas as pd
 from typing import Callable, Dict, List
 from Logger import Logger
 from utils import center_dialog, show_info, show_error, show_warning, ask_yes_no
@@ -206,6 +207,16 @@ class StockManagementTab:
         gain_label.pack(anchor='w')
         gain_label.bind('<Button-1>', lambda e, pid=portfolio_id: self._select_portfolio(pid))
 
+        # Cash balance (named portfolios only)
+        if portfolio_id and portfolio_id != -1:
+            cash = self.data_manager.get_portfolio_cash(portfolio_id)
+            if cash > 0:
+                cash_label = ttk.Label(card, text=f"Cash: ${cash:,.2f}",
+                                       font=get_scaled_font('Segoe UI', FontSizes.SMALL),
+                                       foreground='#87ceeb')
+                cash_label.pack(anchor='w')
+                cash_label.bind('<Button-1>', lambda e, pid=portfolio_id: self._select_portfolio(pid))
+
     def _select_portfolio(self, portfolio_id):
         """Select a portfolio to filter holdings"""
         self.selected_portfolio_id = portfolio_id
@@ -217,12 +228,8 @@ class StockManagementTab:
         dialog = tk.Toplevel(self.frame)
         dialog.withdraw()
         dialog.title("Create Portfolio")
-        dialog.geometry("350x240")
         dialog.transient(self.frame)
         dialog.configure(bg='#2b3e50')
-        center_dialog(dialog, self.frame)
-        dialog.deiconify()
-        dialog.grab_set()
 
         main_frame = ttk.Frame(dialog, padding=20)
         main_frame.pack(fill='both', expand=True)
@@ -238,14 +245,12 @@ class StockManagementTab:
         desc_entry = ttk.Entry(main_frame, textvariable=desc_var, width=30)
         desc_entry.pack(fill='x', pady=(0, 10))
 
-        # Count in net worth checkbox
         networth_var = tk.BooleanVar(value=True)
-        networth_check = ttk.Checkbutton(main_frame, text="Count towards Net Worth",
-                                         variable=networth_var)
-        networth_check.pack(anchor='w', pady=(0, 20))
+        ttk.Checkbutton(main_frame, text="Count towards Net Worth",
+                        variable=networth_var).pack(anchor='w', pady=(0, 20))
 
         btn_frame = ttk.Frame(main_frame)
-        btn_frame.pack()
+        btn_frame.pack(pady=(0, 5))
 
         def create():
             name = name_var.get().strip()
@@ -258,13 +263,17 @@ class StockManagementTab:
             if result:
                 dialog.destroy()
                 self.update_display()
-                self.refresh_callback()  # Refresh net worth
+                self.refresh_callback()
                 show_info(self.frame, f"Portfolio '{name}' created.")
             else:
                 show_error(dialog, "Failed to create portfolio. Name may already exist.")
 
         tb.Button(btn_frame, text="Create", command=create, bootstyle="success").pack(side='left', padx=10)
         tb.Button(btn_frame, text="Cancel", command=dialog.destroy, bootstyle="secondary").pack(side='left', padx=10)
+
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
 
     def _edit_portfolio_dialog(self):
         """Show dialog to edit selected portfolio"""
@@ -280,12 +289,8 @@ class StockManagementTab:
         dialog = tk.Toplevel(self.frame)
         dialog.withdraw()
         dialog.title("Edit Portfolio")
-        dialog.geometry("350x240")
         dialog.transient(self.frame)
         dialog.configure(bg='#2b3e50')
-        center_dialog(dialog, self.frame)
-        dialog.deiconify()
-        dialog.grab_set()
 
         main_frame = ttk.Frame(dialog, padding=20)
         main_frame.pack(fill='both', expand=True)
@@ -298,17 +303,14 @@ class StockManagementTab:
 
         ttk.Label(main_frame, text="Description:").pack(anchor='w', pady=(0, 5))
         desc_var = tk.StringVar(value=portfolio.get('description', '') or '')
-        desc_entry = ttk.Entry(main_frame, textvariable=desc_var, width=30)
-        desc_entry.pack(fill='x', pady=(0, 10))
+        ttk.Entry(main_frame, textvariable=desc_var, width=30).pack(fill='x', pady=(0, 10))
 
-        # Count in net worth checkbox
         networth_var = tk.BooleanVar(value=portfolio.get('count_in_networth', 1) == 1)
-        networth_check = ttk.Checkbutton(main_frame, text="Count towards Net Worth",
-                                         variable=networth_var)
-        networth_check.pack(anchor='w', pady=(0, 20))
+        ttk.Checkbutton(main_frame, text="Count towards Net Worth",
+                        variable=networth_var).pack(anchor='w', pady=(0, 20))
 
         btn_frame = ttk.Frame(main_frame)
-        btn_frame.pack()
+        btn_frame.pack(pady=(0, 5))
 
         def save():
             name = name_var.get().strip()
@@ -322,12 +324,16 @@ class StockManagementTab:
             if result:
                 dialog.destroy()
                 self.update_display()
-                self.refresh_callback()  # Refresh net worth
+                self.refresh_callback()
             else:
                 show_error(dialog, "Failed to update portfolio.")
 
         tb.Button(btn_frame, text="Save", command=save, bootstyle="success").pack(side='left', padx=10)
         tb.Button(btn_frame, text="Cancel", command=dialog.destroy, bootstyle="secondary").pack(side='left', padx=10)
+
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
 
     def _delete_portfolio_dialog(self):
         """Show dialog to delete selected portfolio"""
@@ -340,23 +346,17 @@ class StockManagementTab:
             show_error(self.frame, "Could not find portfolio.")
             return
 
-        # Ask what to do with holdings
         dialog = tk.Toplevel(self.frame)
         dialog.withdraw()
         dialog.title("Delete Portfolio")
-        dialog.geometry("400x180")
         dialog.transient(self.frame)
         dialog.configure(bg='#2b3e50')
-        center_dialog(dialog, self.frame)
-        dialog.deiconify()
-        dialog.grab_set()
 
         main_frame = ttk.Frame(dialog, padding=20)
         main_frame.pack(fill='both', expand=True)
 
         ttk.Label(main_frame, text=f"Delete portfolio '{portfolio['name']}'?",
                   font=get_scaled_font('Segoe UI', FontSizes.MEDIUM, 'bold')).pack(pady=(0, 15))
-
         ttk.Label(main_frame, text="What should happen to the holdings in this portfolio?").pack(pady=(0, 10))
 
         btn_frame = ttk.Frame(main_frame)
@@ -385,6 +385,10 @@ class StockManagementTab:
         tb.Button(btn_frame, text="Cancel", command=dialog.destroy,
                   bootstyle="secondary").pack(side='left', padx=5)
 
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
+
     def _create_add_form(self, parent):
         """Create form to add new stock holding"""
         form_frame = ttk.LabelFrame(parent, text="Add New Stock Holding", padding=10)
@@ -412,8 +416,10 @@ class StockManagementTab:
 
         # Row 2: Purchase Date, Portfolio, Notes
         ttk.Label(fields_frame, text="Purchase Date:").grid(row=1, column=0, padx=5, pady=5, sticky='e')
-        self.date_entry = DateEntry(fields_frame, width=12)
+        self.date_entry = DateEntry(fields_frame, width=12, dateformat='%Y-%m-%d')
         self.date_entry.grid(row=1, column=1, padx=5, pady=5, sticky='w')
+        self.date_entry.bind('<<DateEntrySelected>>', self._on_add_form_date_changed)
+        self.date_entry.entry.bind('<FocusOut>', self._on_add_form_date_changed)
 
         ttk.Label(fields_frame, text="Portfolio:").grid(row=1, column=2, padx=5, pady=5, sticky='e')
         self.portfolio_var = tk.StringVar(value="(None)")
@@ -496,6 +502,8 @@ class StockManagementTab:
 
         tb.Button(btn_frame, text="Edit Selected", command=self._edit_selected,
                   bootstyle="warning").pack(side='left', padx=5)
+        tb.Button(btn_frame, text="Sell Selected", command=self._sell_selected,
+                  bootstyle="danger-outline").pack(side='left', padx=5)
         tb.Button(btn_frame, text="Delete Selected", command=self._delete_selected,
                   bootstyle="danger").pack(side='left', padx=5)
         tb.Button(btn_frame, text="Move to Portfolio...", command=self._move_to_portfolio_dialog,
@@ -507,6 +515,7 @@ class StockManagementTab:
         """Create right-click context menu for holdings table"""
         self.holdings_menu = tk.Menu(self.frame, tearoff=0)
         self.holdings_menu.add_command(label="Edit", command=self._edit_selected)
+        self.holdings_menu.add_command(label="Sell...", command=self._sell_selected)
         self.holdings_menu.add_command(label="Delete", command=self._delete_selected)
         self.holdings_menu.add_separator()
         self.holdings_menu.add_command(label="Move to Portfolio...", command=self._move_to_portfolio_dialog)
@@ -536,12 +545,8 @@ class StockManagementTab:
         dialog = tk.Toplevel(self.frame)
         dialog.withdraw()
         dialog.title("Move to Portfolio")
-        dialog.geometry("300x150")
         dialog.transient(self.frame)
         dialog.configure(bg='#2b3e50')
-        center_dialog(dialog, self.frame)
-        dialog.deiconify()
-        dialog.grab_set()
 
         main_frame = ttk.Frame(dialog, padding=20)
         main_frame.pack(fill='both', expand=True)
@@ -559,7 +564,7 @@ class StockManagementTab:
         portfolio_map["(Unassigned)"] = None
 
         btn_frame = ttk.Frame(main_frame)
-        btn_frame.pack()
+        btn_frame.pack(pady=(0, 5))
 
         def move():
             selected_name = portfolio_var.get()
@@ -572,12 +577,66 @@ class StockManagementTab:
         tb.Button(btn_frame, text="Move", command=move, bootstyle="success").pack(side='left', padx=10)
         tb.Button(btn_frame, text="Cancel", command=dialog.destroy, bootstyle="secondary").pack(side='left', padx=10)
 
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
+
+    def _lookup_historical_price(self, symbol: str, date_str: str) -> float | None:
+        """Return closing price for symbol on or before the given YYYY-MM-DD date."""
+        try:
+            target = datetime.strptime(date_str, '%Y-%m-%d').date()
+            start = target - timedelta(days=7)
+            end = target + timedelta(days=1)
+            ticker = rate_limited_ticker(symbol)
+            hist = ticker.history(start=str(start), end=str(end))
+            if hist.empty:
+                return None
+            if hist.index.tz is not None:
+                hist.index = hist.index.tz_localize(None)
+            target_ts = pd.Timestamp(target)
+            available = hist.index[hist.index <= target_ts]
+            if available.empty:
+                return None
+            return float(hist.loc[available[-1], 'Close'])
+        except Exception as e:
+            self.logger.error(f"Historical price lookup failed for {symbol} on {date_str}: {e}")
+            return None
+
+    def _on_add_form_date_changed(self, event=None):
+        """Auto-populate purchase price from history when date changes in the add form."""
+        symbol = self.symbol_var.get().strip().upper()
+        date_str = self.date_entry.entry.get().strip()
+        if not symbol or not date_str:
+            return
+        try:
+            target = datetime.strptime(date_str, '%Y-%m-%d').date()
+            if target >= datetime.today().date():
+                return
+        except ValueError:
+            return
+        price = self._lookup_historical_price(symbol, date_str)
+        if price:
+            self.price_var.set(f"{price:.2f}")
+
     def _lookup_price(self):
-        """Look up current price for entered symbol"""
+        """Look up price for entered symbol, using purchase date history when available."""
         symbol = self.symbol_var.get().strip().upper()
         if not symbol:
             show_warning(self.frame, "Please enter a stock symbol first.")
             return
+
+        date_str = self.date_entry.entry.get().strip()
+        try:
+            if date_str:
+                target = datetime.strptime(date_str, '%Y-%m-%d').date()
+                if target < datetime.today().date():
+                    price = self._lookup_historical_price(symbol, date_str)
+                    if price:
+                        self.price_var.set(f"{price:.2f}")
+                        show_info(self.frame, f"{symbol} on {date_str}: ${price:.2f} (historical)")
+                        return
+        except ValueError:
+            pass
 
         try:
             ticker = rate_limited_ticker(symbol)
@@ -674,53 +733,62 @@ class StockManagementTab:
         dialog = tk.Toplevel(self.frame)
         dialog.withdraw()
         dialog.title(f"Edit {holding['symbol']} Holding")
-        dialog.geometry("400x350")
         dialog.transient(self.frame)
         dialog.configure(bg='#2b3e50')
-        center_dialog(dialog, self.frame)
-        dialog.deiconify()
-        dialog.grab_set()
 
         main_frame = ttk.Frame(dialog, padding=20)
         main_frame.pack(fill='both', expand=True)
 
-        # Symbol (read-only)
-        ttk.Label(main_frame, text="Symbol:").grid(row=0, column=0, padx=5, pady=10, sticky='e')
-        ttk.Label(main_frame, text=holding['symbol'], font=get_scaled_font('Segoe UI', FontSizes.MEDIUM, 'bold')).grid(
-            row=0, column=1, padx=5, pady=10, sticky='w')
+        ttk.Label(main_frame, text="Symbol:").grid(row=0, column=0, padx=5, pady=8, sticky='e')
+        ttk.Label(main_frame, text=holding['symbol'],
+                  font=get_scaled_font('Segoe UI', FontSizes.MEDIUM, 'bold')).grid(
+                  row=0, column=1, padx=5, pady=8, sticky='w')
 
-        # Shares
-        ttk.Label(main_frame, text="Shares:").grid(row=1, column=0, padx=5, pady=10, sticky='e')
+        ttk.Label(main_frame, text="Shares:").grid(row=1, column=0, padx=5, pady=8, sticky='e')
         shares_var = tk.StringVar(value=str(holding['shares']))
-        shares_entry = ttk.Entry(main_frame, textvariable=shares_var, width=15)
-        shares_entry.grid(row=1, column=1, padx=5, pady=10, sticky='w')
+        ttk.Entry(main_frame, textvariable=shares_var, width=18).grid(row=1, column=1, padx=5, pady=8, sticky='w')
 
-        # Purchase Price
-        ttk.Label(main_frame, text="Avg Cost:").grid(row=2, column=0, padx=5, pady=10, sticky='e')
+        ttk.Label(main_frame, text="Avg Cost:").grid(row=2, column=0, padx=5, pady=8, sticky='e')
         price_var = tk.StringVar(value=str(holding['purchase_price']))
-        price_entry = ttk.Entry(main_frame, textvariable=price_var, width=15)
-        price_entry.grid(row=2, column=1, padx=5, pady=10, sticky='w')
+        price_row = ttk.Frame(main_frame)
+        price_row.grid(row=2, column=1, padx=5, pady=8, sticky='w')
+        ttk.Entry(price_row, textvariable=price_var, width=14).pack(side='left')
 
-        # Purchase Date
-        ttk.Label(main_frame, text="Purchase Date:").grid(row=3, column=0, padx=5, pady=10, sticky='e')
-        date_entry = DateEntry(main_frame, width=15)
+        ttk.Label(main_frame, text="Purchase Date:").grid(row=3, column=0, padx=5, pady=8, sticky='e')
+        date_entry = DateEntry(main_frame, width=15, dateformat='%Y-%m-%d')
         if holding.get('purchase_date'):
             try:
                 date_entry.entry.delete(0, 'end')
                 date_entry.entry.insert(0, holding['purchase_date'])
-            except:
+            except Exception:
                 pass
-        date_entry.grid(row=3, column=1, padx=5, pady=10, sticky='w')
+        date_entry.grid(row=3, column=1, padx=5, pady=8, sticky='w')
 
-        # Notes
-        ttk.Label(main_frame, text="Notes:").grid(row=4, column=0, padx=5, pady=10, sticky='e')
+        def _fill_historical_price(event=None):
+            date_str = date_entry.entry.get().strip()
+            if not date_str:
+                return
+            try:
+                target = datetime.strptime(date_str, '%Y-%m-%d').date()
+                if target >= datetime.today().date():
+                    return
+            except ValueError:
+                return
+            price = self._lookup_historical_price(holding['symbol'], date_str)
+            if price:
+                price_var.set(f"{price:.2f}")
+
+        date_entry.bind('<<DateEntrySelected>>', _fill_historical_price)
+        date_entry.entry.bind('<FocusOut>', _fill_historical_price)
+        tb.Button(price_row, text="↺", command=_fill_historical_price,
+                  bootstyle="info-outline", width=3).pack(side='left', padx=(4, 0))
+
+        ttk.Label(main_frame, text="Notes:").grid(row=4, column=0, padx=5, pady=8, sticky='e')
         notes_var = tk.StringVar(value=holding.get('notes', '') or '')
-        notes_entry = ttk.Entry(main_frame, textvariable=notes_var, width=30)
-        notes_entry.grid(row=4, column=1, padx=5, pady=10, sticky='w')
+        ttk.Entry(main_frame, textvariable=notes_var, width=28).grid(row=4, column=1, padx=5, pady=8, sticky='w')
 
-        # Buttons
         btn_frame = ttk.Frame(main_frame)
-        btn_frame.grid(row=5, column=0, columnspan=2, pady=20)
+        btn_frame.grid(row=5, column=0, columnspan=2, pady=12)
 
         def save_changes():
             try:
@@ -729,7 +797,6 @@ class StockManagementTab:
             except ValueError:
                 show_warning(dialog, "Invalid number format.")
                 return
-
             self.data_manager.update_stock_holding(
                 holding_id=holding['id'],
                 shares=new_shares,
@@ -743,6 +810,117 @@ class StockManagementTab:
 
         tb.Button(btn_frame, text="Save", command=save_changes, bootstyle="success").pack(side='left', padx=10)
         tb.Button(btn_frame, text="Cancel", command=dialog.destroy, bootstyle="secondary").pack(side='left', padx=10)
+
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
+
+    def _sell_selected(self):
+        """Sell shares from the selected holding"""
+        selection = self.tree.selection()
+        if not selection:
+            show_warning(self.frame, "Please select a holding to sell.")
+            return
+        holding_id = int(selection[0].replace('holding_', ''))
+        holding = self.data_manager.get_stock_holding(holding_id)
+        if not holding:
+            show_error(self.frame, "Could not find holding data.")
+            return
+        self._show_sell_dialog(holding)
+
+    def _show_sell_dialog(self, holding):
+        """Show dialog to sell shares from a holding"""
+        dialog = tk.Toplevel(self.frame)
+        dialog.withdraw()
+        dialog.title(f"Sell {holding['symbol']}")
+        dialog.transient(self.frame)
+        dialog.configure(bg='#2b3e50')
+
+        main_frame = ttk.Frame(dialog, padding=20)
+        main_frame.pack(fill='both', expand=True)
+
+        # Symbol
+        ttk.Label(main_frame, text="Symbol:").grid(row=0, column=0, padx=5, pady=8, sticky='e')
+        ttk.Label(main_frame, text=holding['symbol'],
+                  font=get_scaled_font('Segoe UI', FontSizes.MEDIUM, 'bold')).grid(
+                  row=0, column=1, padx=5, pady=8, sticky='w')
+
+        # Shares owned
+        ttk.Label(main_frame, text="Shares Owned:").grid(row=1, column=0, padx=5, pady=8, sticky='e')
+        ttk.Label(main_frame, text=f"{holding['shares']:,.4f}").grid(
+                  row=1, column=1, padx=5, pady=8, sticky='w')
+
+        # Shares to sell
+        ttk.Label(main_frame, text="Shares to Sell:").grid(row=2, column=0, padx=5, pady=8, sticky='e')
+        sell_shares_var = tk.StringVar(value=str(holding['shares']))
+        sell_shares_entry = ttk.Entry(main_frame, textvariable=sell_shares_var, width=15)
+        sell_shares_entry.grid(row=2, column=1, padx=5, pady=8, sticky='w')
+
+        # Sell price
+        ttk.Label(main_frame, text="Sell Price / Share:").grid(row=3, column=0, padx=5, pady=8, sticky='e')
+        current_price = self._get_current_price(holding['symbol'])
+        sell_price_var = tk.StringVar(value=f"{current_price:.2f}" if current_price else "")
+        sell_price_entry = ttk.Entry(main_frame, textvariable=sell_price_var, width=15)
+        sell_price_entry.grid(row=3, column=1, padx=5, pady=8, sticky='w')
+
+        # Sell date
+        ttk.Label(main_frame, text="Sell Date:").grid(row=4, column=0, padx=5, pady=8, sticky='e')
+        sell_date_entry = DateEntry(main_frame, width=15, dateformat='%Y-%m-%d')
+        sell_date_entry.grid(row=4, column=1, padx=5, pady=8, sticky='w')
+
+        # Portfolio cash note
+        portfolio_id = holding.get('portfolio_id')
+        if portfolio_id:
+            cash = self.data_manager.get_portfolio_cash(portfolio_id)
+            portfolio = self.data_manager.get_portfolio(portfolio_id)
+            pname = portfolio['name'] if portfolio else "portfolio"
+            note_text = f"Proceeds added to '{pname}' cash (current: ${cash:,.2f})"
+        else:
+            note_text = "Proceeds will not be tracked (no portfolio assigned)"
+        ttk.Label(main_frame, text=note_text, foreground='gray',
+                  font=get_scaled_font('Segoe UI', FontSizes.TINY),
+                  wraplength=300).grid(row=5, column=0, columnspan=2, pady=(4, 0))
+
+        btn_frame = ttk.Frame(main_frame)
+        btn_frame.grid(row=6, column=0, columnspan=2, pady=15)
+
+        def confirm_sell():
+            try:
+                shares_to_sell = float(sell_shares_var.get())
+                price = float(sell_price_var.get())
+            except ValueError:
+                show_warning(dialog, "Invalid shares or price value.")
+                return
+            if shares_to_sell <= 0:
+                show_warning(dialog, "Shares to sell must be greater than 0.")
+                return
+            if shares_to_sell > holding['shares'] + 1e-9:
+                show_warning(dialog, f"Cannot sell more than {holding['shares']:,.4f} shares.")
+                return
+            sell_date = sell_date_entry.entry.get()
+            ok = self.data_manager.sell_stock_holding(
+                holding_id=holding['id'],
+                shares_to_sell=shares_to_sell,
+                price_per_share=price,
+                sell_date=sell_date
+            )
+            if ok:
+                proceeds = shares_to_sell * price
+                dialog.destroy()
+                self.update_display()
+                self.refresh_callback()
+                show_info(self.frame,
+                          f"Sold {shares_to_sell:,.4f} shares of {holding['symbol']} "
+                          f"for ${proceeds:,.2f}.")
+            else:
+                show_error(dialog, "Failed to record sell transaction.")
+
+        tb.Button(btn_frame, text="Sell", command=confirm_sell, bootstyle="danger").pack(side='left', padx=10)
+        tb.Button(btn_frame, text="Cancel", command=dialog.destroy, bootstyle="secondary").pack(side='left', padx=10)
+
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
 
     def _delete_selected(self):
         """Delete the selected holding"""

@@ -653,11 +653,9 @@ Return on Investment: {roi:.2f}%"""
         self.logger.debug("Entered")
         """Add new possession dialog"""
         dialog = tk.Toplevel(self.frame)
+        dialog.withdraw()
         dialog.title("Add Possession")
-        dialog.geometry("400x350")
         dialog.transient(self.frame)
-        dialog.grab_set()
-        center_dialog(dialog, self.frame)
 
         ttk.Label(dialog, text="Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
@@ -704,16 +702,17 @@ Return on Investment: {roi:.2f}%"""
                 show_error(dialog, "Error", "Failed to save possession")
 
         ttk.Button(dialog, text="Save", command=save).grid(row=6, column=0, columnspan=2, pady=10)
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
 
     def _add_investment(self):
         self.logger.debug("Entered")
         """Add new investment dialog"""
         dialog = tk.Toplevel(self.frame)
+        dialog.withdraw()
         dialog.title("Add Investment")
-        dialog.geometry("400x360")
         dialog.transient(self.frame)
-        dialog.grab_set()
-        center_dialog(dialog, self.frame)
 
         ttk.Label(dialog, text="Account Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
@@ -765,16 +764,17 @@ Return on Investment: {roi:.2f}%"""
                 show_error(dialog, "Error", "Failed to save investment")
 
         ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
 
     def _add_savings(self):
         self.logger.debug("Entered")
         """Add new savings account dialog"""
         dialog = tk.Toplevel(self.frame)
+        dialog.withdraw()
         dialog.title("Add Savings Account")
-        dialog.geometry("400x360")
         dialog.transient(self.frame)
-        dialog.grab_set()
-        center_dialog(dialog, self.frame)
 
         ttk.Label(dialog, text="Account Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
@@ -826,16 +826,17 @@ Return on Investment: {roi:.2f}%"""
                 show_error(dialog, "Error", "Failed to save savings account")
 
         ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
 
     def _add_loan(self):
         self.logger.debug("Entered")
         """Add new loan dialog"""
         dialog = tk.Toplevel(self.frame)
+        dialog.withdraw()
         dialog.title("Add Loan")
-        dialog.geometry("400x390")
         dialog.transient(self.frame)
-        dialog.grab_set()
-        center_dialog(dialog, self.frame)
 
         ttk.Label(dialog, text="Loan Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
@@ -910,6 +911,9 @@ Return on Investment: {roi:.2f}%"""
                 show_error(dialog, "Error", "Failed to save loan")
 
         ttk.Button(dialog, text="Save", command=save).grid(row=8, column=0, columnspan=2, pady=10)
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
 
     def _edit_asset(self, asset_type):
         self.logger.debug("Entered")
@@ -1139,11 +1143,9 @@ Return on Investment: {roi:.2f}%"""
         current = current.iloc[0]
 
         dialog = tk.Toplevel(self.frame)
+        dialog.withdraw()
         dialog.title("Edit Possession")
-        dialog.geometry("400x350")
         dialog.transient(self.frame)
-        dialog.grab_set()
-        center_dialog(dialog, self.frame)
 
         ttk.Label(dialog, text="Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
@@ -1198,6 +1200,9 @@ Return on Investment: {roi:.2f}%"""
                 show_error(dialog, "Error", "Failed to update possession")
 
         ttk.Button(dialog, text="Save", command=save).grid(row=6, column=0, columnspan=2, pady=10)
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
 
     def _edit_investment(self, investment_id):
         self.logger.debug("Entered")
@@ -1212,11 +1217,9 @@ Return on Investment: {roi:.2f}%"""
         current = current.iloc[0]
 
         dialog = tk.Toplevel(self.frame)
+        dialog.withdraw()
         dialog.title("Edit Investment")
-        dialog.geometry("400x390")
         dialog.transient(self.frame)
-        dialog.grab_set()
-        center_dialog(dialog, self.frame)
 
         ttk.Label(dialog, text="Account Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
@@ -1283,6 +1286,9 @@ Return on Investment: {roi:.2f}%"""
                 show_error(dialog, "Error", "Failed to update investment")
 
         ttk.Button(dialog, text="Save", command=save).grid(row=8, column=0, columnspan=2, pady=10)
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
 
     def _edit_savings(self, account_id):
         self.logger.debug("Entered")
@@ -1297,11 +1303,9 @@ Return on Investment: {roi:.2f}%"""
         current = current.iloc[0]
 
         dialog = tk.Toplevel(self.frame)
+        dialog.withdraw()
         dialog.title("Edit Savings Account")
-        dialog.geometry("400x390")
         dialog.transient(self.frame)
-        dialog.grab_set()
-        center_dialog(dialog, self.frame)
 
         ttk.Label(dialog, text="Account Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
@@ -1369,6 +1373,10 @@ Return on Investment: {roi:.2f}%"""
 
         ttk.Button(dialog, text="Save", command=save).grid(row=8, column=0, columnspan=2, pady=10)
 
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
+
     def _edit_loan(self, loan_id):
         self.logger.debug("Entered")
         """Edit loan dialog"""
@@ -1382,11 +1390,9 @@ Return on Investment: {roi:.2f}%"""
         current = current.iloc[0]
 
         dialog = tk.Toplevel(self.frame)
+        dialog.withdraw()
         dialog.title("Edit Loan")
-        dialog.geometry("400x420")
         dialog.transient(self.frame)
-        dialog.grab_set()
-        center_dialog(dialog, self.frame)
 
         ttk.Label(dialog, text="Loan Name:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         name_entry = ttk.Entry(dialog, width=30)
@@ -1459,6 +1465,10 @@ Return on Investment: {roi:.2f}%"""
                 show_error(dialog, "Error", "Failed to update loan")
 
         ttk.Button(dialog, text="Save", command=save).grid(row=9, column=0, columnspan=2, pady=10)
+
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
 
     def update_display(self):
         self.logger.debug("Entered")

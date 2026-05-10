@@ -363,11 +363,9 @@ class ImportTab:
         self.logger.debug("Entered")
         """Updated dialog with Contribution type support"""
         dialog = tk.Toplevel(self.frame)
+        dialog.withdraw()
         dialog.title("Edit Transaction Category")
-        dialog.geometry("450x300")
         dialog.transient(self.frame)
-        dialog.grab_set()
-        center_dialog(dialog, self.frame)
 
         # Description (read-only)
         ttk.Label(dialog, text="Description:").grid(row=0, column=0, sticky='w', padx=10, pady=5)
@@ -502,12 +500,10 @@ class ImportTab:
             dialog.destroy()
         ttk.Button(button_frame, text="Save", command=save_edit).pack(side=tk.LEFT, padx=5)
         ttk.Button(button_frame, text="Cancel", command=dialog.destroy).pack(side=tk.LEFT, padx=5)
-        
-        # Center dialog
-        dialog.update_idletasks()
-        x = (dialog.winfo_screenwidth() // 2) - (dialog.winfo_width() // 2)
-        y = (dialog.winfo_screenheight() // 2) - (dialog.winfo_height() // 2)
-        dialog.geometry(f"+{x}+{y}")
+
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
 
     def _update_status_counts(self):
         self.logger.debug("Entered")
@@ -605,11 +601,9 @@ class ImportTab:
     def _show_duplicate_dialog(self, asset_type, name, old_value, new_value):
         """Show dialog for duplicate asset and return user choice: 'keep', 'overwrite', or 'skip'"""
         dialog = tk.Toplevel(self.frame)
+        dialog.withdraw()
         dialog.title(f"Duplicate {asset_type} Found")
-        dialog.geometry("450x250")
         dialog.transient(self.frame)
-        dialog.grab_set()
-        center_dialog(dialog, self.frame)
 
         result = {'choice': 'skip'}
 
@@ -647,17 +641,18 @@ class ImportTab:
         ttk.Button(button_frame, text="Overwrite", command=overwrite).pack(side='left', padx=5)
         ttk.Button(button_frame, text="Skip", command=skip).pack(side='left', padx=5)
 
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
         dialog.wait_window()
         return result['choice']
 
     def _create_progress_dialog(self, title, total_items):
         """Create a progress dialog and return (dialog, progress_var, label_var, update_func)"""
         dialog = tk.Toplevel(self.frame)
+        dialog.withdraw()
         dialog.title(title)
-        dialog.geometry("400x120")
         dialog.transient(self.frame)
-        dialog.grab_set()
-        center_dialog(dialog, self.frame)
         dialog.resizable(False, False)
 
         label_var = tk.StringVar(value="Preparing...")
@@ -666,6 +661,10 @@ class ImportTab:
         progress_var = tk.DoubleVar(value=0)
         progress_bar = ttk.Progressbar(dialog, variable=progress_var, maximum=total_items, length=350)
         progress_bar.pack(padx=20, pady=10)
+
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
 
         def update_progress(current, message):
             progress_var.set(current)
@@ -677,10 +676,9 @@ class ImportTab:
     def _show_backup_assets_popup(self, sections):
         """Show a popup with details of all assets in the backup file"""
         dialog = tk.Toplevel(self.frame)
+        dialog.withdraw()
         dialog.title("Backup File Contents - Assets")
-        dialog.geometry("700x500")
         dialog.transient(self.frame)
-        center_dialog(dialog, self.frame)
 
         # Create notebook for tabs
         notebook = ttk.Notebook(dialog)
@@ -767,6 +765,9 @@ class ImportTab:
                  font=get_scaled_font("Arial", FontSizes.MEDIUM, "bold")).pack(side='left')
 
         ttk.Button(summary_frame, text="Close", command=dialog.destroy).pack(side='right')
+
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
 
     def _preview_backup_file(self, filepath):
         """Preview a backup file by showing assets popup and transactions in tree"""
