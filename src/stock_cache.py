@@ -6,10 +6,6 @@ Also provides rate-limited yfinance API access to prevent rate limiting.
 Cache structure:
   StockCache/
     lists/              - sp500.json, nasdaq100.json  (refreshed at most weekly)
-    performance/
-      1d/2026-05-09.json  - daily snapshot per period (never deleted)
-      5d/...
-      ...
     fundamentals/
       AAPL/2026-05-09.json  - daily snapshot per symbol (never deleted)
       ...
@@ -18,9 +14,10 @@ Cache structure:
 
 Freshness rules:
   - Stock lists: re-fetch from Wikipedia only if file absent OR >7 days old.
-  - Performance / fundamentals: one snapshot per calendar day.
+  - Fundamentals: one snapshot per calendar day.
       Fresh if: written today AND (market still open OR written after today's close).
   - Price history: incremental; only missing dates are fetched.
+  - Performance: calculated from price history using calculate_period_change().
   - Nothing is ever auto-cleared; clear_cache() is explicit / user-triggered.
 """
 
@@ -89,7 +86,6 @@ class StockCache:
 
         self._dirs = {
             'lists':        os.path.join(self._cache_dir, 'lists'),
-            'performance':  os.path.join(self._cache_dir, 'performance'),
             'fundamentals': os.path.join(self._cache_dir, 'fundamentals'),
             'price_history': os.path.join(self._cache_dir, 'price_history'),
         }
@@ -109,12 +105,6 @@ class StockCache:
         safe_key = key.replace('/', '_').replace('\\', '_')
         return os.path.join(self._dirs.get(category, self._cache_dir), f"{safe_key}.json")
 
-    def _get_performance_file(self, period: str, date_str: str = None) -> str:
-        """Path to a dated performance snapshot: performance/<period>/<date>.json"""
-        if date_str is None:
-            date_str = datetime.now().strftime('%Y-%m-%d')
-        return os.path.join(self._dirs['performance'], period, f"{date_str}.json")
-
     def _get_fundamentals_file(self, symbol: str, date_str: str = None) -> str:
         """Path to a dated fundamentals snapshot: fundamentals/<symbol>/<date>.json"""
         if date_str is None:
@@ -129,9 +119,9 @@ class StockCache:
         """True if today's cached file does NOT need re-fetching.
 
         A file is fresh when:
-          - It was written today, AND
-          - Either the market is still open (or it's a weekend),
-            OR the file was written AFTER today's market close.
+          - It was written within the last hour, OR
+          - It was written today AND after market close, OR
+          - It's a weekend and was written today.
         This ensures we re-fetch once after close to capture final prices,
         but not on every subsequent access.
         """
@@ -139,7 +129,12 @@ class StockCache:
             return False
         try:
             mtime_utc = datetime.fromtimestamp(os.path.getmtime(file_path), tz=timezone.utc)
-            today_utc = datetime.now(timezone.utc).date()
+            now_utc = datetime.now(timezone.utc)
+            today_utc = now_utc.date()
+
+            # Fresh if written within the last hour (regardless of date)
+            if (now_utc - mtime_utc) < timedelta(hours=1):
+                return True
 
             if mtime_utc.date() != today_utc:
                 return False
@@ -148,12 +143,12 @@ class StockCache:
             if is_weekend():
                 return True
 
-            # Market still open: use what we have
-            if not is_after_market_close():
-                return True
+            # Market closed: fresh if written after today's close
+            if is_after_market_close():
+                return mtime_utc >= _market_close_utc()
 
-            # Market closed: only fresh if written after today's close
-            return mtime_utc >= _market_close_utc()
+            # Market still open: use what we have (already checked 1-hour rule above)
+            return True
 
         except Exception:
             return False
@@ -236,89 +231,6 @@ class StockCache:
         if data and self._validate_stock_list(data):
             return [tuple(item) for item in data]
         return None
-
-    # ========================================
-    # Performance Data Caching  (date-based)
-    # ========================================
-
-    def get_performance_data(self, period: str) -> Optional[Dict[str, float]]:
-        """Return today's performance snapshot, or None if a fresh fetch is needed."""
-        cache_key = f"performance_{period}"
-        today_str = datetime.now().strftime('%Y-%m-%d')
-
-        # Session memory – valid for today without re-checking disk freshness
-        if cache_key in self._memory_cache:
-            mem = self._memory_cache[cache_key]
-            if mem.get('date') == today_str:
-                return mem['data']
-
-        # Disk cache – check freshness before trusting
-        file_path = self._get_performance_file(period, today_str)
-        if self._is_today_data_fresh(file_path):
-            data = self._read_cache_file(file_path)
-            if data and 'performance' in data:
-                self._memory_cache[cache_key] = {
-                    'data': data['performance'],
-                    'date': today_str,
-                }
-                return data['performance']
-
-        return None
-
-    def get_single_performance(self, symbol: str, period: str) -> Optional[float]:
-        perf_data = self.get_performance_data(period)
-        if perf_data and symbol in perf_data:
-            return perf_data[symbol]
-        return None
-
-    def save_performance_data(self, period: str, performance: Dict[str, float]):
-        """Persist today's full performance snapshot to disk."""
-        today_str = datetime.now().strftime('%Y-%m-%d')
-        file_path = self._get_performance_file(period, today_str)
-        data = {
-            'timestamp': datetime.now().isoformat(),
-            'period': period,
-            'date': today_str,
-            'performance': performance,
-        }
-        self._write_cache_file(file_path, data)
-        self._memory_cache[f"performance_{period}"] = {
-            'data': performance,
-            'date': today_str,
-        }
-
-    def update_performance(self, symbol: str, period: str, change: float):
-        """Merge a single symbol's result into today's in-memory snapshot."""
-        cache_key = f"performance_{period}"
-        today_str = datetime.now().strftime('%Y-%m-%d')
-
-        # Accumulate into existing today memory or start fresh
-        if cache_key in self._memory_cache and self._memory_cache[cache_key].get('date') == today_str:
-            perf_data = dict(self._memory_cache[cache_key]['data'])
-        else:
-            # Seed from disk if today's file already exists
-            file_path = self._get_performance_file(period, today_str)
-            disk = self._read_cache_file(file_path) if os.path.exists(file_path) else None
-            perf_data = dict(disk.get('performance', {})) if disk else {}
-
-        perf_data[symbol] = change
-        self._memory_cache[cache_key] = {'data': perf_data, 'date': today_str}
-
-    def flush_performance_cache(self, period: str):
-        """Write today's in-memory performance snapshot to disk."""
-        cache_key = f"performance_{period}"
-        today_str = datetime.now().strftime('%Y-%m-%d')
-        mem = self._memory_cache.get(cache_key)
-        if mem and mem.get('date') == today_str:
-            self.save_performance_data(period, mem['data'])
-
-    def get_missing_symbols(self, symbols: List[str], period: str) -> List[str]:
-        """Return symbols absent from today's performance cache."""
-        cached = self.get_performance_data(period)
-        if cached is None:
-            # No fresh snapshot at all – everything needs fetching
-            return list(symbols)
-        return [s for s in symbols if s not in cached]
 
     # ========================================
     # Fundamentals Data Caching  (date-based)
@@ -503,6 +415,34 @@ class StockCache:
                 result[symbol] = prices
         return result
 
+    def update_fundamentals_partial(self, symbol: str, updates: Dict):
+        """Merge updates into today's fundamentals without overwriting existing fields."""
+        existing = self.get_fundamentals(symbol) or self.get_any_fundamentals(symbol) or {}
+        for key, value in updates.items():
+            if value is not None:
+                existing[key] = value
+        self.save_fundamentals(symbol, existing)
+
+    def get_symbols_needing_ratios(self, symbols: List[str]) -> List[str]:
+        """Return symbols that need ticker.info calls for fundamental ratios.
+
+        These ratios cannot be obtained from yf.download() and require ticker.info:
+        - pe_ratio, pb_ratio, peg_ratio, dividend_yield, forward_pe, profit_margin, marketCap
+        """
+        required_ratios = ['pe_ratio', 'pb_ratio', 'peg_ratio']
+        needs_ratios = []
+
+        for symbol in symbols:
+            fund = self.get_fundamentals(symbol)
+            if not fund:
+                needs_ratios.append(symbol)
+                continue
+            # Check if any required ratio is missing
+            if any(fund.get(r) is None for r in required_ratios):
+                needs_ratios.append(symbol)
+
+        return needs_ratios
+
     # ========================================
     # Cache Management  (user-triggered only)
     # ========================================
@@ -536,7 +476,6 @@ class StockCache:
     def get_cache_stats(self) -> Dict:
         stats = {
             'lists': 0,
-            'performance': 0,
             'fundamentals': 0,
             'price_history': 0,
             'total_size_mb': 0,
@@ -641,6 +580,7 @@ class YFinanceRateLimiter:
     DEFAULT_DELAY = 0.25
     BURST_DELAY   = 0.5
     BATCH_DELAY   = 1.0
+    RATE_LIMIT_PAUSE = 60.0  # Pause duration when rate limited
 
     @classmethod
     def get_instance(cls) -> 'YFinanceRateLimiter':
@@ -656,6 +596,7 @@ class YFinanceRateLimiter:
         self._call_count = 0
         self._error_count = 0
         self._lock = threading.Lock()
+        self._paused_until = 0.0  # Timestamp when pause ends
 
     def _get_delay(self) -> float:
         if self._error_count > 0:
@@ -664,7 +605,39 @@ class YFinanceRateLimiter:
             return self.BURST_DELAY
         return self.DEFAULT_DELAY
 
+    def _wait_if_paused(self):
+        """Wait if rate limiting pause is active. Returns True if we waited."""
+        now = time.time()
+        if now < self._paused_until:
+            wait_time = self._paused_until - now
+            self.logger.info(f"Rate limit pause active, waiting {wait_time:.1f}s...")
+            # Check for shutdown periodically during long waits
+            while time.time() < self._paused_until:
+                if is_shutting_down():
+                    return True
+                remaining = self._paused_until - time.time()
+                time.sleep(min(1.0, remaining) if remaining > 0 else 0)
+            self.logger.info("Rate limit pause ended, resuming requests")
+            return True
+        return False
+
+    def trigger_rate_limit_pause(self):
+        """Pause all API requests for 60 seconds due to rate limiting."""
+        with self._lock:
+            self._paused_until = time.time() + self.RATE_LIMIT_PAUSE
+            self._error_count = 0  # Reset error count after pause
+            self.logger.warning(f"Rate limit hit! Pausing all requests for {self.RATE_LIMIT_PAUSE}s")
+
+    def is_paused(self) -> bool:
+        """Check if rate limiting pause is currently active."""
+        return time.time() < self._paused_until
+
     def wait(self):
+        # First check if we're in a rate limit pause
+        self._wait_if_paused()
+        if is_shutting_down():
+            return
+
         with self._lock:
             now = time.time()
             elapsed = now - self._last_call_time
@@ -675,6 +648,11 @@ class YFinanceRateLimiter:
             self._call_count += 1
 
     def wait_for_batch(self):
+        # First check if we're in a rate limit pause
+        self._wait_if_paused()
+        if is_shutting_down():
+            return
+
         with self._lock:
             now = time.time()
             elapsed = now - self._last_call_time
@@ -687,6 +665,10 @@ class YFinanceRateLimiter:
         with self._lock:
             self._error_count += 1
             self.logger.warning(f"YFinance API error reported, error count: {self._error_count}")
+
+    def report_rate_limit(self):
+        """Report a rate limit error and trigger 60-second pause."""
+        self.trigger_rate_limit_pause()
 
     def report_success(self):
         with self._lock:
@@ -722,17 +704,161 @@ def get_yfinance_query_count() -> int:
     return _yf_query_count
 
 
+def _is_rate_limit_error(error: Exception) -> bool:
+    """Check if an exception indicates rate limiting."""
+    error_str = str(error).lower()
+    return any(indicator in error_str for indicator in [
+        '429', 'too many requests', 'rate limit', 'ratelimit',
+        'exceeded', 'throttl', 'try again later'
+    ])
+
+
 def rate_limited_ticker(symbol: str):
+    """Get a yfinance Ticker with rate limiting.
+
+    Note: This only creates the Ticker object - no API call is made until
+    you access properties like .info, .history, etc.
+    """
     import yfinance as yf
-    get_rate_limiter().wait()
+    limiter = get_rate_limiter()
+
+    if is_shutting_down():
+        return None
+
+    limiter.wait()
     _increment_query_count(f"Ticker({symbol})")
     return yf.Ticker(symbol)
 
 
+def fetch_ticker_info(symbol: str, max_retries: int = 2) -> Optional[Dict]:
+    """Fetch ticker info with rate limiting and retry on rate limit errors.
+
+    This actually makes an API call to get the ticker's info dict.
+    Use this when you need the actual data, not during loading screen.
+    """
+    limiter = get_rate_limiter()
+
+    for attempt in range(max_retries + 1):
+        if is_shutting_down():
+            return None
+
+        try:
+            ticker = rate_limited_ticker(symbol)
+            if ticker is None:
+                return None
+            info = ticker.info
+            limiter.report_success()
+            return info
+        except Exception as e:
+            if _is_rate_limit_error(e):
+                Logger.get_instance().warning(f"Rate limit detected for {symbol}: {e}")
+                limiter.report_rate_limit()
+                if attempt < max_retries:
+                    continue  # Retry after pause
+            else:
+                limiter.report_error()
+                raise
+
+    return None
+
+
 def rate_limited_download(*args, **kwargs):
+    """Download data with rate limiting and retry on rate limit errors."""
     import yfinance as yf
-    get_rate_limiter().wait_for_batch()
-    _increment_query_count(f"download({args[0] if args else '?'})")
-    # threads=False avoids yfinance spawning non-daemon threads that delay app shutdown
-    kwargs.setdefault('threads', False)
-    return yf.download(*args, **kwargs)
+    limiter = get_rate_limiter()
+    max_retries = 2
+
+    for attempt in range(max_retries + 1):
+        if is_shutting_down():
+            return None
+
+        limiter.wait_for_batch()
+        _increment_query_count(f"download({args[0] if args else '?'})")
+        # threads=False avoids yfinance spawning non-daemon threads that delay app shutdown
+        kwargs.setdefault('threads', False)
+
+        try:
+            result = yf.download(*args, **kwargs)
+            # Check if result is empty which may indicate rate limiting
+            if result is not None and not result.empty:
+                limiter.report_success()
+            return result
+        except Exception as e:
+            if _is_rate_limit_error(e):
+                Logger.get_instance().warning(f"Rate limit detected during download: {e}")
+                limiter.report_rate_limit()
+                if attempt < max_retries:
+                    continue  # Retry after pause
+            else:
+                limiter.report_error()
+            raise
+
+    return yf.download(*args, **kwargs)  # Final attempt
+
+
+def batch_fetch_price_fundamentals(symbols: List[str]) -> Dict[str, Dict]:
+    """Batch fetch price-related fundamentals using yf.download().
+
+    Returns dict of {symbol: {currentPrice, volume, fiftyTwoWeekHigh, fiftyTwoWeekLow}}
+    This is much faster than individual ticker.info calls for getting price data.
+    """
+    import pandas as pd
+    logger = Logger.get_instance()
+    results = {}
+
+    if not symbols or is_shutting_down():
+        return results
+
+    try:
+        # Fetch 1 year of data to calculate 52-week high/low
+        data = rate_limited_download(
+            symbols,
+            period='1y',
+            group_by='ticker',
+            progress=False,
+        )
+
+        if data is None or data.empty:
+            return results
+
+        # Handle single vs multiple symbols
+        if len(symbols) == 1:
+            symbol = symbols[0]
+            if 'Close' in data.columns and 'High' in data.columns and 'Low' in data.columns:
+                closes = data['Close'].dropna()
+                highs = data['High'].dropna()
+                lows = data['Low'].dropna()
+                if len(closes) > 0:
+                    results[symbol] = {
+                        'currentPrice': float(closes.iloc[-1]),
+                        'volume': int(data['Volume'].iloc[-1]) if 'Volume' in data.columns and pd.notna(data['Volume'].iloc[-1]) else 0,
+                        'fiftyTwoWeekHigh': float(highs.max()),
+                        'fiftyTwoWeekLow': float(lows.min()),
+                    }
+        else:
+            for symbol in symbols:
+                try:
+                    if symbol not in data.columns.get_level_values(0):
+                        continue
+                    sym_data = data[symbol]
+                    if 'Close' not in sym_data.columns:
+                        continue
+                    closes = sym_data['Close'].dropna()
+                    highs = sym_data['High'].dropna() if 'High' in sym_data.columns else closes
+                    lows = sym_data['Low'].dropna() if 'Low' in sym_data.columns else closes
+                    if len(closes) > 0:
+                        results[symbol] = {
+                            'currentPrice': float(closes.iloc[-1]),
+                            'volume': int(sym_data['Volume'].iloc[-1]) if 'Volume' in sym_data.columns and pd.notna(sym_data['Volume'].iloc[-1]) else 0,
+                            'fiftyTwoWeekHigh': float(highs.max()),
+                            'fiftyTwoWeekLow': float(lows.min()),
+                        }
+                except Exception as e:
+                    logger.debug(f"Error processing {symbol} in batch: {e}")
+
+        logger.info(f"Batch fetched price fundamentals for {len(results)}/{len(symbols)} symbols")
+
+    except Exception as e:
+        logger.error(f"Error in batch_fetch_price_fundamentals: {e}")
+
+    return results

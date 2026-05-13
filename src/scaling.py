@@ -6,7 +6,6 @@ the application displays correctly on screens of various sizes.
 
 import tkinter as tk
 
-
 class ScalingManager:
     """Manages UI scaling based on screen size and DPI"""
 

@@ -15,8 +15,8 @@ import threading
 
 from Logger import Logger
 from utils import show_info, show_warning
-from stock_discovery_tab import get_stock_data, SECTORS, batch_fetch_performance
-from stock_cache import get_cache, rate_limited_ticker, calculate_period_change, is_shutting_down
+from stock_discovery_tab import get_stock_data, SECTORS
+from stock_cache import get_cache, calculate_period_change, is_shutting_down
 from scaling import FontSizes, get_scaled_font
 
 
@@ -326,7 +326,7 @@ class StockSummaryTab:
                 self.logger.error(f"after() failed: {e}")
 
     def _analyze_market_worker(self, period):
-        """Background thread: build full analysis from cache, fetch only what's missing."""
+        """Background thread: show cached data immediately, then update fundamentals."""
         try:
             stock_data = get_stock_data()
             sp500_stocks = [s for s in stock_data if s[4] and s[3] == 'Stock']
@@ -338,104 +338,147 @@ class StockSummaryTab:
             all_symbols = [s[0] for s in sp500_stocks]
             cache = get_cache()
 
-            # -- Performance: batch fetch only missing symbols -----------------
-            self._safe_after(lambda: self.loading_label.config(text="Loading performance data..."))
-            symbols_needing_perf = cache.get_missing_symbols(all_symbols, period)
-            if symbols_needing_perf and not is_shutting_down():
-                batch_perf = batch_fetch_performance(symbols_needing_perf, period)
-                for symbol, change in batch_perf.items():
-                    cache.update_performance(symbol, period, change)
+            # -- Step 1: Immediately show results from any cached data ----------
+            self._safe_after(lambda: self.loading_label.config(text="Loading cached data..."))
+            stock_changes, stock_info = self._build_analysis_from_cache(all_symbols, period, cache)
 
-            # -- Fundamentals: fetch only stale symbols ------------------------
-            self._safe_after(lambda: self.loading_label.config(text="Loading fundamental data..."))
+            # Check if we need to update fundamentals
             symbols_needing_fund = cache.get_stale_fundamentals(all_symbols)
-            if symbols_needing_fund and not is_shutting_down():
-                self._fetch_missing_fundamentals(symbols_needing_fund, cache)
+            needs_update = bool(symbols_needing_fund)
+
+            if stock_changes:
+                # Show cached data immediately (keep loading indicator if updates needed)
+                self._safe_after(
+                    lambda sc=stock_changes, si=stock_info, updating=needs_update:
+                    self._finalize_market_analysis(sc, si, sector_stocks, sp500_stocks, keep_loading=updating)
+                )
 
             if is_shutting_down():
                 return
 
-            # -- Build results entirely from cache -----------------------------
-            self._safe_after(lambda: self.loading_label.config(text="Calculating metrics..."))
-            stock_changes = {}
-            stock_info = {}
+            # -- Step 2: Update stale fundamentals in background ----------------
+            if needs_update and not is_shutting_down():
+                self._safe_after(lambda n=len(symbols_needing_fund):
+                    self.loading_label.config(text=f"Updating {n} fundamentals..."))
+                self._fetch_missing_fundamentals(symbols_needing_fund, cache)
 
-            for symbol in all_symbols:
-                # Performance: try explicit cache then compute from price history
-                change = cache.get_single_performance(symbol, period)
-                if change is None:
-                    prices = cache.get_price_history(symbol)
-                    if prices:
-                        change = calculate_period_change(prices, period)
+                if is_shutting_down():
+                    return
 
-                cached_fund = cache.get_fundamentals(symbol) or {}
-                high  = cached_fund.get('fiftyTwoWeekHigh', 0)
-                low   = cached_fund.get('fiftyTwoWeekLow', 0)
-                price = cached_fund.get('currentPrice', 0)
+                # -- Step 3: Rebuild analysis with fresh data -------------------
+                self._safe_after(lambda: self.loading_label.config(text="Refreshing summary..."))
+                stock_changes, stock_info = self._build_analysis_from_cache(all_symbols, period, cache)
 
-                week_52_pos = None
-                if high and low and price and (high - low) > 0:
-                    week_52_pos = ((price - low) / (high - low)) * 100
-
-                if change is not None:
-                    stock_changes[symbol] = change
-                    stock_info[symbol] = {
-                        'symbol': symbol,
-                        'change': change,
-                        'pe_ratio': cached_fund.get('pe_ratio'),
-                        'pb_ratio': cached_fund.get('pb_ratio'),
-                        'peg_ratio': cached_fund.get('peg_ratio'),
-                        'dividend_yield': cached_fund.get('dividend_yield'),
-                        'forward_pe': cached_fund.get('forward_pe'),
-                        'profit_margin': cached_fund.get('profit_margin'),
-                        'week_52_position': week_52_pos,
-                        'current_price': price,
-                    }
-
-            cache.flush_performance_cache(period)
-
-            self._safe_after(
-                lambda sc=stock_changes, si=stock_info:
-                self._finalize_market_analysis(sc, si, sector_stocks, sp500_stocks)
-            )
+                self._safe_after(
+                    lambda sc=stock_changes, si=stock_info:
+                    self._finalize_market_analysis(sc, si, sector_stocks, sp500_stocks, keep_loading=False)
+                )
+            elif not stock_changes:
+                # No cached data and no updates needed
+                self._safe_after(self._finish_loading)
 
         except Exception as e:
             self.logger.error(f"Market analysis worker crashed: {e}", exc_info=True)
             self._safe_after(self._analysis_failed)
 
+    def _build_analysis_from_cache(self, all_symbols, period, cache):
+        """Build stock_changes and stock_info dicts from cached data."""
+        stock_changes = {}
+        stock_info = {}
+
+        for symbol in all_symbols:
+            # Calculate performance from price history
+            prices = cache.get_price_history(symbol)
+            change = calculate_period_change(prices, period) if prices else None
+
+            # Use any cached fundamentals (today or older)
+            cached_fund = cache.get_fundamentals(symbol) or cache.get_any_fundamentals(symbol) or {}
+            high = cached_fund.get('fiftyTwoWeekHigh', 0)
+            low = cached_fund.get('fiftyTwoWeekLow', 0)
+            price = cached_fund.get('currentPrice', 0)
+
+            week_52_pos = None
+            if high and low and price and (high - low) > 0:
+                week_52_pos = ((price - low) / (high - low)) * 100
+
+            if change is not None:
+                stock_changes[symbol] = change
+                stock_info[symbol] = {
+                    'symbol': symbol,
+                    'change': change,
+                    'pe_ratio': cached_fund.get('pe_ratio'),
+                    'pb_ratio': cached_fund.get('pb_ratio'),
+                    'peg_ratio': cached_fund.get('peg_ratio'),
+                    'dividend_yield': cached_fund.get('dividend_yield'),
+                    'forward_pe': cached_fund.get('forward_pe'),
+                    'profit_margin': cached_fund.get('profit_margin'),
+                    'week_52_position': week_52_pos,
+                    'current_price': price,
+                }
+
+        return stock_changes, stock_info
+
+    def _finish_loading(self):
+        """Called when loading completes without needing updates."""
+        self.is_loading = False
+        self.loading_label.config(text="")
+        self.refresh_btn.config(state='normal')
+
     def _fetch_missing_fundamentals(self, symbols, cache):
-        """Fetch fundamentals sequentially with rate-limit-aware backoff."""
+        """Fetch fundamentals using batch download first, then ticker.info for ratios."""
         import time
-        from stock_cache import get_rate_limiter
+        from stock_cache import get_rate_limiter, batch_fetch_price_fundamentals, fetch_ticker_info
         limiter = get_rate_limiter()
 
-        for symbol in symbols:
+        if is_shutting_down() or not symbols:
+            return
+
+        # Step 1: Batch fetch price-related data (currentPrice, volume, 52-week high/low)
+        # This is much faster than individual ticker.info calls
+        self._safe_after(lambda: self.loading_label.config(text="Batch fetching price data..."))
+        batch_results = batch_fetch_price_fundamentals(symbols)
+
+        # Update cache with batch results
+        for symbol, price_data in batch_results.items():
+            if is_shutting_down():
+                return
+            cache.update_fundamentals_partial(symbol, price_data)
+
+        if is_shutting_down():
+            return
+
+        # Step 2: Determine which symbols still need ticker.info for fundamental ratios
+        symbols_needing_ratios = cache.get_symbols_needing_ratios(symbols)
+        self.logger.info(f"Batch updated {len(batch_results)} symbols, {len(symbols_needing_ratios)} still need ratios")
+
+        if not symbols_needing_ratios:
+            return
+
+        # Step 3: Fetch fundamental ratios individually (P/E, P/B, etc.)
+        self._safe_after(lambda n=len(symbols_needing_ratios):
+            self.loading_label.config(text=f"Fetching {n} fundamental ratios..."))
+
+        for symbol in symbols_needing_ratios:
             if is_shutting_down():
                 return
 
-            # Retry up to 3 times with exponential backoff on rate-limit errors
             for attempt in range(3):
                 try:
-                    ticker = rate_limited_ticker(symbol)
-                    info = ticker.info
-                    # info can return an empty/stub dict on soft rate limits
+                    info = fetch_ticker_info(symbol)
                     if not info or len(info) < 5:
                         raise ValueError("Empty or stub response — likely rate limited")
                     fund_data = {
                         'longName':         info.get('longName') or info.get('shortName', ''),
                         'marketCap':        info.get('marketCap', 0),
-                        'volume':           info.get('volume') or info.get('regularMarketVolume', 0),
                         'pe_ratio':         info.get('trailingPE') or info.get('forwardPE'),
                         'pb_ratio':         info.get('priceToBook'),
                         'peg_ratio':        info.get('pegRatio'),
                         'dividend_yield':   info.get('dividendYield'),
                         'forward_pe':       info.get('forwardPE'),
                         'profit_margin':    info.get('profitMargins'),
-                        'fiftyTwoWeekHigh': info.get('fiftyTwoWeekHigh', 0),
-                        'fiftyTwoWeekLow':  info.get('fiftyTwoWeekLow', 0),
-                        'currentPrice':     info.get('currentPrice') or info.get('regularMarketPrice') or 0,
                     }
-                    cache.save_fundamentals(symbol, fund_data)
+                    # Use partial update to merge with existing price data
+                    cache.update_fundamentals_partial(symbol, fund_data)
                     limiter.report_success()
                     break
                 except Exception as e:
@@ -447,17 +490,17 @@ class StockSummaryTab:
                         self.logger.warning(f"Rate limited on {symbol}, backing off {backoff}s")
                         time.sleep(backoff)
                     else:
-                        self.logger.error(f"Failed to fetch fundamentals for {symbol}: {e}")
+                        self.logger.error(f"Failed to fetch ratios for {symbol}: {e}")
                         break
 
-            time.sleep(1.5)
+            time.sleep(0.5)  # Shorter delay since batch already did heavy lifting
 
     def _analysis_failed(self):
         self.is_loading = False
         self.loading_label.config(text="Analysis failed — try Refresh")
         self.refresh_btn.config(state='normal')
 
-    def _finalize_market_analysis(self, stock_changes, stock_info, sector_stocks, sp500_stocks):
+    def _finalize_market_analysis(self, stock_changes, stock_info, sector_stocks, sp500_stocks, keep_loading=False):
         """Compute sector metrics and opportunities, then update the display."""
         sector_metrics = {}
         for sector, stocks in sector_stocks.items():
@@ -484,7 +527,7 @@ class StockSummaryTab:
         self.undervalued_stocks = undervalued[:15]
         self.overvalued_stocks  = overvalued[:15]
         self.data_loaded = True
-        self._update_display()
+        self._update_display(keep_loading=keep_loading)
 
     def _find_opportunities(self, sp500_stocks, stock_changes, stock_info, sector_metrics):
         """Identify potentially undervalued and overvalued stocks using multiple metrics"""
@@ -640,11 +683,12 @@ class StockSummaryTab:
 
         return undervalued, overvalued
 
-    def _update_display(self):
+    def _update_display(self, keep_loading=False):
         """Update all displays with analysis results"""
-        self.is_loading = False
-        self.loading_label.config(text="")
-        self.refresh_btn.config(state='normal')
+        if not keep_loading:
+            self.is_loading = False
+            self.loading_label.config(text="")
+            self.refresh_btn.config(state='normal')
 
         self._update_sector_chart()
         self._update_sector_table()

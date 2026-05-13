@@ -75,8 +75,8 @@ class AppLauncher:
 
     def start(self):
         """Start the application with loading screen"""
-        # Show loading screen
-        self.loading_screen = LoadingScreen(self.root)
+        # Show loading screen with callback for when Launch is clicked
+        self.loading_screen = LoadingScreen(self.root, on_complete=self._on_launch_clicked)
         logger.info("Loading screen displayed")
 
         # Start background initialization thread
@@ -105,24 +105,28 @@ class AppLauncher:
             self._load_transactions()
 
             # Step 4: Initialize stock cache directory
-            self._update_progress(55, "Initializing cache...")
+            self._update_progress(45, "Initializing cache...")
             self._load_stock_cache()
 
-            # Step 5: Create dashboard (must be on main thread)
-            self._update_progress(70, "Creating interface...")
+            # Step 5: Load stock data from cache (no API calls)
+            self._update_progress(55, "Loading stock data from cache...")
+            self._preload_cached_stocks()
+
+            # Step 6: Create dashboard (must be on main thread)
+            self._update_progress(75, "Creating interface...")
             self._schedule_on_main(self._create_dashboard_on_main)
 
             # Wait for dashboard creation
             while self.dashboard is None and self._init_error is None:
-                time.sleep(0.05)
+                print("Waiting for dashboard to be created...")
+                time.sleep(1)
 
             if self._init_error:
                 raise self._init_error
 
-            # Step 6: Complete - don't do heavy refresh here
+            # Step 7: Complete - don't do heavy refresh here
             # Let dashboard load data lazily when user views tabs
             self._update_progress(100, "Ready!")
-            time.sleep(5)
             self._init_complete = True
 
         except Exception as e:
@@ -194,6 +198,32 @@ class AppLauncher:
         stats = cache.get_cache_stats()
         logger.info(f"Stock cache initialized: {stats}")
 
+    def _preload_cached_stocks(self):
+        """Pre-load stock data from cache into memory (no API calls)"""
+        from stock_cache import get_cache
+        cache = get_cache()
+
+        # Load cached stock lists
+        sp500 = cache.get_stale_stock_list('sp500')
+        nasdaq100 = cache.get_stale_stock_list('nasdaq100')
+        logger.info(f"Loaded stock lists from cache: S&P500={len(sp500) if sp500 else 0}, Nasdaq100={len(nasdaq100) if nasdaq100 else 0}")
+
+        # Load cached market caps (for sorting/display)
+        market_caps = cache.get_bulk_market_caps()
+        logger.info(f"Loaded {len(market_caps)} market caps from cache")
+
+        # Load cached fundamentals
+        fundamentals = cache.get_bulk_fundamentals()
+        logger.info(f"Loaded {len(fundamentals)} stock fundamentals from cache")
+
+        # Load cached price history for user's holdings
+        if self.data_manager:
+            investments_df = self.data_manager.get_investments_df()
+            if investments_df is not None and not investments_df.empty and 'symbol' in investments_df.columns:
+                symbols = investments_df['symbol'].unique().tolist()
+                price_history = cache.get_bulk_price_history(symbols)
+                logger.info(f"Loaded price history for {len(price_history)}/{len(symbols)} holdings from cache")
+
     def _load_assets_budgets(self):
         """Pre-load assets and budget data"""
         if self.data_manager:
@@ -224,14 +254,17 @@ class AppLauncher:
             logger.info("Initial display refreshed from cache")
 
     def _finish_loading(self):
-        """Complete loading and show dashboard"""
+        """Complete loading and show Launch button"""
         if self.loading_screen:
             self.loading_screen.complete()
-        logger.info("Loading complete, transitioning to dashboard")
+        logger.info("Loading complete, waiting for user to click Launch")
 
+    def _on_launch_clicked(self):
+        """Called when user clicks the Launch button"""
+        logger.info("Launch button clicked, starting background updates...")
         # Schedule background stock updates after dashboard is visible
         if self.dashboard:
-            self.root.after(2000, self._start_background_updates)
+            self.root.after(500, self._start_background_updates)
 
     def _start_background_updates(self):
         """Start background updates for stock data"""

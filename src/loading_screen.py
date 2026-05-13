@@ -24,6 +24,8 @@ class LoadingScreen:
         self._progress_bar = None
         self._status_label = None
         self._determinate_mode = False
+        self._launch_button = None
+        self._version_label = None
 
         # Create the loading screen
         self._create_screen()
@@ -90,14 +92,14 @@ class LoadingScreen:
         self._status_label.pack(pady=15)
 
         # Version/copyright
-        version_label = tk.Label(
+        self._version_label = tk.Label(
             self.frame,
             text="Loading application...",
             font=('Segoe UI', 9),
             fg='#495057',
             bg='#1a1a2e'
         )
-        version_label.pack(pady=(30, 0))
+        self._version_label.pack(pady=(30, 0))
 
     def update_progress(self, progress: int, status: str = None):
         """Update the progress and status text.
@@ -128,7 +130,7 @@ class LoadingScreen:
             pass
 
     def complete(self):
-        """Signal that loading is complete and transition to main app"""
+        """Signal that loading is complete and show Launch button"""
         self._animation_running = False
 
         # Stop progress bar animation
@@ -139,10 +141,53 @@ class LoadingScreen:
 
         # Final status update
         if self._status_label:
-            self._status_label.configure(text="Ready!")
+            self._status_label.configure(text="Ready to launch!")
 
-        # Small delay before transition
-        self.root.after(200, self._transition_out)
+        # Hide version label and show launch button
+        if self._version_label:
+            self._version_label.pack_forget()
+
+        self._show_launch_button()
+
+    def _show_launch_button(self):
+        """Show the Launch button when loading is complete"""
+        # Use tk.Button for consistent appearance on dark background
+        self._launch_button = tk.Button(
+            self.frame,
+            text="Launch",
+            font=('Segoe UI', 14, 'bold'),
+            fg='white',
+            bg='#4a90e2',
+            activeforeground='white',
+            activebackground='#3a7bc8',
+            relief='flat',
+            padx=40,
+            pady=12,
+            cursor='hand2',
+            command=self._on_launch_click
+        )
+        self._launch_button.pack(pady=(25, 0))
+
+        # Add keyboard binding for Enter key
+        self.root.bind('<Return>', lambda e: self._on_launch_click())
+
+        # Force UI update to ensure button is visible
+        try:
+            self.root.update_idletasks()
+        except Exception:
+            pass
+
+    def _on_launch_click(self):
+        """Handle Launch button click"""
+        # Unbind Enter key
+        self.root.unbind('<Return>')
+
+        # Disable button to prevent double-click
+        if self._launch_button:
+            self._launch_button.configure(state='disabled', bg='#6c757d')
+
+        # Transition to dashboard
+        self._transition_out()
 
     def _transition_out(self):
         """Remove loading screen and show main app"""

@@ -19,7 +19,7 @@ import os
 
 from Logger import Logger
 from utils import show_info, show_warning, show_error
-from stock_cache import get_cache, rate_limited_ticker, rate_limited_download, get_rate_limiter
+from stock_cache import get_cache, rate_limited_ticker, rate_limited_download, get_rate_limiter, calculate_period_change
 from scaling import FontSizes, get_scaled_font, scaled_dialog_size
 
 # GICS Sector mapping
@@ -1290,14 +1290,15 @@ class StockDiscoveryTab:
     def _get_cached_performance(self, symbol: str, period: str) -> float:
         """Get cached performance percentage based on the time interval.
 
-        Calculates % change from the start of the interval to the most recent price.
+        Calculates % change from the start of the interval to the most recent price
+        using cached price history.
         """
         # Check local cache first (faster)
         cache_key = f"{symbol}_{period}"
         if cache_key in self.performance_cache:
             return self.performance_cache[cache_key]
 
-        # Try to calculate from cached price history for more accurate interval-based change
+        # Calculate from cached price history
         cache = get_cache()
         cached_prices = cache.get_price_history(symbol)
         if cached_prices:
@@ -1306,8 +1307,7 @@ class StockDiscoveryTab:
                 self.performance_cache[cache_key] = change
                 return change
 
-        # Fall back to centralized file cache
-        return cache.get_single_performance(symbol, period)
+        return None
 
     def _calculate_change_from_prices(self, prices: Dict[str, float], period: str) -> Optional[float]:
         """Calculate % change from cached price history based on period.
@@ -1368,44 +1368,23 @@ class StockDiscoveryTab:
         return ((end_price - start_price) / start_price) * 100
 
     def _get_performance(self, symbol: str, period: str) -> float:
-        """Get performance percentage for a symbol over a period"""
+        """Get performance percentage for a symbol over a period.
+
+        Calculates performance from cached price history.
+        """
         # Check local memory cache first
         cache_key = f"{symbol}_{period}"
         if cache_key in self.performance_cache:
             return self.performance_cache[cache_key]
 
-        # Check centralized file cache
-        cached = get_cache().get_single_performance(symbol, period)
-        if cached is not None:
-            self.performance_cache[cache_key] = cached
-            return cached
-
-        try:
-            ticker = rate_limited_ticker(symbol)
-            # For 1d period, use 2d to ensure we have previous day's close
-            fetch_period = '2d' if period == '1d' else period
-            hist = ticker.history(period=fetch_period)
-
-            if len(hist) >= 2:
-                start_price = hist['Close'].iloc[0]
-                end_price = hist['Close'].iloc[-1]
-                change = ((end_price - start_price) / start_price) * 100
+        # Calculate from price history cache
+        cache = get_cache()
+        prices = cache.get_price_history(symbol)
+        if prices:
+            change = calculate_period_change(prices, period)
+            if change is not None:
                 self.performance_cache[cache_key] = change
-                # Update centralized cache
-                get_cache().update_performance(symbol, period, change)
                 return change
-            elif len(hist) == 1 and period == '1d':
-                # Fallback: use previous close from ticker info
-                info = ticker.info
-                prev_close = info.get('previousClose') or info.get('regularMarketPreviousClose')
-                current = info.get('currentPrice') or info.get('regularMarketPrice')
-                if prev_close and current:
-                    change = ((current - prev_close) / prev_close) * 100
-                    self.performance_cache[cache_key] = change
-                    get_cache().update_performance(symbol, period, change)
-                    return change
-        except Exception as e:
-            self.logger.error(f"Error getting performance for {symbol}: {e}")
 
         return None
 
@@ -1552,7 +1531,6 @@ class StockDiscoveryTab:
         symbols = [s[0] for s in stock_data]
         self.logger.info(f"Preloading {len(symbols)} securities")
 
-        periods = ['1d', '5d', '1mo', '3mo']
         cache = get_cache()
 
         # Step 0: Load all cached fundamentals from disk into info_cache immediately.
@@ -1563,47 +1541,13 @@ class StockDiscoveryTab:
         # Refresh the list so any market caps already on disk show up right away.
         self._safe_after(self._populate_stock_list)
 
-        # Start the background full-info fetch NOW — before the performance preload —
+        # Start the background full-info fetch NOW — before the price history preload —
         # so it gets as much head-start as possible.  It runs in its own daemon thread
         # and updates each treeview row individually as results arrive.
         threading.Thread(target=self._fetch_missing_market_caps_bg,
                          args=(stock_data, cache), daemon=True).start()
 
-        # Fast path: if every period's snapshot is complete for today, skip all
-        # network calls — performance and price history are already up to date.
-        if all(not cache.get_missing_symbols(symbols, p) for p in periods):
-            self.logger.info("Performance cache complete for today — no fetch needed")
-            self._safe_after(self._finish_preload)
-            return
-
-        self._safe_after(lambda: self.loading_label.config(text="Loading performance data..."))
-
-        # Step 1: Fetch missing performance data for each period
-        for i, period in enumerate(periods):
-            try:
-                self._safe_after(lambda p=period, idx=i: self.loading_label.config(
-                    text=f"Fetching {p} performance... ({idx+1}/{len(periods)})"
-                ))
-
-                symbols_to_fetch = cache.get_missing_symbols(symbols, period)
-
-                if symbols_to_fetch:
-                    self.logger.info(f"Fetching {period} performance for {len(symbols_to_fetch)} symbols")
-                    batch_results = batch_fetch_performance(symbols_to_fetch, period)
-                    self.logger.info(f"{period} performance: got {len(batch_results)}/{len(symbols_to_fetch)} results")
-                    for symbol, change in batch_results.items():
-                        self.performance_cache[f"{symbol}_{period}"] = change
-                        cache.update_performance(symbol, period, change)
-                else:
-                    self.logger.debug(f"{period} performance cache already complete")
-
-                progress = ((i + 1) / len(periods)) * 40
-                self._safe_after(lambda p=progress: self._update_loading_progress(int(p), 100))
-
-            except Exception as e:
-                self.logger.error(f"Error batch fetching {period} data: {e}")
-
-        # Step 2: Incrementally update price history (only missing dates)
+        # Incrementally update price history (only missing dates)
         self._safe_after(lambda: self.loading_label.config(text="Checking price history cache..."))
 
         try:
@@ -1717,14 +1661,9 @@ class StockDiscoveryTab:
         
 
     def _on_preload_complete(self):
-        """Called when preload finishes - update UI and save cache"""
+        """Called when preload finishes - update UI"""
         self._hide_loading()
         self._refresh_stock_list_change()
-
-        # Flush performance data to disk cache
-        cache = get_cache()
-        for period in ['1d', '5d', '1mo', '3mo']:
-            cache.flush_performance_cache(period)
 
     def _show_loading(self, message: str):
         """Show loading indicator"""
@@ -1911,7 +1850,8 @@ class StockDiscoveryTab:
             self.logger.debug(f"Stock selected: {symbol}")
             self.selected_symbol = symbol
             self._load_stock_details(symbol)
-            self._apply_stock_info(symbol, self.info_cache[symbol])
+            if symbol in self.info_cache:
+                self._apply_stock_info(symbol, self.info_cache[symbol])
 
     def _load_stock_details(self, symbol: str):
         """Load and display details for a stock — cache-first, no live fetch if complete."""
