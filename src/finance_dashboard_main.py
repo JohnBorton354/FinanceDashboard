@@ -112,20 +112,11 @@ class AppLauncher:
             self._update_progress(55, "Loading stock data from cache...")
             self._preload_cached_stocks()
 
-            # Step 6: Create dashboard (must be on main thread)
-            self._update_progress(75, "Creating interface...")
-            self._schedule_on_main(self._create_dashboard_on_main)
+            # Step 6: Pre-load assets and budgets
+            self._update_progress(75, "Loading assets...")
+            self._load_assets_budgets()
 
-            # Wait for dashboard creation
-            while self.dashboard is None and self._init_error is None:
-                print("Waiting for dashboard to be created...")
-                time.sleep(1)
-
-            if self._init_error:
-                raise self._init_error
-
-            # Step 7: Complete - don't do heavy refresh here
-            # Let dashboard load data lazily when user views tabs
+            # Step 7: Complete - dashboard will be created when user clicks Launch
             self._update_progress(100, "Ready!")
             self._init_complete = True
 
@@ -232,27 +223,6 @@ class AppLauncher:
             _ = self.data_manager.get_budgets()
             logger.info("Assets and budgets loaded to memory")
 
-    def _create_dashboard_on_main(self):
-        """Create dashboard on main thread"""
-        try:
-            from dashboard import FinanceDashboard
-            logger.info("Creating Finance Dashboard...")
-            self.dashboard = FinanceDashboard(
-                self.root,
-                data_manager=self.data_manager,
-                skip_initial_refresh=False
-            )
-            logger.info("Finance Dashboard created successfully")
-        except Exception as e:
-            logger.exception("Error creating dashboard", e)
-            self._init_error = e
-
-    def _refresh_display_on_main(self):
-        """Refresh display on main thread"""
-        if self.dashboard:
-            self.dashboard.refresh_all_tabs(cache_only=True)
-            logger.info("Initial display refreshed from cache")
-
     def _finish_loading(self):
         """Complete loading and show Launch button"""
         if self.loading_screen:
@@ -261,10 +231,22 @@ class AppLauncher:
 
     def _on_launch_clicked(self):
         """Called when user clicks the Launch button"""
-        logger.info("Launch button clicked, starting background updates...")
-        # Schedule background stock updates after dashboard is visible
-        if self.dashboard:
+        logger.info("Launch button clicked, creating dashboard...")
+
+        # Create the dashboard now that user is ready
+        try:
+            from dashboard import FinanceDashboard
+            self.dashboard = FinanceDashboard(
+                self.root,
+                data_manager=self.data_manager,
+                skip_initial_refresh=False
+            )
+            logger.info("Finance Dashboard created successfully")
+
+            # Schedule background stock updates after dashboard is visible
             self.root.after(500, self._start_background_updates)
+        except Exception as e:
+            logger.exception("Error creating dashboard", e)
 
     def _start_background_updates(self):
         """Start background updates for stock data"""

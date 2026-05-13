@@ -1153,7 +1153,8 @@ class StockDiscoveryTab:
                 tag = 'gain' if change >= 0 else 'loss'
                 self.stock_list.insert('', 'end', iid=symbol,
                                        values=(symbol, name, mcap_str, change_str), tags=(tag,))
-            elif self.preload_complete and not show_change:
+            elif not show_change:
+                # Always try to show cached performance from price history
                 cached_change = self._get_cached_performance(symbol, period)
                 if cached_change is not None:
                     change_str = f"{cached_change:+.1f}%"
@@ -1410,7 +1411,8 @@ class StockDiscoveryTab:
                     self._plot_industry_chart(sector, sector_stocks)
 
         # Update stock list change % if not in performance sort mode
-        if self.performance_sort is None and self.preload_complete:
+        # Always try to show cached performance from price history
+        if self.performance_sort is None:
             self._refresh_stock_list_change()
 
     def _refresh_stock_list_change(self):
@@ -1496,6 +1498,9 @@ class StockDiscoveryTab:
 
         Done once at preload so every subsequent filter/search change is an O(1)
         dict lookup instead of a full directory scan.
+
+        Searches through files in reverse date order to find market cap data,
+        since newer files from batch downloads may not have market cap.
         """
         import json as _json
         cache = get_cache()
@@ -1509,12 +1514,20 @@ class StockDiscoveryTab:
             if not os.path.isdir(symbol_dir):
                 continue
             try:
-                files = sorted(f for f in os.listdir(symbol_dir) if f.endswith('.json'))
+                files = sorted((f for f in os.listdir(symbol_dir) if f.endswith('.json')), reverse=True)
                 if not files:
                     continue
-                with open(os.path.join(symbol_dir, files[-1]), 'r', encoding='utf-8') as fh:
-                    data = _json.load(fh)
-                mcap = float(data.get('marketCap') or 0)
+                # Search through files to find one with market cap
+                mcap = 0
+                for file_name in files:
+                    try:
+                        with open(os.path.join(symbol_dir, file_name), 'r', encoding='utf-8') as fh:
+                            data = _json.load(fh)
+                        mcap = float(data.get('marketCap') or 0)
+                        if mcap > 0:
+                            break  # Found market cap, stop searching
+                    except Exception:
+                        continue
                 if mcap > 0:
                     rows.append({'symbol': symbol, 'marketCap': mcap})
             except Exception:
@@ -1555,7 +1568,6 @@ class StockDiscoveryTab:
             # None  → no history at all (need full 5-year fetch)
             # date  → has history up to that date (incremental update needed)
             needs_history = cache.get_symbols_needing_price_history(symbols)
-            self.debug("")
             for symbol in symbols:
                 self._load_stock_details(symbol)
 

@@ -305,8 +305,32 @@ class StockSummaryTab:
             self.frame.clipboard_append(symbol)
 
     def _on_period_change(self):
-        """Handle period change"""
-        self._start_analysis()
+        """Handle period change - immediately refresh display with cached data"""
+        if self.data_loaded and not self.is_loading:
+            # Immediately recalculate with cached data for new period
+            self._refresh_with_cached_data()
+        else:
+            # Initial load or already loading - start full analysis
+            self._start_analysis()
+
+    def _refresh_with_cached_data(self):
+        """Refresh display immediately using cached price history for current period."""
+        period = self.period_var.get()
+        cache = get_cache()
+        stock_data = get_stock_data()
+        sp500_stocks = [s for s in stock_data if s[4] and s[3] == 'Stock']
+
+        sector_stocks = {}
+        for symbol, name, sector, _, _ in sp500_stocks:
+            sector_stocks.setdefault(sector, []).append((symbol, name))
+
+        all_symbols = [s[0] for s in sp500_stocks]
+
+        # Build analysis from cached data with new period
+        stock_changes, stock_info = self._build_analysis_from_cache(all_symbols, period, cache)
+
+        if stock_changes:
+            self._finalize_market_analysis(stock_changes, stock_info, sector_stocks, sp500_stocks, keep_loading=False)
 
     def _start_analysis(self):
         """Start background analysis."""
