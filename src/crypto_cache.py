@@ -6,8 +6,6 @@ CoinGecko API is used only for realtime market data (coin list, coin details).
 """
 
 import os
-import csv
-import io
 import json
 import time
 import threading
@@ -186,14 +184,29 @@ class CryptoCache:
         except Exception:
             return False
 
+    def _is_from_today(self, file_path: str) -> bool:
+        """Return True if the cache file was written today (same calendar date)."""
+        try:
+            if not os.path.exists(file_path):
+                return False
+            data = self._read_cache_file(file_path)
+            if data and '_cached_at' in data:
+                cached_date = datetime.fromisoformat(data['_cached_at']).date()
+                return cached_date == datetime.now().date()
+            # Fall back to file mtime when _cached_at is absent
+            mtime_date = datetime.fromtimestamp(os.path.getmtime(file_path)).date()
+            return mtime_date == datetime.now().date()
+        except Exception:
+            return False
+
     # ------------------------------------------------------------------
     # Coin List Methods
     # ------------------------------------------------------------------
 
     def get_coin_list(self) -> Optional[List[Dict]]:
-        """Get cached list of top coins (if fresh)."""
+        """Get cached list of top coins (if already fetched today)."""
         file_path = os.path.join(self._dirs['lists'], 'top_coins.json')
-        if self._is_cache_fresh(file_path, self.CACHE_MAX_AGE['coin_list']):
+        if self._is_from_today(file_path):
             data = self._read_cache_file(file_path)
             if data and 'coins' in data:
                 return data['coins']
@@ -223,9 +236,9 @@ class CryptoCache:
     # ------------------------------------------------------------------
 
     def get_market_data(self, coin_id: str) -> Optional[Dict]:
-        """Get cached market data for a coin (if fresh)."""
+        """Get cached market data for a coin (if already fetched today)."""
         file_path = os.path.join(self._dirs['market_data'], f'{coin_id}.json')
-        if self._is_cache_fresh(file_path, self.CACHE_MAX_AGE['market_data']):
+        if self._is_from_today(file_path):
             return self._read_cache_file(file_path)
         return None
 
@@ -282,9 +295,9 @@ class CryptoCache:
         self.save_price_history(coin_id, existing)
 
     def is_price_history_fresh(self, coin_id: str) -> bool:
-        """Check if price history is fresh enough."""
+        """Return True if price history was already fetched today."""
         file_path = os.path.join(self._dirs['price_history'], f'{coin_id}.json')
-        return self._is_cache_fresh(file_path, self.CACHE_MAX_AGE['price_history'])
+        return self._is_from_today(file_path)
 
     # ------------------------------------------------------------------
     # Cache Management
@@ -345,7 +358,7 @@ class CryptoCache:
             if not os.path.exists(file_path):
                 # No history at all
                 needs_update[coin_id] = None
-            elif not self._is_cache_fresh(file_path, self.CACHE_MAX_AGE['price_history']):
+            elif not self._is_from_today(file_path):
                 # Has history but stale
                 prices = self.get_price_history(coin_id)
                 if prices:
@@ -512,7 +525,7 @@ def _coin_id_to_yahoo_ticker(coin_id: str) -> Optional[str]:
 
 
 def scrape_price_history_yahoo(coin_id: str, days: int = 365) -> Dict[str, float]:
-    """Scrape historical closing prices from Yahoo Finance (CSV endpoint, no auth needed)."""
+    """Fetch historical closing prices from Yahoo Finance v8 chart API (JSON, no auth)."""
     logger = Logger.get_instance()
     ticker = _coin_id_to_yahoo_ticker(coin_id)
     if not ticker:
@@ -522,34 +535,44 @@ def scrape_price_history_yahoo(coin_id: str, days: int = 365) -> Dict[str, float
     end_ts = int(datetime.now().timestamp())
     start_ts = int((datetime.now() - timedelta(days=days)).timestamp())
     url = (
-        f"https://query1.finance.yahoo.com/v7/finance/download/{ticker}"
-        f"?period1={start_ts}&period2={end_ts}&interval=1d&events=history"
+        f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}"
+        f"?interval=1d&period1={start_ts}&period2={end_ts}"
     )
 
     try:
         resp = requests.get(url, headers=_SCRAPE_HEADERS, timeout=15)
         if resp.status_code in (404, 422):
-            logger.debug(f"Yahoo Finance: no data for {ticker}")
+            logger.debug(f"Yahoo Finance v8: no data for {ticker}")
             return {}
         resp.raise_for_status()
 
+        data = resp.json()
+        result = data.get('chart', {}).get('result')
+        if not result:
+            error = data.get('chart', {}).get('error')
+            logger.debug(f"Yahoo Finance v8: empty result for {ticker} — {error}")
+            return {}
+
+        timestamps = result[0].get('timestamp', [])
+        closes = (
+            result[0]
+            .get('indicators', {})
+            .get('quote', [{}])[0]
+            .get('close', [])
+        )
+
         prices: Dict[str, float] = {}
-        reader = csv.DictReader(io.StringIO(resp.text))
-        for row in reader:
-            try:
-                date_str = row.get('Date', '').strip()
-                close = row.get('Close') or row.get('Adj Close') or ''
-                if date_str and close and close.lower() not in ('null', 'n/a', ''):
-                    prices[date_str] = float(close)
-            except (ValueError, KeyError):
-                continue
+        for ts, close in zip(timestamps, closes):
+            if close is not None:
+                date_str = datetime.fromtimestamp(ts).strftime('%Y-%m-%d')
+                prices[date_str] = float(close)
 
         if prices:
-            logger.info(f"Yahoo Finance: scraped {len(prices)} days for {coin_id} ({ticker})")
+            logger.info(f"Yahoo Finance v8: {len(prices)} days for {coin_id} ({ticker})")
         return prices
 
     except Exception as e:
-        logger.warning(f"Yahoo Finance scrape failed for {coin_id}: {e}")
+        logger.warning(f"Yahoo Finance v8 scrape failed for {coin_id}: {e}")
         return {}
 
 

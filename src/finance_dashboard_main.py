@@ -75,15 +75,16 @@ class AppLauncher:
 
     def start(self):
         """Start the application with loading screen"""
-        # Show loading screen with callback for when Launch is clicked
+        # Hide root so no dashboard widgets are ever visible behind the overlay.
+        # The loading screen Toplevel is shown independently via its own window.
+        self.root.withdraw()
+
         self.loading_screen = LoadingScreen(self.root, on_complete=self._on_launch_clicked)
         logger.info("Loading screen displayed")
 
-        # Start background initialization thread
         init_thread = threading.Thread(target=self._background_init, daemon=True)
         init_thread.start()
 
-        # Start polling for progress updates on main thread
         self._poll_progress()
 
     def _background_init(self):
@@ -131,9 +132,8 @@ class AppLauncher:
             self._load_assets_budgets()
             time.sleep(0.5)
 
-            # All data loaded — signal ready.
-            # Dashboard UI is created on the main thread after the user
-            # clicks Launch so the loading screen is already gone by then.
+            # All data loaded — dashboard UI is built on the main thread
+            # only after the user clicks Launch so the spinner never freezes.
             self._update_progress(100, "Ready!")
             self._init_complete = True
 
@@ -293,16 +293,6 @@ class AppLauncher:
             logger.exception("Error creating dashboard", e)
             self._init_error = e
 
-    def _lift_loading_screen(self):
-        """Ensure loading screen stays on top of dashboard"""
-        try:
-            if (self.loading_screen
-                    and self.loading_screen.frame
-                    and self.loading_screen.frame.winfo_exists()):
-                self.loading_screen.frame.lift()
-        except Exception:
-            pass
-
     def _finish_loading(self):
         """Complete loading and show Launch button."""
         if self.loading_screen:
@@ -310,13 +300,13 @@ class AppLauncher:
         logger.info("Loading complete, waiting for user to click Launch")
 
     def _on_launch_clicked(self):
-        """Called when user clicks Launch — loading screen is already destroyed."""
-        logger.info("Launch clicked — creating dashboard...")
+        """Called when user clicks Launch — overlay is gone, now build and show dashboard."""
+        logger.info("Launch clicked — creating dashboard")
         self._create_dashboard_on_main()
+        # Make root visible with the freshly-built dashboard
+        self.root.deiconify()
         if self.dashboard:
             self.root.after(100, self._start_background_updates)
-        else:
-            logger.error("Dashboard creation failed after Launch")
 
     def _start_background_updates(self):
         """Start background updates for stock data"""

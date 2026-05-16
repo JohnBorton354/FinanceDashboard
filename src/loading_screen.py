@@ -27,6 +27,9 @@ class LoadingScreen:
         self._launch_button = None
         self._version_label = None
         self._spinner_arcs = []
+        self._configure_binding = None
+        self._overlay_configure_binding = None
+        self._syncing = False
 
         # Create the loading screen
         self._create_screen()
@@ -34,14 +37,68 @@ class LoadingScreen:
         # Start spinner animation
         self._animate_spinner()
 
+    def _sync_geometry(self):
+        """Match the overlay Toplevel size and position to the main window."""
+        if self._syncing:
+            return
+        try:
+            self._syncing = True
+            # wm_geometry() returns the string set via geometry() before mapping,
+            # unlike winfo_width() which returns 1 until the window is shown.
+            import re
+            geo = self.root.wm_geometry()
+            m = re.match(r'(\d+)x(\d+)', geo)
+            w = int(m.group(1)) if m else 1280
+            h = int(m.group(2)) if m else 960
+            x = self.root.winfo_x()
+            y = self.root.winfo_y()
+            self.frame.geometry(f"{w}x{h}+{x}+{y}")
+        except Exception:
+            pass
+        finally:
+            self._syncing = False
+
+    def _on_root_configure(self, event):
+        """Keep overlay in sync when the main window moves or resizes."""
+        if event.widget is self.root:
+            self._sync_geometry()
+
+    def _on_overlay_configure(self, event):
+        """When the overlay is dragged, move root to stay directly behind it."""
+        if event.widget is self.frame and not self._syncing:
+            try:
+                self._syncing = True
+                x = self.frame.winfo_x()
+                y = self.frame.winfo_y()
+                import re
+                m = re.match(r'(\d+)x(\d+)', self.root.wm_geometry())
+                w = int(m.group(1)) if m else 1280
+                h = int(m.group(2)) if m else 960
+                self.root.geometry(f"{w}x{h}+{x}+{y}")
+            except Exception:
+                pass
+            finally:
+                self._syncing = False
+
     def _create_screen(self):
         """Create the loading screen UI"""
-        # Configure root for loading screen
-        self.root.configure(bg='#1a1a2e')
+        # Toplevel overlay — its own window layer, always above root's child widgets
+        self.root.update_idletasks()
+        self.frame = tk.Toplevel(self.root)
+        self.frame.title("Finance Dashboard")
+        self.frame.configure(bg='#1a1a2e')
+        self.frame.resizable(True, True)
+        self.frame.protocol('WM_DELETE_WINDOW', self.root.quit)
+        self._sync_geometry()
 
-        # Full-window overlay frame that covers everything
-        self.frame = tk.Frame(self.root, bg='#1a1a2e')
-        self.frame.place(x=0, y=0, relwidth=1, relheight=1)
+        # Keep overlay in sync when the main window moves or resizes
+        self._configure_binding = self.root.bind(
+            '<Configure>', self._on_root_configure, add='+'
+        )
+        # Snap back if user tries to drag the overlay away from the main window
+        self._overlay_configure_binding = self.frame.bind(
+            '<Configure>', self._on_overlay_configure, add='+'
+        )
 
         # Content frame centered within the overlay
         content_frame = tk.Frame(self.frame, bg='#1a1a2e')
@@ -270,20 +327,36 @@ class LoadingScreen:
         self._transition_out()
 
     def _transition_out(self):
-        """Remove loading screen and show main app"""
-        # Remove loading screen
+        """Remove loading screen overlay and show main app."""
+        self._animation_running = False
+
+        # Remove Configure bindings so we stop trying to sync a dead window
+        try:
+            if self._configure_binding:
+                self.root.unbind('<Configure>', self._configure_binding)
+                self._configure_binding = None
+        except Exception:
+            pass
+        try:
+            if self._overlay_configure_binding and self.frame.winfo_exists():
+                self.frame.unbind('<Configure>', self._overlay_configure_binding)
+                self._overlay_configure_binding = None
+        except Exception:
+            pass
+
         if self.frame and self.frame.winfo_exists():
             self.frame.destroy()
 
-        # Reset root background
-        self.root.configure(bg='')
-
-        # Call completion callback
         if self.on_complete:
             self.on_complete()
 
     def destroy(self):
-        """Clean up the loading screen"""
+        """Clean up the loading screen."""
         self._animation_running = False
+        try:
+            if self._configure_binding:
+                self.root.unbind('<Configure>', self._configure_binding)
+        except Exception:
+            pass
         if self.frame and self.frame.winfo_exists():
             self.frame.destroy()
