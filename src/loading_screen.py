@@ -35,13 +35,18 @@ class LoadingScreen:
         # Configure root for loading screen
         self.root.configure(bg='#1a1a2e')
 
-        # Main frame
+        # Full-window overlay frame that covers everything
         self.frame = tk.Frame(self.root, bg='#1a1a2e')
-        self.frame.place(relx=0.5, rely=0.5, anchor='center')
+        self.frame.place(x=0, y=0, relwidth=1, relheight=1)
+
+        # Content frame centered within the overlay
+        content_frame = tk.Frame(self.frame, bg='#1a1a2e')
+        content_frame.place(relx=0.5, rely=0.5, anchor='center')
+        self._content_frame = content_frame
 
         # App title
         title_label = tk.Label(
-            self.frame,
+            content_frame,
             text="Finance Dashboard",
             font=('Segoe UI', 28, 'bold'),
             fg='#a8dadc',
@@ -51,7 +56,7 @@ class LoadingScreen:
 
         # Subtitle
         subtitle_label = tk.Label(
-            self.frame,
+            content_frame,
             text="Personal Finance Management",
             font=('Segoe UI', 12),
             fg='#6c757d',
@@ -69,7 +74,7 @@ class LoadingScreen:
         )
 
         self._progress_bar = ttk.Progressbar(
-            self.frame,
+            content_frame,
             style="Loading.Horizontal.TProgressbar",
             length=350,
             mode='indeterminate'
@@ -81,7 +86,7 @@ class LoadingScreen:
 
         # Status label with fixed width to prevent jumping
         self._status_label = tk.Label(
-            self.frame,
+            content_frame,
             text=self._status_text,
             font=('Segoe UI', 11),
             fg='#a8dadc',
@@ -93,7 +98,7 @@ class LoadingScreen:
 
         # Version/copyright
         self._version_label = tk.Label(
-            self.frame,
+            content_frame,
             text="Loading application...",
             font=('Segoe UI', 9),
             fg='#495057',
@@ -153,7 +158,7 @@ class LoadingScreen:
         """Show the Launch button when loading is complete"""
         # Use tk.Button for consistent appearance on dark background
         self._launch_button = tk.Button(
-            self.frame,
+            self._content_frame,
             text="Launch",
             font=('Segoe UI', 14, 'bold'),
             fg='white',

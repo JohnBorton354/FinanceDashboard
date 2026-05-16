@@ -15,7 +15,6 @@ from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional
 import threading
 import requests
-import os 
 
 from Logger import Logger
 from utils import show_info, show_warning, show_error
@@ -1494,49 +1493,14 @@ class StockDiscoveryTab:
             self._fetch_live_info(symbol)
 
     def _load_market_caps_from_cache(self):
-        """Read all cached market caps into self._market_caps using a pandas DataFrame.
+        """Load cached market caps into self._market_caps.
 
-        Done once at preload so every subsequent filter/search change is an O(1)
-        dict lookup instead of a full directory scan.
-
-        Searches through files in reverse date order to find market cap data,
-        since newer files from batch downloads may not have market cap.
+        Uses the StockCache's in-memory cached market caps for instant access.
+        The cache is populated during app preload so this is just a dict copy.
         """
-        import json as _json
         cache = get_cache()
-        fund_dir = cache._dirs.get('fundamentals', '')
-        if not os.path.exists(fund_dir):
-            return
-
-        rows = []
-        for symbol in os.listdir(fund_dir):
-            symbol_dir = os.path.join(fund_dir, symbol)
-            if not os.path.isdir(symbol_dir):
-                continue
-            try:
-                files = sorted((f for f in os.listdir(symbol_dir) if f.endswith('.json')), reverse=True)
-                if not files:
-                    continue
-                # Search through files to find one with market cap
-                mcap = 0
-                for file_name in files:
-                    try:
-                        with open(os.path.join(symbol_dir, file_name), 'r', encoding='utf-8') as fh:
-                            data = _json.load(fh)
-                        mcap = float(data.get('marketCap') or 0)
-                        if mcap > 0:
-                            break  # Found market cap, stop searching
-                    except Exception:
-                        continue
-                if mcap > 0:
-                    rows.append({'symbol': symbol, 'marketCap': mcap})
-            except Exception:
-                continue
-
-        if rows:
-            df = pd.DataFrame(rows).set_index('symbol')
-            self._market_caps = df['marketCap'].to_dict()
-            self.logger.info(f"Loaded {len(self._market_caps)} market caps from cache")
+        self._market_caps = cache.get_bulk_market_caps()
+        self.logger.debug(f"Loaded {len(self._market_caps)} market caps from cache")
 
     def _preload_all_data(self):
         """Preload performance and price history data using batch fetching."""

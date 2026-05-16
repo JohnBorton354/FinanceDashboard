@@ -272,29 +272,50 @@ class StockCache:
 
         return fundamentals
 
-    def get_bulk_market_caps(self) -> Dict[str, float]:
+    def get_bulk_market_caps(self, force_reload: bool = False) -> Dict[str, float]:
         """Return the most recently cached market cap for every symbol, any date.
 
-        Unlike get_bulk_fundamentals(), this never filters by freshness — a
-        market cap from a week ago is still useful for the list display.
+        Searches through ALL cached files (newest to oldest) until finding a
+        market cap for each symbol. Results are cached in memory for fast access.
+
+        Args:
+            force_reload: If True, reload from disk even if cached in memory.
         """
+        cache_key = '_bulk_market_caps'
+        if not force_reload and cache_key in self._memory_cache:
+            return self._memory_cache[cache_key]
+
         caps = {}
         fund_dir = self._dirs.get('fundamentals', '')
         if not os.path.exists(fund_dir):
             return caps
+
         for symbol in os.listdir(fund_dir):
             symbol_dir = os.path.join(fund_dir, symbol)
             if not os.path.isdir(symbol_dir):
                 continue
             try:
-                date_files = sorted(f for f in os.listdir(symbol_dir) if f.endswith('.json'))
-                if not date_files:
-                    continue
-                data = self._read_cache_file(os.path.join(symbol_dir, date_files[-1]))
-                if data and data.get('marketCap'):
-                    caps[symbol] = float(data['marketCap'])
+                # Search files newest to oldest to find market cap
+                date_files = sorted(
+                    (f for f in os.listdir(symbol_dir) if f.endswith('.json')),
+                    reverse=True
+                )
+                for file_name in date_files:
+                    try:
+                        data = self._read_cache_file(os.path.join(symbol_dir, file_name))
+                        if data:
+                            mcap = data.get('marketCap')
+                            if mcap and float(mcap) > 0:
+                                caps[symbol] = float(mcap)
+                                break  # Found market cap, stop searching
+                    except Exception:
+                        continue
             except Exception:
                 continue
+
+        # Cache in memory for fast subsequent access
+        self._memory_cache[cache_key] = caps
+        self.logger.info(f"Loaded {len(caps)} market caps into memory cache")
         return caps
 
     def get_any_fundamentals(self, symbol: str) -> Optional[Dict]:

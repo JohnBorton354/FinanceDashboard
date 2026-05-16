@@ -468,6 +468,10 @@ class StockHoldingsTab:
             shares = row['shares']
             hist = self._get_price_history(symbol)
             if not hist.empty:
+                # Normalize index to tz-naive to avoid comparison issues
+                if hist.index.tz is not None:
+                    hist = hist.copy()
+                    hist.index = hist.index.tz_localize(None)
                 stock_histories[symbol] = (hist, shares)
                 all_dates.update(hist.index.tolist())
 

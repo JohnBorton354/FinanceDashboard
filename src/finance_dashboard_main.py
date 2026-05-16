@@ -105,18 +105,38 @@ class AppLauncher:
             self._load_transactions()
 
             # Step 4: Initialize stock cache directory
-            self._update_progress(45, "Initializing cache...")
+            self._update_progress(40, "Initializing stock cache...")
             self._load_stock_cache()
 
             # Step 5: Load stock data from cache (no API calls)
-            self._update_progress(55, "Loading stock data from cache...")
+            self._update_progress(50, "Loading stock data from cache...")
             self._preload_cached_stocks()
 
-            # Step 6: Pre-load assets and budgets
-            self._update_progress(75, "Loading assets...")
+            # Step 6: Initialize crypto cache directory
+            self._update_progress(55, "Initializing crypto cache...")
+            self._load_crypto_cache()
+
+            # Step 7: Load crypto data from cache (no API calls)
+            self._update_progress(60, "Loading crypto data from cache...")
+            self._preload_cached_crypto()
+
+            # Step 8: Pre-load assets and budgets
+            self._update_progress(70, "Loading assets...")
             self._load_assets_budgets()
 
-            # Step 7: Complete - dashboard will be created when user clicks Launch
+            # Step 9: Create dashboard (must be on main thread)
+            self._update_progress(85, "Creating interface...")
+            self._schedule_on_main(self._create_dashboard_on_main)
+
+            # Wait for dashboard creation
+            while self.dashboard is None and self._init_error is None:
+                time.sleep(0.1)
+
+            if self._init_error:
+                raise self._init_error
+
+            # Step 10: Complete - ready for user to click Launch
+            # Loading screen's full-window overlay keeps it on top of dashboard
             self._update_progress(100, "Ready!")
             self._init_complete = True
 
@@ -215,6 +235,39 @@ class AppLauncher:
                 price_history = cache.get_bulk_price_history(symbols)
                 logger.info(f"Loaded price history for {len(price_history)}/{len(symbols)} holdings from cache")
 
+    def _load_crypto_cache(self):
+        """Initialize crypto cache (from disk only, no API calls)"""
+        from crypto_cache import CryptoCache, get_cache
+        from dashboard import get_crypto_cache_path
+        CryptoCache.set_cache_dir(get_crypto_cache_path())
+        cache = get_cache()
+        stats = cache.get_cache_stats()
+        logger.info(f"Crypto cache initialized: {stats}")
+
+    def _preload_cached_crypto(self):
+        """Pre-load crypto data from cache into memory (no API calls)"""
+        from crypto_cache import get_cache
+        cache = get_cache()
+
+        # Load cached coin list
+        coins = cache.get_stale_coin_list()
+        logger.info(f"Loaded crypto coin list from cache: {len(coins) if coins else 0} coins")
+
+        # Load cached market caps
+        market_caps = cache.get_bulk_market_caps()
+        logger.info(f"Loaded {len(market_caps)} crypto market caps from cache")
+
+        # Load cached price history for user's crypto holdings
+        if self.data_manager:
+            try:
+                crypto_df = self.data_manager.get_crypto_holdings_df()
+                if crypto_df is not None and not crypto_df.empty and 'coin_id' in crypto_df.columns:
+                    coin_ids = crypto_df['coin_id'].unique().tolist()
+                    price_history = cache.get_bulk_price_history(coin_ids)
+                    logger.info(f"Loaded price history for {len(price_history)}/{len(coin_ids)} crypto holdings from cache")
+            except Exception as e:
+                logger.debug(f"No crypto holdings to preload: {e}")
+
     def _load_assets_budgets(self):
         """Pre-load assets and budget data"""
         if self.data_manager:
@@ -222,6 +275,27 @@ class AppLauncher:
             _ = self.data_manager.get_investments_df()
             _ = self.data_manager.get_budgets()
             logger.info("Assets and budgets loaded to memory")
+
+    def _create_dashboard_on_main(self):
+        """Create dashboard on main thread (while loading screen is visible)"""
+        try:
+            from dashboard import FinanceDashboard
+            logger.info("Creating Finance Dashboard...")
+            self.dashboard = FinanceDashboard(
+                self.root,
+                data_manager=self.data_manager,
+                skip_initial_refresh=True  # Don't refresh yet, just create UI
+            )
+            logger.info("Finance Dashboard created successfully")
+        except Exception as e:
+            logger.exception("Error creating dashboard", e)
+            self._init_error = e
+
+    def _lift_loading_screen(self):
+        """Ensure loading screen stays on top of dashboard"""
+        if self.loading_screen and self.loading_screen.frame:
+            self.loading_screen.frame.lift()
+            self.root.update_idletasks()
 
     def _finish_loading(self):
         """Complete loading and show Launch button"""
@@ -231,22 +305,10 @@ class AppLauncher:
 
     def _on_launch_clicked(self):
         """Called when user clicks the Launch button"""
-        logger.info("Launch button clicked, creating dashboard...")
-
-        # Create the dashboard now that user is ready
-        try:
-            from dashboard import FinanceDashboard
-            self.dashboard = FinanceDashboard(
-                self.root,
-                data_manager=self.data_manager,
-                skip_initial_refresh=False
-            )
-            logger.info("Finance Dashboard created successfully")
-
-            # Schedule background stock updates after dashboard is visible
-            self.root.after(500, self._start_background_updates)
-        except Exception as e:
-            logger.exception("Error creating dashboard", e)
+        logger.info("Launch button clicked, transitioning to dashboard...")
+        # Dashboard is already created - just start background updates
+        if self.dashboard:
+            self.root.after(100, self._start_background_updates)
 
     def _start_background_updates(self):
         """Start background updates for stock data"""
@@ -297,8 +359,10 @@ def main():
 
     def _on_close():
         import time, os
-        from stock_cache import signal_shutdown
-        signal_shutdown()
+        from stock_cache import signal_shutdown as stock_shutdown
+        from crypto_cache import signal_shutdown as crypto_shutdown
+        stock_shutdown()
+        crypto_shutdown()
         root.quit()
         # Force-exit after 3 s in case non-daemon threads are still running
         threading.Thread(

@@ -70,6 +70,21 @@ def get_cache_path() -> str:
 
     return cache_folder
 
+
+def get_crypto_cache_path() -> str:
+    """Get path for crypto cache in the CryptoCache subfolder.
+
+    Creates the CryptoCache folder if it doesn't exist.
+    """
+    base_path = get_app_base_path()
+    cache_folder = os.path.join(base_path, "CryptoCache")
+
+    # Create CryptoCache folder if it doesn't exist
+    if not os.path.exists(cache_folder):
+        os.makedirs(cache_folder)
+
+    return cache_folder
+
 import time
 from input_tab import InputTab
 from import_tab import ImportTab
@@ -89,6 +104,8 @@ from stock_holdings_tab import StockHoldingsTab
 from stock_management_tab import StockManagementTab
 from stock_summary_tab import StockSummaryTab
 from stock_cache import StockCache
+from crypto_discovery_tab import CryptoDiscoveryTab
+from crypto_cache import CryptoCache
 from tutorial import run_tutorial_if_needed, show_tutorial
 from scaling import (ScalingManager, FontSizes, Dimensions,
                      get_scaled_font, get_scaled_dimension, configure_widget_scaling)
@@ -121,6 +138,9 @@ class FinanceDashboard:
 
         # Initialize stock cache directory (may already be done by launcher)
         StockCache.set_cache_dir(get_cache_path())
+
+        # Initialize crypto cache directory
+        CryptoCache.set_cache_dir(get_crypto_cache_path())
 
         # Set seaborn style
         sns.set_style("darkgrid")
@@ -337,6 +357,8 @@ class FinanceDashboard:
         investments_notebook = self.section_notebooks["Investments"]
         self.stock_summary_tab = StockSummaryTab(investments_notebook, self.data_manager, self.refresh_in_background)
         self.stock_discovery_tab = StockDiscoveryTab(investments_notebook, self.data_manager, self.refresh_in_background)
+        self.crypto_discovery_tab = CryptoDiscoveryTab(investments_notebook, self.data_manager, self.refresh_in_background)
+
         self.stock_holdings_tab = StockHoldingsTab(investments_notebook, self.data_manager, self.refresh_in_background)
         self.stock_management_tab = StockManagementTab(investments_notebook, self.data_manager, self.refresh_in_background)
 
@@ -364,6 +386,7 @@ class FinanceDashboard:
 
         self.allTabs = [self.home_tab, self.budget_tab, self.spending_tab, self.asset_tab,
                         self.stock_summary_tab, self.stock_discovery_tab, self.stock_holdings_tab, self.stock_management_tab,
+                        self.crypto_discovery_tab,
                         self.profile_tab, self.categories_tab, self.forecast_tab, self.taxes_tab, self.input_tab, self.import_tab]
 
     def _select_section(self, section: str):
