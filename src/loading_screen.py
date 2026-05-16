@@ -1,34 +1,38 @@
 """
 Loading Screen Module
-Provides an animated loading screen for application startup.
+Provides an animated loading screen with spinning wheel for application startup.
 """
 
 import tkinter as tk
 from tkinter import ttk
 from typing import Callable, Optional
+import math
 
 
 class LoadingScreen:
-    """Animated loading screen with progress indication.
+    """Animated loading screen with spinning wheel indicator.
 
-    Uses indeterminate progress bar for smooth animation that doesn't
-    depend on main thread timing.
+    Uses a canvas-based spinning wheel animation that doesn't
+    depend on main thread timing for smooth visuals.
     """
 
     def __init__(self, root: tk.Tk, on_complete: Optional[Callable] = None):
         self.root = root
         self.on_complete = on_complete
         self._animation_running = True
-        self._progress = 0
         self._status_text = "Initializing..."
-        self._progress_bar = None
+        self._spinner_angle = 0
+        self._spinner_canvas = None
         self._status_label = None
-        self._determinate_mode = False
         self._launch_button = None
         self._version_label = None
+        self._spinner_arcs = []
 
         # Create the loading screen
         self._create_screen()
+
+        # Start spinner animation
+        self._animate_spinner()
 
     def _create_screen(self):
         """Create the loading screen UI"""
@@ -62,27 +66,21 @@ class LoadingScreen:
             fg='#6c757d',
             bg='#1a1a2e'
         )
-        subtitle_label.pack(pady=(0, 40))
+        subtitle_label.pack(pady=(0, 30))
 
-        # Progress bar - use indeterminate mode for smooth animation
-        style = ttk.Style()
-        style.configure(
-            "Loading.Horizontal.TProgressbar",
-            troughcolor='#2b3e50',
-            background='#4a90e2',
-            thickness=8
-        )
-
-        self._progress_bar = ttk.Progressbar(
+        # Spinning wheel canvas
+        spinner_size = 60
+        self._spinner_canvas = tk.Canvas(
             content_frame,
-            style="Loading.Horizontal.TProgressbar",
-            length=350,
-            mode='indeterminate'
+            width=spinner_size,
+            height=spinner_size,
+            bg='#1a1a2e',
+            highlightthickness=0
         )
-        self._progress_bar.pack(pady=30)
+        self._spinner_canvas.pack(pady=20)
 
-        # Start indeterminate animation
-        self._progress_bar.start(15)  # 15ms interval for smooth animation
+        # Draw initial spinner
+        self._draw_spinner()
 
         # Status label with fixed width to prevent jumping
         self._status_label = tk.Label(
@@ -91,12 +89,12 @@ class LoadingScreen:
             font=('Segoe UI', 11),
             fg='#a8dadc',
             bg='#1a1a2e',
-            width=40,
+            width=45,
             anchor='center'
         )
         self._status_label.pack(pady=15)
 
-        # Version/copyright
+        # Version/info label
         self._version_label = tk.Label(
             content_frame,
             text="Loading application...",
@@ -104,26 +102,72 @@ class LoadingScreen:
             fg='#495057',
             bg='#1a1a2e'
         )
-        self._version_label.pack(pady=(30, 0))
+        self._version_label.pack(pady=(20, 0))
+
+    def _draw_spinner(self):
+        """Draw the spinning wheel on the canvas"""
+        if not self._spinner_canvas:
+            return
+
+        # Clear previous arcs
+        self._spinner_canvas.delete("all")
+
+        canvas_size = 60
+        center = canvas_size // 2
+        radius = 22
+        arc_width = 4
+        num_segments = 12
+
+        # Draw segments with varying opacity
+        for i in range(num_segments):
+            # Calculate angle for this segment
+            segment_angle = (360 / num_segments)
+            start_angle = self._spinner_angle + (i * segment_angle)
+
+            # Calculate opacity (segments fade as they go around)
+            opacity = 1.0 - (i / num_segments) * 0.8
+
+            # Convert opacity to color (interpolate between #4a90e2 and #1a1a2e)
+            r = int(0x4a + (0x1a - 0x4a) * (1 - opacity))
+            g = int(0x90 + (0x1a - 0x90) * (1 - opacity))
+            b = int(0xe2 + (0x2e - 0xe2) * (1 - opacity))
+            color = f'#{r:02x}{g:02x}{b:02x}'
+
+            # Draw arc segment
+            self._spinner_canvas.create_arc(
+                center - radius, center - radius,
+                center + radius, center + radius,
+                start=start_angle,
+                extent=segment_angle - 3,  # Small gap between segments
+                style='arc',
+                outline=color,
+                width=arc_width
+            )
+
+    def _animate_spinner(self):
+        """Animate the spinning wheel"""
+        if not self._animation_running:
+            return
+
+        # Update angle
+        self._spinner_angle = (self._spinner_angle - 8) % 360
+
+        # Redraw spinner
+        self._draw_spinner()
+
+        # Schedule next frame
+        try:
+            self.root.after(30, self._animate_spinner)
+        except Exception:
+            pass
 
     def update_progress(self, progress: int, status: str = None):
-        """Update the progress and status text.
+        """Update the status text.
 
         Args:
-            progress: Progress percentage (0-100)
-            status: Optional status message to display
+            progress: Progress percentage (0-100) - used to detect completion
+            status: Status message to display
         """
-        self._progress = min(100, max(0, progress))
-
-        # Switch to determinate mode once we have real progress
-        if not self._determinate_mode and progress > 0:
-            self._determinate_mode = True
-            self._progress_bar.stop()
-            self._progress_bar.configure(mode='determinate', maximum=100)
-
-        if self._determinate_mode and self._progress_bar:
-            self._progress_bar['value'] = self._progress
-
         if status and self._status_label:
             self._status_text = status
             self._status_label.configure(text=status)
@@ -136,13 +180,44 @@ class LoadingScreen:
 
     def complete(self):
         """Signal that loading is complete and show Launch button"""
+        # Stop spinner animation
         self._animation_running = False
 
-        # Stop progress bar animation
-        if self._progress_bar:
-            self._progress_bar.stop()
-            self._progress_bar.configure(mode='determinate', maximum=100)
-            self._progress_bar['value'] = 100
+        # Draw a static completed spinner (full circle)
+        if self._spinner_canvas:
+            self._spinner_canvas.delete("all")
+            canvas_size = 60
+            center = canvas_size // 2
+            radius = 22
+
+            # Draw checkmark circle
+            self._spinner_canvas.create_oval(
+                center - radius, center - radius,
+                center + radius, center + radius,
+                outline='#4a90e2',
+                width=4
+            )
+
+            # Draw checkmark
+            check_points = [
+                (center - 10, center),
+                (center - 3, center + 8),
+                (center + 12, center - 8)
+            ]
+            self._spinner_canvas.create_line(
+                check_points[0][0], check_points[0][1],
+                check_points[1][0], check_points[1][1],
+                fill='#6bcf7f',
+                width=4,
+                capstyle='round'
+            )
+            self._spinner_canvas.create_line(
+                check_points[1][0], check_points[1][1],
+                check_points[2][0], check_points[2][1],
+                fill='#6bcf7f',
+                width=4,
+                capstyle='round'
+            )
 
         # Final status update
         if self._status_label:
@@ -210,7 +285,5 @@ class LoadingScreen:
     def destroy(self):
         """Clean up the loading screen"""
         self._animation_running = False
-        if self._progress_bar:
-            self._progress_bar.stop()
         if self.frame and self.frame.winfo_exists():
             self.frame.destroy()

@@ -131,7 +131,7 @@ def scaled_dialog_size(base_width: int, base_height: int) -> str:
     scale = ScalingManager.get_scale_factor()
     w = max(int(base_width * scale), int(base_width * 0.7))
     h = max(int(base_height * scale), int(base_height * 0.7))
-    return f"{w}x{h}"
+    return w,h
 
 
 def scaled_figsize(base_width: float, base_height: float) -> tuple:

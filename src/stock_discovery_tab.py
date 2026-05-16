@@ -2066,6 +2066,10 @@ class StockDiscoveryTab:
         self._bars = None
         self._hover_annotation = None
 
+        # Store data for hover functionality
+        self._line_chart_data = hist.copy()
+        self._line_chart_mode = True
+
         # Clear and plot
         self.ax.clear()
         self.ax.set_facecolor("#1e1e1e")
@@ -2077,7 +2081,7 @@ class StockDiscoveryTab:
 
         # Plot
         self.ax.fill_between(hist.index, hist['Close'], alpha=0.3, color=color)
-        self.ax.plot(hist.index, hist['Close'], linewidth=2, color=color)
+        self._line, = self.ax.plot(hist.index, hist['Close'], linewidth=2, color=color)
 
         # Styling
         self.ax.set_xlabel("Date", fontsize=10, color='wheat')
@@ -2094,12 +2098,115 @@ class StockDiscoveryTab:
         # Format y-axis
         self.ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda x, p: f'${x:,.2f}'))
 
+        # Connect hover event for line chart
+        self.canvas.mpl_connect('motion_notify_event', self._on_line_chart_hover)
+
         self.fig.autofmt_xdate()
         self.fig.tight_layout()
         self.canvas.draw()
 
+    def _on_line_chart_hover(self, event):
+        """Handle mouse hover over line chart to show tooltip"""
+        if not hasattr(self, '_line_chart_data') or self._line_chart_data is None:
+            return
+        if not hasattr(self, '_line_chart_mode') or not self._line_chart_mode:
+            return
+
+        if event.inaxes != self.ax:
+            # Mouse left the axes, hide annotation
+            if self._hover_annotation:
+                self._hover_annotation.set_visible(False)
+                self.canvas.draw_idle()
+            return
+
+        if event.xdata is None:
+            return
+
+        # Convert x position to date and find closest data point
+        try:
+            from matplotlib.dates import num2date
+            hover_date = num2date(event.xdata).replace(tzinfo=None)
+
+            hist = self._line_chart_data
+            dates = hist.index.tolist()
+
+            # Normalize dates if they have timezone
+            normalized_dates = []
+            for d in dates:
+                if hasattr(d, 'tz') and d.tz is not None:
+                    normalized_dates.append(d.tz_localize(None))
+                elif hasattr(d, 'tzinfo') and d.tzinfo is not None:
+                    normalized_dates.append(d.replace(tzinfo=None))
+                else:
+                    normalized_dates.append(d)
+
+            # Find closest date
+            closest_idx = None
+            min_diff = float('inf')
+            for i, d in enumerate(normalized_dates):
+                try:
+                    diff = abs((d - hover_date).total_seconds())
+                    if diff < min_diff:
+                        min_diff = diff
+                        closest_idx = i
+                except Exception:
+                    continue
+
+            if closest_idx is not None and min_diff < 86400:  # Within 1 day
+                date = dates[closest_idx]
+                price = hist['Close'].iloc[closest_idx]
+
+                # Format tooltip text
+                date_str = date.strftime('%Y-%m-%d') if hasattr(date, 'strftime') else str(date)
+                symbol = self.selected_symbol or ''
+                tooltip_text = f"{symbol}\nDate: {date_str}\nPrice: ${price:,.2f}"
+
+                # Determine tooltip position - wrap to left near right border
+                total_points = len(dates)
+                near_right_edge = closest_idx > total_points * 0.75
+
+                if near_right_edge:
+                    x_offset = -10
+                    h_align = 'right'
+                else:
+                    x_offset = 10
+                    h_align = 'left'
+
+                # Create or update annotation
+                if self._hover_annotation is None:
+                    self._hover_annotation = self.ax.annotate(
+                        tooltip_text,
+                        xy=(date, price),
+                        xytext=(x_offset, 10),
+                        textcoords='offset points',
+                        fontsize=9,
+                        color='white',
+                        bbox=dict(boxstyle='round,pad=0.5', facecolor='#333333',
+                                  edgecolor='#666666', alpha=0.95),
+                        ha=h_align,
+                        va='bottom'
+                    )
+                else:
+                    self._hover_annotation.set_text(tooltip_text)
+                    self._hover_annotation.xy = (date, price)
+                    self._hover_annotation.set_ha(h_align)
+                    self._hover_annotation.xyann = (x_offset, 10)
+                    self._hover_annotation.set_visible(True)
+
+                self.canvas.draw_idle()
+            else:
+                if self._hover_annotation:
+                    self._hover_annotation.set_visible(False)
+                    self.canvas.draw_idle()
+        except Exception:
+            pass
+
     def _plot_daily_bars_chart(self, hist, symbol: str):
         """Plot daily gain/loss bars with red/green colors and hover tooltips"""
+        # Clear line chart state
+        self._line_chart_data = None
+        self._line_chart_mode = False
+
         self.ax.clear()
         self.ax.set_facecolor("#1e1e1e")
 
@@ -2331,6 +2438,13 @@ class StockDiscoveryTab:
 
     def _show_empty_chart(self, message: str):
         """Show empty state for chart"""
+        # Clear all chart state
+        self._line_chart_data = None
+        self._line_chart_mode = False
+        self._bars_data = None
+        self._bars = None
+        self._hover_annotation = None
+
         self.ax.clear()
         self.ax.set_facecolor("#1e1e1e")
         self.ax.text(0.5, 0.5, message, ha='center', va='center',
@@ -2456,13 +2570,20 @@ class StockDiscoveryTab:
 
     def _show_add_dialog(self, symbol: str, current_price: float):
         """Show dialog to add holding"""
-        from utils import center_dialog
-
         dialog = tk.Toplevel(self.frame)
-        dialog.withdraw()
         dialog.title(f"Add {symbol} to Holdings")
-        dialog.transient(self.frame)
-        dialog.configure(bg='#2b3e50')
+        dialog.transient(self.frame.winfo_toplevel())
+        dialog.grab_set()
+
+        # Set scaled size
+        width, height = scaled_dialog_size(400, 320)
+        dialog.geometry(f"{width}x{height}")
+
+        # Center dialog on parent
+        dialog.update_idletasks()
+        x = self.frame.winfo_rootx() + (self.frame.winfo_width() - width) // 2
+        y = self.frame.winfo_rooty() + (self.frame.winfo_height() - height) // 2
+        dialog.geometry(f"+{x}+{y}")
 
         main_frame = ttk.Frame(dialog, padding=20)
         main_frame.pack(fill='both', expand=True)

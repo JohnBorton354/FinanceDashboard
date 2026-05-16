@@ -397,7 +397,7 @@ class CryptoDiscoveryTab:
 
     def _create_chart_section(self, parent):
         """Create price chart"""
-        chart_frame = ttk.LabelFrame(parent, text="Price Chart", padding=10)
+        chart_frame = ttk.LabelFrame(parent, text="Price History", padding=10)
         chart_frame.pack(fill='both', expand=True)
 
         # Period selector
@@ -411,9 +411,9 @@ class CryptoDiscoveryTab:
             rb.pack(side='left', padx=5)
 
         # Chart canvas
-        self.fig, self.ax = plt.subplots(figsize=(8, 4))
-        # self.fig.patch.set_facecolor('#2b3e50')
-        # self.ax.set_facecolor('#2b3e50')
+        self.fig, self.ax = plt.subplots(figsize=(8, 5))
+        self.fig.patch.set_facecolor("#1e1e1e")
+        self.ax.set_facecolor("#1e1e1e")
 
         self.canvas = FigureCanvasTkAgg(self.fig, chart_frame)
         self.canvas.get_tk_widget().pack(fill='both', expand=True)
@@ -424,9 +424,9 @@ class CryptoDiscoveryTab:
     def _clear_chart(self):
         """Clear the chart display"""
         self.ax.clear()
-        self.ax.set_facecolor('#2b3e50')
+        self.ax.set_facecolor("#1e1e1e")
         self.ax.text(0.5, 0.5, 'Select a cryptocurrency to view chart',
-                     ha='center', va='center', color='#888888',
+                     ha='center', va='center', color='wheat',
                      transform=self.ax.transAxes, fontsize=12)
         self.ax.set_xticks([])
         self.ax.set_yticks([])
@@ -801,7 +801,7 @@ class CryptoDiscoveryTab:
     def _plot_chart(self, prices: Dict[str, float], days: int):
         """Plot the price chart"""
         self.ax.clear()
-        self.ax.set_facecolor('#2b3e50')
+        self.ax.set_facecolor("#1e1e1e")
 
         if not prices:
             self._clear_chart()
@@ -822,35 +822,121 @@ class CryptoDiscoveryTab:
         dates = [datetime.strptime(d, '%Y-%m-%d') for d, _ in filtered]
         values = [v for _, v in filtered]
 
-        # Plot line
-        color = '#6bcf7f' if values[-1] >= values[0] else '#ff6b6b'
-        self.ax.plot(dates, values, color=color, linewidth=2)
+        # Store data for hover functionality
+        self._chart_dates = dates
+        self._chart_values = values
+        self._hover_annotation = None
+
+        # Determine color based on overall trend
+        start_price = values[0]
+        end_price = values[-1]
+        color = '#6bcf7f' if end_price >= start_price else '#ff6b6b'
+
+        # Plot
         self.ax.fill_between(dates, values, alpha=0.3, color=color)
+        self._line, = self.ax.plot(dates, values, linewidth=2, color=color)
 
-        # Current price line
-        if values:
-            self.ax.axhline(y=values[-1], color='#4a90e2', linestyle='--',
-                            linewidth=1, alpha=0.7)
-            self.ax.text(dates[-1], values[-1], f' {_format_price(values[-1])}',
-                         color='#4a90e2', va='center', fontsize=9)
+        # Styling
+        self.ax.set_xlabel("Date", fontsize=10, color='wheat')
+        self.ax.set_ylabel("Price ($)", fontsize=10, color='wheat')
+        self.ax.tick_params(colors='wheat', labelsize=9)
+        for spine in self.ax.spines.values():
+            spine.set_color('wheat')
 
-        # Style
-        self.ax.tick_params(colors='#888888')
-        self.ax.spines['bottom'].set_color('#444444')
-        self.ax.spines['left'].set_color('#444444')
-        self.ax.spines['top'].set_visible(False)
-        self.ax.spines['right'].set_visible(False)
+        # Add current price line
+        self.ax.axhline(y=end_price, color='#ffd93d', linestyle='--', linewidth=1, alpha=0.7)
+        self.ax.text(dates[-1], end_price, f' {_format_price(end_price)}',
+                     color='#ffd93d', fontsize=9, va='center')
 
         # Format y-axis
         self.ax.yaxis.set_major_formatter(
-            plt.FuncFormatter(lambda x, p: _format_price(x))
+            plt.FuncFormatter(lambda x, _: _format_price(x))
         )
 
-        # Rotate x labels
-        plt.setp(self.ax.xaxis.get_majorticklabels(), rotation=45, ha='right')
+        # Connect hover event
+        self.canvas.mpl_connect('motion_notify_event', self._on_chart_hover)
 
+        self.fig.autofmt_xdate()
         self.fig.tight_layout()
         self.canvas.draw()
+
+    def _on_chart_hover(self, event):
+        """Handle mouse hover over chart to show tooltip"""
+        if not hasattr(self, '_chart_dates') or self._chart_dates is None:
+            return
+
+        if event.inaxes != self.ax:
+            # Mouse left the axes, hide annotation
+            if hasattr(self, '_hover_annotation') and self._hover_annotation:
+                self._hover_annotation.set_visible(False)
+                self.canvas.draw_idle()
+            return
+
+        if event.xdata is None:
+            return
+
+        # Convert x position to date and find closest data point
+        try:
+            from matplotlib.dates import num2date
+            hover_date = num2date(event.xdata).replace(tzinfo=None)
+
+            # Find closest date
+            closest_idx = None
+            min_diff = float('inf')
+            for i, d in enumerate(self._chart_dates):
+                diff = abs((d - hover_date).total_seconds())
+                if diff < min_diff:
+                    min_diff = diff
+                    closest_idx = i
+
+            if closest_idx is not None and min_diff < 86400:  # Within 1 day
+                date = self._chart_dates[closest_idx]
+                price = self._chart_values[closest_idx]
+
+                # Format tooltip text
+                date_str = date.strftime('%Y-%m-%d')
+                symbol = self.selected_symbol or ''
+                tooltip_text = f"{symbol}\nDate: {date_str}\nPrice: {_format_price(price)}"
+
+                # Determine tooltip position - wrap to left near right border
+                total_points = len(self._chart_dates)
+                near_right_edge = closest_idx > total_points * 0.75
+
+                if near_right_edge:
+                    x_offset = -10
+                    h_align = 'right'
+                else:
+                    x_offset = 10
+                    h_align = 'left'
+
+                # Create or update annotation
+                if not hasattr(self, '_hover_annotation') or self._hover_annotation is None:
+                    self._hover_annotation = self.ax.annotate(
+                        tooltip_text,
+                        xy=(date, price),
+                        xytext=(x_offset, 10),
+                        textcoords='offset points',
+                        fontsize=9,
+                        color='white',
+                        bbox=dict(boxstyle='round,pad=0.5', facecolor='#333333',
+                                  edgecolor='#666666', alpha=0.95),
+                        ha=h_align,
+                        va='bottom'
+                    )
+                else:
+                    self._hover_annotation.set_text(tooltip_text)
+                    self._hover_annotation.xy = (date, price)
+                    self._hover_annotation.set_ha(h_align)
+                    self._hover_annotation.xyann = (x_offset, 10)
+                    self._hover_annotation.set_visible(True)
+
+                self.canvas.draw_idle()
+            else:
+                if hasattr(self, '_hover_annotation') and self._hover_annotation:
+                    self._hover_annotation.set_visible(False)
+                    self.canvas.draw_idle()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Add to Holdings

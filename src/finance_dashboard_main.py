@@ -94,39 +94,47 @@ class AppLauncher:
             # Step 1: Initialize scaling (must be done on main thread)
             self._update_progress(10, "Initializing scaling...")
             self._schedule_on_main(lambda: ScalingManager.initialize(self.root))
-            time.sleep(0.1)
+            time.sleep(0.5)
 
             # Step 2: Connect to database
             self._update_progress(20, "Connecting to database...")
             self._init_database()
+            time.sleep(0.5)
 
             # Step 3: Load transactions (pre-cache)
             self._update_progress(30, "Loading transactions...")
             self._load_transactions()
+            time.sleep(0.5)
 
             # Step 4: Initialize stock cache directory
             self._update_progress(40, "Initializing stock cache...")
             self._load_stock_cache()
+            time.sleep(0.5)
 
             # Step 5: Load stock data from cache (no API calls)
             self._update_progress(50, "Loading stock data from cache...")
             self._preload_cached_stocks()
+            time.sleep(0.5)
 
             # Step 6: Initialize crypto cache directory
             self._update_progress(55, "Initializing crypto cache...")
             self._load_crypto_cache()
+            time.sleep(0.5)
 
             # Step 7: Load crypto data from cache (no API calls)
             self._update_progress(60, "Loading crypto data from cache...")
             self._preload_cached_crypto()
+            time.sleep(0.5)
 
             # Step 8: Pre-load assets and budgets
             self._update_progress(70, "Loading assets...")
             self._load_assets_budgets()
+            time.sleep(0.5)
 
             # Step 9: Create dashboard (must be on main thread)
             self._update_progress(85, "Creating interface...")
             self._schedule_on_main(self._create_dashboard_on_main)
+            time.sleep(0.5)
 
             # Wait for dashboard creation
             while self.dashboard is None and self._init_error is None:
@@ -163,14 +171,19 @@ class AppLauncher:
                         if self.loading_screen:
                             self.loading_screen.update_progress(arg1, arg2)
                     elif msg_type == 'run':
-                        # Run function on main thread
+                        # Run function on main thread with periodic event processing
                         try:
                             arg1()
                         except Exception as e:
                             logger.exception("Error running on main thread", e)
                             self._init_error = e
+                    # Keep UI responsive after each queue item
+                    self.root.update_idletasks()
                 except queue.Empty:
                     break
+
+            # Keep UI responsive during polling
+            self.root.update_idletasks()
 
             # Check if initialization is complete
             if self._init_complete:
