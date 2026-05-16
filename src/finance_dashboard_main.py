@@ -127,24 +127,13 @@ class AppLauncher:
             time.sleep(0.5)
 
             # Step 8: Pre-load assets and budgets
-            self._update_progress(70, "Loading assets...")
+            self._update_progress(80, "Loading assets...")
             self._load_assets_budgets()
             time.sleep(0.5)
 
-            # Step 9: Create dashboard (must be on main thread)
-            self._update_progress(85, "Creating interface...")
-            self._schedule_on_main(self._create_dashboard_on_main)
-            time.sleep(0.5)
-
-            # Wait for dashboard creation
-            while self.dashboard is None and self._init_error is None:
-                time.sleep(0.1)
-
-            if self._init_error:
-                raise self._init_error
-
-            # Step 10: Complete - ready for user to click Launch
-            # Loading screen's full-window overlay keeps it on top of dashboard
+            # All data loaded — signal ready.
+            # Dashboard UI is created on the main thread after the user
+            # clicks Launch so the loading screen is already gone by then.
             self._update_progress(100, "Ready!")
             self._init_complete = True
 
@@ -290,14 +279,14 @@ class AppLauncher:
             logger.info("Assets and budgets loaded to memory")
 
     def _create_dashboard_on_main(self):
-        """Create dashboard on main thread (while loading screen is visible)"""
+        """Create dashboard on main thread (called after loading screen is gone)."""
         try:
             from dashboard import FinanceDashboard
             logger.info("Creating Finance Dashboard...")
             self.dashboard = FinanceDashboard(
                 self.root,
                 data_manager=self.data_manager,
-                skip_initial_refresh=True  # Don't refresh yet, just create UI
+                skip_initial_refresh=True
             )
             logger.info("Finance Dashboard created successfully")
         except Exception as e:
@@ -306,22 +295,28 @@ class AppLauncher:
 
     def _lift_loading_screen(self):
         """Ensure loading screen stays on top of dashboard"""
-        if self.loading_screen and self.loading_screen.frame:
-            self.loading_screen.frame.lift()
-            self.root.update_idletasks()
+        try:
+            if (self.loading_screen
+                    and self.loading_screen.frame
+                    and self.loading_screen.frame.winfo_exists()):
+                self.loading_screen.frame.lift()
+        except Exception:
+            pass
 
     def _finish_loading(self):
-        """Complete loading and show Launch button"""
+        """Complete loading and show Launch button."""
         if self.loading_screen:
             self.loading_screen.complete()
         logger.info("Loading complete, waiting for user to click Launch")
 
     def _on_launch_clicked(self):
-        """Called when user clicks the Launch button"""
-        logger.info("Launch button clicked, transitioning to dashboard...")
-        # Dashboard is already created - just start background updates
+        """Called when user clicks Launch — loading screen is already destroyed."""
+        logger.info("Launch clicked — creating dashboard...")
+        self._create_dashboard_on_main()
         if self.dashboard:
             self.root.after(100, self._start_background_updates)
+        else:
+            logger.error("Dashboard creation failed after Launch")
 
     def _start_background_updates(self):
         """Start background updates for stock data"""

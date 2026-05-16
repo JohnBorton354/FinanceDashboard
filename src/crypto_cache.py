@@ -1,15 +1,20 @@
 """
 Crypto Cache Module
-Provides caching and rate-limited API access for cryptocurrency data via CoinGecko.
+Provides caching for cryptocurrency data.
+Historical price data is scraped from Yahoo Finance / CoinGecko HTML pages.
+CoinGecko API is used only for realtime market data (coin list, coin details).
 """
 
 import os
+import csv
+import io
 import json
 import time
 import threading
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 import requests
+from bs4 import BeautifulSoup
 
 from Logger import Logger
 
@@ -466,39 +471,217 @@ def fetch_coin_details(coin_id: str) -> Optional[Dict]:
     return None
 
 
-def fetch_price_history(coin_id: str, days: int = 365) -> Dict[str, float]:
-    """Fetch historical prices for a coin.
+# ------------------------------------------------------------------
+# Historical Price Scraping (no CoinGecko API quota used)
+# ------------------------------------------------------------------
 
-    Returns dict of {date_str: price}.
+_SCRAPE_HEADERS = {
+    'User-Agent': (
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+        'AppleWebKit/537.36 (KHTML, like Gecko) '
+        'Chrome/124.0.0.0 Safari/537.36'
+    ),
+    'Accept-Language': 'en-US,en;q=0.9',
+}
+
+# Well-known mappings for coins whose CoinGecko ID doesn't derive cleanly from symbol
+_YAHOO_TICKER_OVERRIDES = {
+    'avalanche-2': 'AVAX-USD',
+    'binancecoin': 'BNB-USD',
+    'bitcoin-cash': 'BCH-USD',
+    'shiba-inu': 'SHIB-USD',
+    'wrapped-bitcoin': 'WBTC-USD',
+    'staked-ether': 'STETH-USD',
+    'crypto-com-chain': 'CRO-USD',
+}
+
+
+def _coin_id_to_yahoo_ticker(coin_id: str) -> Optional[str]:
+    """Map a CoinGecko coin ID to a Yahoo Finance ticker (e.g., bitcoin → BTC-USD)."""
+    if coin_id in _YAHOO_TICKER_OVERRIDES:
+        return _YAHOO_TICKER_OVERRIDES[coin_id]
+    # Derive from cached coin list symbol
+    coins = get_cache().get_stale_coin_list()
+    if coins:
+        for coin in coins:
+            if coin.get('id') == coin_id:
+                sym = coin.get('symbol', '').upper()
+                if sym:
+                    return f"{sym}-USD"
+    return None
+
+
+def scrape_price_history_yahoo(coin_id: str, days: int = 365) -> Dict[str, float]:
+    """Scrape historical closing prices from Yahoo Finance (CSV endpoint, no auth needed)."""
+    logger = Logger.get_instance()
+    ticker = _coin_id_to_yahoo_ticker(coin_id)
+    if not ticker:
+        logger.debug(f"No Yahoo Finance ticker found for {coin_id}")
+        return {}
+
+    end_ts = int(datetime.now().timestamp())
+    start_ts = int((datetime.now() - timedelta(days=days)).timestamp())
+    url = (
+        f"https://query1.finance.yahoo.com/v7/finance/download/{ticker}"
+        f"?period1={start_ts}&period2={end_ts}&interval=1d&events=history"
+    )
+
+    try:
+        resp = requests.get(url, headers=_SCRAPE_HEADERS, timeout=15)
+        if resp.status_code in (404, 422):
+            logger.debug(f"Yahoo Finance: no data for {ticker}")
+            return {}
+        resp.raise_for_status()
+
+        prices: Dict[str, float] = {}
+        reader = csv.DictReader(io.StringIO(resp.text))
+        for row in reader:
+            try:
+                date_str = row.get('Date', '').strip()
+                close = row.get('Close') or row.get('Adj Close') or ''
+                if date_str and close and close.lower() not in ('null', 'n/a', ''):
+                    prices[date_str] = float(close)
+            except (ValueError, KeyError):
+                continue
+
+        if prices:
+            logger.info(f"Yahoo Finance: scraped {len(prices)} days for {coin_id} ({ticker})")
+        return prices
+
+    except Exception as e:
+        logger.warning(f"Yahoo Finance scrape failed for {coin_id}: {e}")
+        return {}
+
+
+def scrape_price_history_html(coin_id: str, days: int = 365) -> Dict[str, float]:
+    """Scrape historical prices from CoinGecko HTML page using BeautifulSoup.
+
+    Tries __NEXT_DATA__ embedded JSON first, then falls back to the visible
+    OHLCV table (columns: Date, Market Cap, Volume, Open, Close).
+    """
+    logger = Logger.get_instance()
+    end_date = datetime.now()
+    start_date = end_date - timedelta(days=days)
+
+    url = (
+        f"https://www.coingecko.com/en/coins/{coin_id}/historical_data"
+        f"?start_date={start_date.strftime('%Y-%m-%d')}"
+        f"&end_date={end_date.strftime('%Y-%m-%d')}"
+    )
+
+    try:
+        resp = requests.get(url, headers=_SCRAPE_HEADERS, timeout=20)
+        resp.raise_for_status()
+        soup = BeautifulSoup(resp.text, 'lxml')
+
+        # ── Strategy 1: Next.js __NEXT_DATA__ embedded JSON ──────────────
+        script = soup.find('script', {'id': '__NEXT_DATA__'})
+        if script and script.string:
+            try:
+                data = json.loads(script.string)
+                page_props = data.get('props', {}).get('pageProps', {})
+                hist = (
+                    page_props.get('historyData')
+                    or page_props.get('historicalData')
+                    or page_props.get('priceData')
+                    or page_props.get('coinHistoricalData')
+                )
+                if hist and isinstance(hist, list):
+                    prices: Dict[str, float] = {}
+                    for row in hist:
+                        if isinstance(row, dict):
+                            date_val = row.get('date') or row.get('snapped_at', '')
+                            price = row.get('price') or row.get('usd') or row.get('close')
+                        elif isinstance(row, (list, tuple)) and len(row) >= 2:
+                            date_val = datetime.fromtimestamp(row[0] / 1000).strftime('%Y-%m-%d')
+                            price = row[1]
+                        else:
+                            continue
+                        if date_val and price:
+                            try:
+                                prices[str(date_val)[:10]] = float(price)
+                            except (ValueError, TypeError):
+                                continue
+                    if prices:
+                        logger.info(
+                            f"CoinGecko HTML (__NEXT_DATA__): scraped {len(prices)} days for {coin_id}"
+                        )
+                        return prices
+            except (json.JSONDecodeError, KeyError, TypeError):
+                pass
+
+        # ── Strategy 2: SSR HTML table ────────────────────────────────────
+        # Table column order: Date | Market Cap | Volume | Open | Close
+        prices = {}
+        for table in soup.find_all('table'):
+            rows = table.find_all('tr')[1:]
+            for row in rows:
+                cols = row.find_all('td')
+                if len(cols) < 5:
+                    continue
+                try:
+                    date_raw = cols[0].get_text(strip=True)
+                    date = datetime.strptime(date_raw, '%b %d, %Y')
+                    close_raw = cols[4].get_text(strip=True).replace('$', '').replace(',', '')
+                    prices[date.strftime('%Y-%m-%d')] = float(close_raw)
+                except (ValueError, IndexError):
+                    continue
+            if prices:
+                break
+
+        if prices:
+            logger.info(f"CoinGecko HTML (table): scraped {len(prices)} days for {coin_id}")
+        return prices
+
+    except Exception as e:
+        logger.warning(f"CoinGecko HTML scrape failed for {coin_id}: {e}")
+        return {}
+
+
+def fetch_price_history(coin_id: str, days: int = 365) -> Dict[str, float]:
+    """Return historical daily closing prices for a coin.
+
+    Fetch order (least API-quota usage first):
+      1. Disk cache (if fresh)
+      2. Yahoo Finance CSV scrape
+      3. CoinGecko HTML page scrape (BeautifulSoup)
+      4. CoinGecko API (last resort — consumes quota)
     """
     logger = Logger.get_instance()
     cache = get_cache()
 
-    # Try cache first (if fresh enough)
     if cache.is_price_history_fresh(coin_id):
         cached = cache.get_price_history(coin_id)
         if cached:
             return cached
 
-    url = f"{COINGECKO_BASE_URL}/coins/{coin_id}/market_chart"
-    params = {
-        'vs_currency': 'usd',
-        'days': days
-    }
-
-    data = fetch_with_retry(url, params)
-    if data and 'prices' in data:
-        # Convert [[timestamp, price], ...] to {date_str: price}
-        prices = {}
-        for timestamp_ms, price in data['prices']:
-            date_str = datetime.fromtimestamp(timestamp_ms / 1000).strftime('%Y-%m-%d')
-            prices[date_str] = price
-
+    # ── 1. Yahoo Finance ──────────────────────────────────────────────────
+    prices = scrape_price_history_yahoo(coin_id, days)
+    if prices:
         cache.save_price_history(coin_id, prices)
-        logger.info(f"Fetched {len(prices)} price points for {coin_id}")
         return prices
 
-    # Fall back to existing cache
+    # ── 2. CoinGecko HTML page ────────────────────────────────────────────
+    if not is_shutting_down():
+        prices = scrape_price_history_html(coin_id, days)
+        if prices:
+            cache.save_price_history(coin_id, prices)
+            return prices
+
+    # ── 3. CoinGecko API (quota fallback) ─────────────────────────────────
+    if not is_shutting_down():
+        logger.warning(f"Falling back to CoinGecko API for {coin_id} history (scraping failed)")
+        url = f"{COINGECKO_BASE_URL}/coins/{coin_id}/market_chart"
+        data = fetch_with_retry(url, {'vs_currency': 'usd', 'days': days})
+        if data and 'prices' in data:
+            prices = {
+                datetime.fromtimestamp(ts / 1000).strftime('%Y-%m-%d'): price
+                for ts, price in data['prices']
+            }
+            cache.save_price_history(coin_id, prices)
+            logger.info(f"CoinGecko API: fetched {len(prices)} days for {coin_id}")
+            return prices
+
     cached = cache.get_price_history(coin_id)
     return cached or {}
 
