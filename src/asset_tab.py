@@ -19,7 +19,7 @@ from scaling import FontSizes, get_scaled_font
 class AssetTab:
     """Asset Management Tab"""
     
-    def __init__(self, notebook, data_manager, refresh_callback: Callable ):
+    def __init__(self, notebook, data_manager, refresh_callback: Callable, skip_initial_refresh: bool = False):
         self.notebook = notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
@@ -34,7 +34,8 @@ class AssetTab:
         self._create_layout()
         
         # Initial update
-        self.update_display()
+        if not skip_initial_refresh:
+            self.update_display()
     
     def _create_layout(self):
         self.logger.debug("Entered")

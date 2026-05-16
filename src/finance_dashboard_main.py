@@ -132,9 +132,24 @@ class AppLauncher:
             self._load_assets_budgets()
             time.sleep(0.5)
 
-            # All data loaded — dashboard UI is built on the main thread
-            # only after the user clicks Launch so the spinner never freezes.
-            self._update_progress(100, "Ready!")
+            # Step 9: Build dashboard UI on the main thread
+            self._update_progress(90, "Building interface...")
+            dashboard_ready = threading.Event()
+
+            def _build_dashboard():
+                self._create_dashboard_on_main()
+                dashboard_ready.set()
+
+            # Switch spinner to static indicator first so it doesn't look frozen,
+            # then immediately build the dashboard (blocks the event loop).
+            self._schedule_on_main(
+                lambda: self.loading_screen.set_building_state() if self.loading_screen else None
+            )
+            self._schedule_on_main(_build_dashboard)
+            dashboard_ready.wait(timeout=60)
+            time.sleep(0.3)
+
+            self._update_progress(100, "Ready to launch!")
             self._init_complete = True
 
         except Exception as e:
@@ -280,6 +295,20 @@ class AppLauncher:
 
     def _create_dashboard_on_main(self):
         """Create dashboard on main thread (called after loading screen is gone)."""
+        import matplotlib.pyplot as plt
+        _orig_subplots = plt.subplots
+
+        def _yielding_subplots(*args, **kwargs):
+            """Yield to the event loop after each figure is created so the
+            loading-screen animation thread's queued frames can be drawn."""
+            result = _orig_subplots(*args, **kwargs)
+            try:
+                self.root.update()
+            except Exception:
+                pass
+            return result
+
+        plt.subplots = _yielding_subplots
         try:
             from dashboard import FinanceDashboard
             logger.info("Creating Finance Dashboard...")
@@ -292,6 +321,8 @@ class AppLauncher:
         except Exception as e:
             logger.exception("Error creating dashboard", e)
             self._init_error = e
+        finally:
+            plt.subplots = _orig_subplots
 
     def _finish_loading(self):
         """Complete loading and show Launch button."""
@@ -300,13 +331,20 @@ class AppLauncher:
         logger.info("Loading complete, waiting for user to click Launch")
 
     def _on_launch_clicked(self):
-        """Called when user clicks Launch — overlay is gone, now build and show dashboard."""
-        logger.info("Launch clicked — creating dashboard")
-        self._create_dashboard_on_main()
-        # Make root visible with the freshly-built dashboard
+        """Called when user clicks Launch — geometry already committed, just show."""
+        logger.info("Launch clicked — showing dashboard")
+
+        # Geometry was applied to root (while withdrawn) in _transition_out
+        # before this callback fires, so deiconify shows the correct size immediately.
         self.root.deiconify()
+
+        ls = self.loading_screen
+        if getattr(ls, 'final_state', None) == 'zoomed':
+            self.root.state('zoomed')
+
         if self.dashboard:
-            self.root.after(100, self._start_background_updates)
+            self.root.after(50, self.dashboard.refresh_all_tabs)
+            self.root.after(300, self._start_background_updates)
 
     def _start_background_updates(self):
         """Start background updates for stock data"""

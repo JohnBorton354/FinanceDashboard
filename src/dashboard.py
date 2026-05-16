@@ -123,6 +123,7 @@ class FinanceDashboard:
         self.logger.debug("Entered")
         self.initialized = False
         self.allTabs = []
+        self.skip_initial_refresh = skip_initial_refresh
 
         # Initialize scaling based on screen size (may already be done by launcher)
         ScalingManager.initialize(root)
@@ -343,31 +344,36 @@ class FinanceDashboard:
 
         # Keep UI responsive after layout creation
         try:
-            self.root.update_idletasks()
+            self.root.update()
         except Exception:
             pass
 
     def _initialize_tabs(self):
         """Initialize all tabs and add them to their respective section notebooks"""
-        # Helper to keep UI responsive during tab creation
+        # Process pending after(0,...) animation frames queued by the loading
+        # screen's background thread, keeping the spinner visually animated.
         def yield_to_event_loop():
             try:
-                self.root.update_idletasks()
+                self.root.update()
             except Exception:
                 pass
 
         # Home section tabs
         home_notebook = self.section_notebooks["Home"]
         self.home_tab = HomeTab(home_notebook, self.data_manager, self.refresh_all_tabs,
-                                tutorial_callback=self._show_tutorial)
+                                tutorial_callback=self._show_tutorial,
+                                skip_initial_refresh=self.skip_initial_refresh)
         yield_to_event_loop()
-        self.budget_tab = BudgetTab(home_notebook, self.data_manager, self.refresh_all_tabs)
+        self.budget_tab = BudgetTab(home_notebook, self.data_manager, self.refresh_all_tabs,
+                                    skip_initial_refresh=self.skip_initial_refresh)
         yield_to_event_loop()
-        self.spending_tab = SpendingTab(home_notebook, self.data_manager, self.refresh_all_tabs)
+        self.spending_tab = SpendingTab(home_notebook, self.data_manager, self.refresh_all_tabs,
+                                        skip_initial_refresh=self.skip_initial_refresh)
         yield_to_event_loop()
         #self.timeline_tab = TimelineTab(home_notebook, self.data_manager, self.refresh_all_tabs)
         #self.visualization_tab = VisualizationTab(home_notebook, self.data_manager, self.refresh_all_tabs)
-        self.asset_tab = AssetTab(home_notebook, self.data_manager, self.refresh_all_tabs)
+        self.asset_tab = AssetTab(home_notebook, self.data_manager, self.refresh_all_tabs,
+                                  skip_initial_refresh=self.skip_initial_refresh)
         yield_to_event_loop()
 
         # Investments section tabs

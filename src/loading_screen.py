@@ -218,6 +218,39 @@ class LoadingScreen:
         except Exception:
             pass
 
+    def set_building_state(self):
+        """Switch to thread-driven animation while the main thread builds the dashboard.
+
+        The normal root.after(30, ...) loop can't fire when the main thread is
+        blocked in widget creation.  A background thread queues each frame via
+        root.after(0, ...) (thread-safe), and dashboard.py's yield_to_event_loop()
+        calls root.update() to drain those frames between tab constructions.
+        """
+        # Stop the main-thread after() loop so frames don't pile up from two sources
+        self._animation_running = False
+
+        import threading
+        self._animation_running = True  # re-enable for the thread loop
+        t = threading.Thread(target=self._animate_in_thread, daemon=True)
+        t.start()
+
+    def _animate_in_thread(self):
+        """Background thread: queue one animation frame every ~33 ms."""
+        import time
+        while self._animation_running:
+            try:
+                self.root.after(0, self._step_spinner)
+            except Exception:
+                break
+            time.sleep(0.033)
+
+    def _step_spinner(self):
+        """Advance angle and redraw — runs on main thread via after(0, ...)."""
+        if not self._animation_running:
+            return
+        self._spinner_angle = (self._spinner_angle - 8) % 360
+        self._draw_spinner()
+
     def update_progress(self, progress: int, status: str = None):
         """Update the status text.
 
@@ -323,7 +356,6 @@ class LoadingScreen:
         if self._launch_button:
             self._launch_button.configure(state='disabled', bg='#6c757d')
 
-        # Transition to dashboard
         self._transition_out()
 
     def _transition_out(self):
@@ -344,11 +376,33 @@ class LoadingScreen:
         except Exception:
             pass
 
-        if self.frame and self.frame.winfo_exists():
-            self.frame.destroy()
+        # Capture overlay size/state and apply to root while it is still
+        # withdrawn, so it appears at the correct geometry the instant it
+        # becomes visible — no snap.
+        self.final_state = None
+        self.final_geometry = None
+        try:
+            if self.frame and self.frame.winfo_exists():
+                self.final_state = self.frame.state()
+                self.final_geometry = self.frame.wm_geometry()
+        except Exception:
+            pass
 
+        try:
+            if self.final_geometry:
+                self.root.geometry(self.final_geometry)
+            # Commit the geometry to the window manager before the window
+            # is made visible so there is no intermediate wrong-size frame.
+            self.root.update_idletasks()
+        except Exception:
+            pass
+
+        # Show root BEFORE destroying overlay — no blank-window gap
         if self.on_complete:
             self.on_complete()
+
+        if self.frame and self.frame.winfo_exists():
+            self.frame.destroy()
 
     def destroy(self):
         """Clean up the loading screen."""

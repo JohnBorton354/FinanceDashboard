@@ -411,12 +411,22 @@ class CryptoDiscoveryTab:
             rb.pack(side='left', padx=5)
 
         # Chart canvas
-        self.fig, self.ax = plt.subplots(figsize=(8, 5))
+        self.fig, self.ax = plt.subplots(figsize=(8, 5), constrained_layout=True)
         self.fig.patch.set_facecolor("#1e1e1e")
         self.ax.set_facecolor("#1e1e1e")
 
         self.canvas = FigureCanvasTkAgg(self.fig, chart_frame)
-        self.canvas.get_tk_widget().pack(fill='both', expand=True)
+        chart_widget = self.canvas.get_tk_widget()
+        chart_widget.pack(fill='both', expand=True)
+        chart_widget.bind('<Configure>', lambda e: (
+            e.width > 50 and e.height > 50 and (
+                self.fig.set_size_inches(
+                    e.width / self.fig.dpi,
+                    e.height / self.fig.dpi,
+                    forward=False),
+                self.canvas.draw_idle()
+            )
+        ))
 
         # Initial empty chart
         self._clear_chart()
@@ -764,7 +774,7 @@ class CryptoDiscoveryTab:
         self.name_label.config(text=name)
         self.price_label.config(text=_format_price(price))
 
-        change_str = f"{change_24h:+.2f}%"
+        change_str = f"{change_24h:+.2f}% (24h)"
         change_color = '#6bcf7f' if change_24h >= 0 else '#ff6b6b'
         self.change_label.config(text=change_str, foreground=change_color)
 
@@ -832,6 +842,16 @@ class CryptoDiscoveryTab:
         end_price = values[-1]
         color = '#6bcf7f' if end_price >= start_price else '#ff6b6b'
 
+        # Update change label with % change over the displayed period
+        if start_price and start_price != 0:
+            period_change = ((end_price - start_price) / start_price) * 100
+            _period_labels = {"7": "7D", "30": "30D", "90": "90D", "365": "1Y"}
+            period_label = _period_labels.get(str(days), f"{days}D")
+            change_str = f"{period_change:+.2f}% ({period_label})"
+            change_color = '#6bcf7f' if period_change >= 0 else '#ff6b6b'
+            if hasattr(self, 'change_label'):
+                self.change_label.config(text=change_str, foreground=change_color)
+
         # Plot
         self.ax.fill_between(dates, values, alpha=0.3, color=color)
         self._line, = self.ax.plot(dates, values, linewidth=2, color=color)
@@ -857,7 +877,6 @@ class CryptoDiscoveryTab:
         self.canvas.mpl_connect('motion_notify_event', self._on_chart_hover)
 
         self.fig.autofmt_xdate()
-        self.fig.tight_layout()
         self.canvas.draw()
 
     def _on_chart_hover(self, event):

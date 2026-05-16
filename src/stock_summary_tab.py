@@ -117,12 +117,23 @@ class StockSummaryTab:
         chart_frame = ttk.LabelFrame(parent, text="Sector Performance", padding=5)
         chart_frame.pack(fill='both', expand=True)
 
-        self.sector_fig, self.sector_ax = plt.subplots(figsize=(6, 5))
+        self.sector_fig, self.sector_ax = plt.subplots(figsize=(6, 5),
+                                                        constrained_layout=True)
         self.sector_fig.patch.set_facecolor("#1e1e1e")
         self.sector_ax.set_facecolor("#1e1e1e")
 
         self.sector_canvas = FigureCanvasTkAgg(self.sector_fig, chart_frame)
-        self.sector_canvas.get_tk_widget().pack(fill='both', expand=True)
+        sector_widget = self.sector_canvas.get_tk_widget()
+        sector_widget.pack(fill='both', expand=True)
+        sector_widget.bind('<Configure>', lambda e: (
+            e.width > 50 and e.height > 50 and (
+                self.sector_fig.set_size_inches(
+                    e.width / self.sector_fig.dpi,
+                    e.height / self.sector_fig.dpi,
+                    forward=False),
+                self.sector_canvas.draw_idle()
+            )
+        ))
 
     def _create_valuation_section(self, parent):
         """Create valuation analysis section"""
@@ -780,7 +791,6 @@ class StockSummaryTab:
         self.sector_ax.set_title(f"S&P 500 Sector Performance ({period_labels.get(self.period_var.get(), '')})",
                                 fontsize=11, color='wheat', fontweight='bold')
 
-        self.sector_fig.tight_layout()
         self.sector_canvas.draw()
 
     def _update_sector_table(self):

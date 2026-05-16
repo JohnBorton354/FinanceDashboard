@@ -17,7 +17,7 @@ AVG_WINDOW = 30
 class SpendingTab:
     """Tab for interactive spending analysis by category and subcategory"""
 
-    def __init__(self, notebook, transaction_manager, refresh_callback: Callable):
+    def __init__(self, notebook, transaction_manager, refresh_callback: Callable, skip_initial_refresh: bool = False):
         self.initialized = False
         self.notebook = notebook
         self.transaction_manager = transaction_manager
@@ -47,7 +47,8 @@ class SpendingTab:
         self._create_charts()
 
         # Initial update
-        self.update_display()
+        if not skip_initial_refresh:
+            self.update_display()
         self.initialized = True
 
     def _create_controls(self):

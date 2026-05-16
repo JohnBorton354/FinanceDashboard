@@ -22,7 +22,7 @@ from stock_cache import rate_limited_ticker
 
 class HomeTab:
     def __init__(self, notebook, transaction_manager, refresh_callback: Callable,
-                 tutorial_callback: Callable = None):
+                 tutorial_callback: Callable = None, skip_initial_refresh: bool = False):
         self.initialized = False
         self.notebook = notebook
         self.transaction_manager = transaction_manager
@@ -38,6 +38,7 @@ class HomeTab:
         # Filter date entries (initialized in _create_controls)
         self.filter_date_start = None
         self.filter_date_end = None
+        self._filters_initialized = False
 
         # Portfolio selection state
         self._portfolio_toggles = {}  # {portfolio_id: BooleanVar}
@@ -49,8 +50,8 @@ class HomeTab:
         # Layout
         self._create_layout()
 
-        # Initial update
-        self.update_dashboard()
+        if not skip_initial_refresh:
+            self.update_dashboard()
         self.initialized = True
 
     # ---------------- CONTROLS ---------------- #
@@ -100,15 +101,11 @@ class HomeTab:
         self.filter_date_start = DateEntry(ctrl_frame, width=12, dateformat='%Y-%m-%d')
         self.filter_date_start.pack(side=tk.LEFT, padx=(0, 10))
         self.filter_date_start.bind('<<DateEntrySelected>>', lambda e: self.update_dashboard())
-        # Clear the entry after widget is fully initialized
-        self.filter_date_start.after(100, lambda: self._clear_date_entry(self.filter_date_start))
 
         ttk.Label(ctrl_frame, text="Date To:").pack(side=tk.LEFT, padx=(0, 5))
         self.filter_date_end = DateEntry(ctrl_frame, width=12, dateformat='%Y-%m-%d')
         self.filter_date_end.pack(side=tk.LEFT, padx=(0, 15))
         self.filter_date_end.bind('<<DateEntrySelected>>', lambda e: self.update_dashboard())
-        # Clear the entry after widget is fully initialized
-        self.filter_date_end.after(100, lambda: self._clear_date_entry(self.filter_date_end))
 
         ttk.Button(ctrl_frame, text="Clear Filters", command=self._clear_date_filters).pack(side='left', padx=5)
         ttk.Button(ctrl_frame, text="Clear All Data", command=self.delete_all_data).pack(side='left', padx=5)
@@ -197,9 +194,10 @@ class HomeTab:
             pass
 
     def _clear_date_filters(self):
-        """Clear date filter fields and refresh"""
+        """Reset date filters to the full data range (All Time)"""
         self._clear_date_entry(self.filter_date_start)
         self._clear_date_entry(self.filter_date_end)
+        self._filters_initialized = False  # triggers min/max re-population on next update
         self.quick_range_var.set("All Time")
         self.update_dashboard()
 
@@ -652,15 +650,14 @@ class HomeTab:
             self._show_empty_state()
             return
 
-        # Set filter dates to min/max of transactions if filters are empty
-        start_str = self.filter_date_start.entry.get().strip()
-        end_str = self.filter_date_end.entry.get().strip()
-        if not start_str and not end_str and not df.empty:
+        # On first load, set filter dates to the full data range so all data is visible
+        if not self._filters_initialized and not df.empty:
             min_date = df['date'].min()
             max_date = df['date'].max()
             if pd.notna(min_date) and pd.notna(max_date):
-                self.filter_date_start.entry.insert(0, min_date.strftime("%Y-%m-%d"))
-                self.filter_date_end.entry.insert(0, max_date.strftime("%Y-%m-%d"))
+                self._set_date_entry(self.filter_date_start, min_date.strftime("%Y-%m-%d"))
+                self._set_date_entry(self.filter_date_end, max_date.strftime("%Y-%m-%d"))
+            self._filters_initialized = True
 
         # Apply filter
         df = self._apply_filter(df)

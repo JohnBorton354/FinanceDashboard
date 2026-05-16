@@ -17,7 +17,7 @@ from scaling import FontSizes, get_scaled_font, get_scaled_dimension, ScalingMan
 
 # Categories that only have annual budgets
 class BudgetTab:
-    def __init__(self, notebook, data_manager, refresh_callback: Callable):
+    def __init__(self, notebook, data_manager, refresh_callback: Callable, skip_initial_refresh: bool = False):
         self.initialized = False
         self.notebook = notebook
         self.data_manager = data_manager
@@ -44,7 +44,8 @@ class BudgetTab:
 
         # Initialize
         self._update_period_selector()
-        self.update_display()
+        if not skip_initial_refresh:
+            self.update_display()
 
         # Bind to tab change event to check for initial budget setup
         self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)

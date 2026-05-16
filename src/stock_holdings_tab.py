@@ -131,21 +131,36 @@ class StockHoldingsTab:
         pie_frame = ttk.LabelFrame(paned, text="Portfolio Allocation", padding=5)
         paned.add(pie_frame, weight=2)
 
-        self.pie_fig, self.pie_ax = plt.subplots(figsize=scaled_figsize(3.5, 3.5))
+        self.pie_fig, self.pie_ax = plt.subplots(figsize=scaled_figsize(3.5, 3.5),
+                                                   constrained_layout=True)
         self.pie_fig.patch.set_facecolor("#1e1e1e")
         self.pie_ax.set_facecolor("#1e1e1e")
         self.pie_canvas = FigureCanvasTkAgg(self.pie_fig, pie_frame)
-        self.pie_canvas.get_tk_widget().pack(fill='both', expand=True)
+        pie_widget = self.pie_canvas.get_tk_widget()
+        pie_widget.pack(fill='both', expand=True)
+        pie_widget.bind('<Configure>', lambda e, f=self.pie_fig, c=self.pie_canvas:
+                        self._resize_fig(e, f, c))
 
         # Right - Portfolio trend chart
         trend_frame = ttk.LabelFrame(paned, text="Portfolio Value Trend", padding=5)
         paned.add(trend_frame, weight=3)
 
-        self.trend_fig, self.trend_ax = plt.subplots(figsize=scaled_figsize(8, 4))
+        self.trend_fig, self.trend_ax = plt.subplots(figsize=scaled_figsize(8, 4),
+                                                      constrained_layout=True)
         self.trend_fig.patch.set_facecolor("#1e1e1e")
         self.trend_ax.set_facecolor("#1e1e1e")
         self.trend_canvas = FigureCanvasTkAgg(self.trend_fig, trend_frame)
-        self.trend_canvas.get_tk_widget().pack(fill='both', expand=True)
+        trend_widget = self.trend_canvas.get_tk_widget()
+        trend_widget.pack(fill='both', expand=True)
+        trend_widget.bind('<Configure>', lambda e, f=self.trend_fig, c=self.trend_canvas:
+                          self._resize_fig(e, f, c))
+
+    @staticmethod
+    def _resize_fig(event, fig, canvas):
+        """Resize matplotlib figure to fill its tk container."""
+        if event.width > 50 and event.height > 50:
+            fig.set_size_inches(event.width / fig.dpi, event.height / fig.dpi, forward=False)
+            canvas.draw_idle()
 
     def _on_portfolio_selected(self, event=None):
         """Handle portfolio selection change"""
@@ -408,18 +423,20 @@ class StockHoldingsTab:
             self.pie_canvas.draw()
             return
 
-        # Create pie chart
+        # Create pie chart — legend instead of outer labels to prevent clipping
         colors = plt.cm.tab10(np.linspace(0, 1, len(symbols)))
-        wedges, texts, autotexts = self.pie_ax.pie(
-            values, labels=symbols, autopct='%1.1f%%',
-            colors=colors, textprops={'color': 'wheat', 'fontsize': 9}
+        wedges, _, autotexts = self.pie_ax.pie(
+            values, autopct='%1.1f%%',
+            colors=colors, textprops={'color': 'white', 'fontsize': 8},
+            pctdistance=0.75
         )
-
         for autotext in autotexts:
-            autotext.set_color('white')
-            autotext.set_fontsize(8)
+            autotext.set_fontsize(7)
 
-        self.pie_fig.tight_layout()
+        self.pie_ax.legend(wedges, symbols, loc='lower center',
+                           bbox_to_anchor=(0.5, -0.05), ncol=max(1, len(symbols) // 3),
+                           fontsize=7, framealpha=0.2,
+                           labelcolor='wheat', handlelength=1)
         self.pie_canvas.draw()
 
     def _find_value_at_date(self, stock_values: pd.Series, target_date_str: str):
@@ -587,7 +604,6 @@ class StockHoldingsTab:
         )
 
         self.trend_fig.autofmt_xdate()
-        self.trend_fig.tight_layout()
         self.trend_canvas.draw()
 
     def update_display(self):

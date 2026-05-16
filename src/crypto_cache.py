@@ -576,88 +576,61 @@ def scrape_price_history_yahoo(coin_id: str, days: int = 365) -> Dict[str, float
         return {}
 
 
-def scrape_price_history_html(coin_id: str, days: int = 365) -> Dict[str, float]:
-    """Scrape historical prices from CoinGecko HTML page using BeautifulSoup.
+def scrape_price_history_cryptocompare(coin_id: str, days: int = 365) -> Dict[str, float]:
+    """Fetch historical daily closing prices from CryptoCompare (free, no key required).
 
-    Tries __NEXT_DATA__ embedded JSON first, then falls back to the visible
-    OHLCV table (columns: Date, Market Cap, Volume, Open, Close).
+    Uses the histoday endpoint which supports up to 2000 days of history.
+    Falls back gracefully if the coin symbol is not found.
     """
     logger = Logger.get_instance()
-    end_date = datetime.now()
-    start_date = end_date - timedelta(days=days)
 
+    # Resolve symbol from coin list (same lookup used for Yahoo tickers)
+    symbol = None
+    if coin_id in _YAHOO_TICKER_OVERRIDES:
+        # Strip the '-USD' suffix to get the raw symbol
+        symbol = _YAHOO_TICKER_OVERRIDES[coin_id].replace('-USD', '')
+    else:
+        coins = get_cache().get_stale_coin_list()
+        if coins:
+            for coin in coins:
+                if coin.get('id') == coin_id:
+                    symbol = coin.get('symbol', '').upper()
+                    break
+
+    if not symbol:
+        logger.debug(f"CryptoCompare: no symbol found for {coin_id}")
+        return {}
+
+    limit = min(days, 2000)
     url = (
-        f"https://www.coingecko.com/en/coins/{coin_id}/historical_data"
-        f"?start_date={start_date.strftime('%Y-%m-%d')}"
-        f"&end_date={end_date.strftime('%Y-%m-%d')}"
+        f"https://min-api.cryptocompare.com/data/v2/histoday"
+        f"?fsym={symbol}&tsym=USD&limit={limit}"
     )
 
     try:
-        resp = requests.get(url, headers=_SCRAPE_HEADERS, timeout=20)
+        resp = requests.get(url, headers=_SCRAPE_HEADERS, timeout=15)
         resp.raise_for_status()
-        soup = BeautifulSoup(resp.text, 'lxml')
+        data = resp.json()
 
-        # ── Strategy 1: Next.js __NEXT_DATA__ embedded JSON ──────────────
-        script = soup.find('script', {'id': '__NEXT_DATA__'})
-        if script and script.string:
-            try:
-                data = json.loads(script.string)
-                page_props = data.get('props', {}).get('pageProps', {})
-                hist = (
-                    page_props.get('historyData')
-                    or page_props.get('historicalData')
-                    or page_props.get('priceData')
-                    or page_props.get('coinHistoricalData')
-                )
-                if hist and isinstance(hist, list):
-                    prices: Dict[str, float] = {}
-                    for row in hist:
-                        if isinstance(row, dict):
-                            date_val = row.get('date') or row.get('snapped_at', '')
-                            price = row.get('price') or row.get('usd') or row.get('close')
-                        elif isinstance(row, (list, tuple)) and len(row) >= 2:
-                            date_val = datetime.fromtimestamp(row[0] / 1000).strftime('%Y-%m-%d')
-                            price = row[1]
-                        else:
-                            continue
-                        if date_val and price:
-                            try:
-                                prices[str(date_val)[:10]] = float(price)
-                            except (ValueError, TypeError):
-                                continue
-                    if prices:
-                        logger.info(
-                            f"CoinGecko HTML (__NEXT_DATA__): scraped {len(prices)} days for {coin_id}"
-                        )
-                        return prices
-            except (json.JSONDecodeError, KeyError, TypeError):
-                pass
+        if data.get('Response') != 'Success':
+            logger.debug(f"CryptoCompare: non-success response for {coin_id}: {data.get('Message')}")
+            return {}
 
-        # ── Strategy 2: SSR HTML table ────────────────────────────────────
-        # Table column order: Date | Market Cap | Volume | Open | Close
-        prices = {}
-        for table in soup.find_all('table'):
-            rows = table.find_all('tr')[1:]
-            for row in rows:
-                cols = row.find_all('td')
-                if len(cols) < 5:
-                    continue
-                try:
-                    date_raw = cols[0].get_text(strip=True)
-                    date = datetime.strptime(date_raw, '%b %d, %Y')
-                    close_raw = cols[4].get_text(strip=True).replace('$', '').replace(',', '')
-                    prices[date.strftime('%Y-%m-%d')] = float(close_raw)
-                except (ValueError, IndexError):
-                    continue
-            if prices:
-                break
+        rows = data.get('Data', {}).get('Data', [])
+        prices: Dict[str, float] = {}
+        for row in rows:
+            ts = row.get('time')
+            close = row.get('close')
+            if ts and close and float(close) > 0:
+                date_str = datetime.fromtimestamp(ts).strftime('%Y-%m-%d')
+                prices[date_str] = float(close)
 
         if prices:
-            logger.info(f"CoinGecko HTML (table): scraped {len(prices)} days for {coin_id}")
+            logger.info(f"CryptoCompare: {len(prices)} days for {coin_id} ({symbol})")
         return prices
 
     except Exception as e:
-        logger.warning(f"CoinGecko HTML scrape failed for {coin_id}: {e}")
+        logger.warning(f"CryptoCompare fetch failed for {coin_id}: {e}")
         return {}
 
 
@@ -684,9 +657,9 @@ def fetch_price_history(coin_id: str, days: int = 365) -> Dict[str, float]:
         cache.save_price_history(coin_id, prices)
         return prices
 
-    # ── 2. CoinGecko HTML page ────────────────────────────────────────────
+    # ── 2. CryptoCompare histoday (free, no key) ──────────────────────────
     if not is_shutting_down():
-        prices = scrape_price_history_html(coin_id, days)
+        prices = scrape_price_history_cryptocompare(coin_id, days)
         if prices:
             cache.save_price_history(coin_id, prices)
             return prices
