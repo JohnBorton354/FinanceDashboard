@@ -85,7 +85,6 @@ def get_crypto_cache_path() -> str:
 
     return cache_folder
 
-import time
 from input_tab import InputTab
 from import_tab import ImportTab
 from analysis_tab import AnalysisTab
@@ -168,16 +167,7 @@ class FinanceDashboard:
         if not skip_initial_refresh:
             self.refresh_all_tabs()
 
-        while len(self.allTabs) < 13:
-            self.logger.debug(f"Waiting for all tabs to initialize... ({len(self.allTabs)}/13)")
-            time.sleep(0.1)
-
-        for tab in self.allTabs:
-            if not hasattr(tab, 'initialized') or not tab.initialized:
-                self.logger.debug(f"Waiting for {type(tab).__name__} to initialize...")
-                while not hasattr(tab, 'initialized') or not tab.initialized:
-                    time.sleep(0.1)
-                    
+        # All tabs set initialized = True synchronously in their __init__
         self.initialized = True
 
         # Select Home section by default
@@ -342,53 +332,27 @@ class FinanceDashboard:
             notebook = ttk.Notebook(self.content_area)
             self.section_notebooks[section] = notebook
 
-        # Keep UI responsive after layout creation
-        try:
-            self.root.update()
-        except Exception:
-            pass
-
     def _initialize_tabs(self):
         """Initialize all tabs and add them to their respective section notebooks"""
-        # Process pending after(0,...) animation frames queued by the loading
-        # screen's background thread, keeping the spinner visually animated.
-        def yield_to_event_loop():
-            try:
-                self.root.update()
-            except Exception:
-                pass
-
         # Home section tabs
         home_notebook = self.section_notebooks["Home"]
         self.home_tab = HomeTab(home_notebook, self.data_manager, self.refresh_all_tabs,
                                 tutorial_callback=self._show_tutorial,
                                 skip_initial_refresh=self.skip_initial_refresh)
-        yield_to_event_loop()
         self.budget_tab = BudgetTab(home_notebook, self.data_manager, self.refresh_all_tabs,
                                     skip_initial_refresh=self.skip_initial_refresh)
-        yield_to_event_loop()
         self.spending_tab = SpendingTab(home_notebook, self.data_manager, self.refresh_all_tabs,
                                         skip_initial_refresh=self.skip_initial_refresh)
-        yield_to_event_loop()
-        #self.timeline_tab = TimelineTab(home_notebook, self.data_manager, self.refresh_all_tabs)
-        #self.visualization_tab = VisualizationTab(home_notebook, self.data_manager, self.refresh_all_tabs)
         self.asset_tab = AssetTab(home_notebook, self.data_manager, self.refresh_all_tabs,
                                   skip_initial_refresh=self.skip_initial_refresh)
-        yield_to_event_loop()
 
         # Investments section tabs
         investments_notebook = self.section_notebooks["Investments"]
         self.stock_summary_tab = StockSummaryTab(investments_notebook, self.data_manager, self.refresh_in_background)
-        yield_to_event_loop()
         self.stock_discovery_tab = StockDiscoveryTab(investments_notebook, self.data_manager, self.refresh_in_background)
-        yield_to_event_loop()
         self.crypto_discovery_tab = CryptoDiscoveryTab(investments_notebook, self.data_manager, self.refresh_in_background)
-        yield_to_event_loop()
-
         self.stock_holdings_tab = StockHoldingsTab(investments_notebook, self.data_manager, self.refresh_in_background)
-        yield_to_event_loop()
         self.stock_management_tab = StockManagementTab(investments_notebook, self.data_manager, self.refresh_in_background)
-        yield_to_event_loop()
 
         # Connect summary tab to discovery tab for navigation
         self.stock_summary_tab.set_discovery_tab(self.stock_discovery_tab)
@@ -396,27 +360,21 @@ class FinanceDashboard:
         # Profile section tabs
         profile_notebook = self.section_notebooks["Profile"]
         self.profile_tab = ProfileTab(profile_notebook, self.data_manager, self.refresh_in_background)
-        yield_to_event_loop()
         self.categories_tab = CategoriesTab(profile_notebook, self.data_manager, self.refresh_in_background)
-        yield_to_event_loop()
 
         # Forecast section tabs
         forecast_notebook = self.section_notebooks["Forecast"]
         self.forecast_tab = ForecastTab(forecast_notebook, self.data_manager, self.refresh_in_background)
-        yield_to_event_loop()
 
         # Taxes section tabs
         taxes_notebook = self.section_notebooks["Taxes"]
         self.taxes_tab = TaxesTab(taxes_notebook, self.data_manager, self.refresh_in_background)
-        yield_to_event_loop()
 
         # Data Management section tabs
         data_notebook = self.section_notebooks["Data"]
         self.input_tab = InputTab(data_notebook, self.data_manager, self.refresh_in_background,
                                   self.refresh_tabs_except_input)
-        yield_to_event_loop()
         self.import_tab = ImportTab(data_notebook, self.data_manager, self.refresh_in_background)
-        yield_to_event_loop()
 
         self.allTabs = [self.home_tab, self.budget_tab, self.spending_tab, self.asset_tab,
                         self.stock_summary_tab, self.stock_discovery_tab, self.stock_holdings_tab, self.stock_management_tab,

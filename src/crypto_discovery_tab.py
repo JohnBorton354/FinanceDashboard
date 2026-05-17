@@ -267,7 +267,7 @@ class CryptoDiscoveryTab:
         top_frame.pack(fill='x', pady=2)
 
         ttk.Label(top_frame, text="Top:", foreground='#6bcf7f').pack(side='left', padx=(0, 5))
-        for label, period in [("24h", "24h"), ("7d", "7d"), ("30d", "30d")]:
+        for label, period in [("24h", "24h"), ("7d", "7d"), ("30d", "30d"), ("1Y", "1y"), ("5Y", "5y")]:
             btn = tb.Button(top_frame, text=label, width=4,
                             command=lambda p=period: self._show_performers('top', p),
                             bootstyle="success-outline")
@@ -278,7 +278,7 @@ class CryptoDiscoveryTab:
         bottom_frame.pack(fill='x', pady=2)
 
         ttk.Label(bottom_frame, text="Worst:", foreground='#ff6b6b').pack(side='left', padx=(0, 5))
-        for label, period in [("24h", "24h"), ("7d", "7d"), ("30d", "30d")]:
+        for label, period in [("24h", "24h"), ("7d", "7d"), ("30d", "30d"), ("1Y", "1y"), ("5Y", "5y")]:
             btn = tb.Button(bottom_frame, text=label, width=4,
                             command=lambda p=period: self._show_performers('bottom', p),
                             bootstyle="danger-outline")
@@ -459,19 +459,38 @@ class CryptoDiscoveryTab:
         cache = get_cache()
 
         try:
-            # Step 1: Fetch top coins list (10% progress)
-            self._safe_after(lambda: self._update_loading_progress(5, 100, "Fetching coin list..."))
-            coins = fetch_top_cryptos(250)
-            self._all_coins = coins
+            # Step 0: Load from stale cache immediately so UI isn't empty
+            self._safe_after(lambda: self._update_loading_progress(2, 100, "Loading cached data..."))
+            stale_coins = cache.get_stale_coin_list()
+            if stale_coins:
+                self._all_coins = stale_coins
+                for coin in stale_coins:
+                    coin_id = coin.get('id')
+                    if coin_id:
+                        self.coin_cache[coin_id] = coin
+                        mcap = coin.get('market_cap', 0)
+                        if mcap:
+                            self._market_caps[coin_id] = float(mcap)
+                # Populate list immediately with cached data
+                self._safe_after(self._populate_crypto_list)
+                self.logger.info(f"Loaded {len(stale_coins)} coins from cache")
 
-            # Build caches from coin list
-            for coin in coins:
-                coin_id = coin.get('id')
-                if coin_id:
-                    self.coin_cache[coin_id] = coin
-                    mcap = coin.get('market_cap', 0)
-                    if mcap:
-                        self._market_caps[coin_id] = float(mcap)
+            # Step 1: Fetch fresh coin list from API (may be slow if rate-limited)
+            self._safe_after(lambda: self._update_loading_progress(5, 100, "Checking for updates..."))
+            coins = fetch_top_cryptos(250)
+
+            # Update if we got fresh data
+            if coins and coins != stale_coins:
+                self._all_coins = coins
+                for coin in coins:
+                    coin_id = coin.get('id')
+                    if coin_id:
+                        self.coin_cache[coin_id] = coin
+                        mcap = coin.get('market_cap', 0)
+                        if mcap:
+                            self._market_caps[coin_id] = float(mcap)
+                # Re-populate with fresh data
+                self._safe_after(self._populate_crypto_list)
 
             self._safe_after(lambda: self._update_loading_progress(15, 100, "Coin list loaded"))
 
@@ -653,31 +672,107 @@ class CryptoDiscoveryTab:
         self.performance_sort = sort_type
         self.performance_period = period
 
-        # Map period to CoinGecko field
+        # Map period to CoinGecko field (for API-provided values)
         period_map = {
             '24h': 'price_change_percentage_24h',
             '7d': 'price_change_percentage_7d_in_currency',
             '30d': 'price_change_percentage_30d_in_currency'
         }
-        change_key = period_map.get(period, 'price_change_percentage_24h')
+
+        # Period labels for display
+        period_labels = {
+            '24h': '24 Hours', '7d': '7 Days', '30d': '30 Days',
+            '1y': '1 Year', '5y': '5 Years'
+        }
 
         # Get filtered coins
         coins = self._get_filtered_coins()
 
-        # Sort by performance
-        reverse = (sort_type == 'top')
-        coins_sorted = sorted(
-            coins,
-            key=lambda c: c.get(change_key) or 0,
-            reverse=reverse
-        )
+        # For 1Y and 5Y, calculate from price history
+        if period in ('1y', '5y'):
+            days = 365 if period == '1y' else 1825  # 5 years
+            coins_with_change = []
+
+            for coin in coins:
+                coin_id = coin.get('id')
+                if not coin_id:
+                    continue
+
+                # Get price history from cache
+                prices = self.price_history_cache.get(coin_id, {})
+                if not prices:
+                    # Try to get from disk cache
+                    from crypto_cache import get_cache
+                    prices = get_cache().get_price_history(coin_id) or {}
+                    if prices:
+                        self.price_history_cache[coin_id] = prices
+
+                change = self._calculate_period_change(prices, days)
+                coin_copy = coin.copy()
+                coin_copy['_calculated_change'] = change
+                coins_with_change.append(coin_copy)
+
+            # Sort by calculated change
+            reverse = (sort_type == 'top')
+            coins_sorted = sorted(
+                coins_with_change,
+                key=lambda c: c.get('_calculated_change') if c.get('_calculated_change') is not None else (-999 if reverse else 999),
+                reverse=reverse
+            )
+
+            change_key = '_calculated_change'
+        else:
+            # Use API-provided change values
+            change_key = period_map.get(period, 'price_change_percentage_24h')
+            reverse = (sort_type == 'top')
+            coins_sorted = sorted(
+                coins,
+                key=lambda c: c.get(change_key) or 0,
+                reverse=reverse
+            )
 
         # Update label
-        period_labels = {'24h': '24 Hours', '7d': '7 Days', '30d': '30 Days'}
         sort_label = 'Top' if sort_type == 'top' else 'Worst'
         self.list_frame.config(text=f"{sort_label} Performers - {period_labels.get(period, period)}")
 
         self._populate_crypto_list(coins_sorted, show_change=True, change_key=change_key)
+
+    def _calculate_period_change(self, prices: Dict[str, float], days: int) -> Optional[float]:
+        """Calculate percentage change over a period from price history.
+
+        Uses all available history if the coin hasn't existed for the full period.
+        """
+        if not prices:
+            return None
+
+        sorted_dates = sorted(prices.keys())
+        if len(sorted_dates) < 2:
+            return None
+
+        # Get latest price
+        latest_date = sorted_dates[-1]
+        latest_price = prices[latest_date]
+
+        # Find the earliest date within the target period (or use oldest available)
+        target_date = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d')
+
+        # Find the closest date to target (or oldest if target is before history starts)
+        start_date = sorted_dates[0]  # Default to oldest
+        for d in sorted_dates:
+            if d >= target_date:
+                # Find the date just before or at target
+                idx = sorted_dates.index(d)
+                if idx > 0:
+                    start_date = sorted_dates[idx - 1]
+                else:
+                    start_date = d
+                break
+
+        start_price = prices.get(start_date, 0)
+        if start_price <= 0:
+            return None
+
+        return ((latest_price - start_price) / start_price) * 100
 
     def _clear_performance(self):
         """Clear performance sort"""

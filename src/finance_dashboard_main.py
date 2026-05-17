@@ -75,9 +75,10 @@ class AppLauncher:
 
     def start(self):
         """Start the application with loading screen"""
-        # Hide root so no dashboard widgets are ever visible behind the overlay.
-        # The loading screen Toplevel is shown independently via its own window.
-        self.root.withdraw()
+        # Keep root visible but behind the loading screen Toplevel.
+        # This ensures ttkbootstrap styles are applied when widgets are created.
+        # The Toplevel loading screen covers the root until Launch is clicked.
+        self.root.lower()
 
         self.loading_screen = LoadingScreen(self.root, on_complete=self._on_launch_clicked)
         logger.info("Loading screen displayed")
@@ -294,21 +295,7 @@ class AppLauncher:
             logger.info("Assets and budgets loaded to memory")
 
     def _create_dashboard_on_main(self):
-        """Create dashboard on main thread (called after loading screen is gone)."""
-        import matplotlib.pyplot as plt
-        _orig_subplots = plt.subplots
-
-        def _yielding_subplots(*args, **kwargs):
-            """Yield to the event loop after each figure is created so the
-            loading-screen animation thread's queued frames can be drawn."""
-            result = _orig_subplots(*args, **kwargs)
-            try:
-                self.root.update()
-            except Exception:
-                pass
-            return result
-
-        plt.subplots = _yielding_subplots
+        """Create dashboard on main thread."""
         try:
             from dashboard import FinanceDashboard
             logger.info("Creating Finance Dashboard...")
@@ -321,8 +308,6 @@ class AppLauncher:
         except Exception as e:
             logger.exception("Error creating dashboard", e)
             self._init_error = e
-        finally:
-            plt.subplots = _orig_subplots
 
     def _finish_loading(self):
         """Complete loading and show Launch button."""
@@ -334,9 +319,10 @@ class AppLauncher:
         """Called when user clicks Launch — geometry already committed, just show."""
         logger.info("Launch clicked — showing dashboard")
 
-        # Geometry was applied to root (while withdrawn) in _transition_out
-        # before this callback fires, so deiconify shows the correct size immediately.
-        self.root.deiconify()
+        # Root was never withdrawn, just lowered. Bring it to front now that
+        # the loading screen overlay is destroyed.
+        self.root.lift()
+        self.root.focus_force()
 
         ls = self.loading_screen
         if getattr(ls, 'final_state', None) == 'zoomed':

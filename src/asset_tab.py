@@ -142,11 +142,21 @@ class AssetTab:
         self.possession_history_combo.bind('<<ComboboxSelected>>', lambda _: self._update_possessions_chart())
 
         # Matplotlib chart
-        self.possession_fig, self.possession_ax = plt.subplots(figsize=(10, 3))
+        self.possession_fig, self.possession_ax = plt.subplots(figsize=(10, 3), constrained_layout=True)
         self.possession_fig.patch.set_facecolor("#1e1e1e")
         self.possession_ax.set_facecolor("#1e1e1e")
         self.possession_canvas = FigureCanvasTkAgg(self.possession_fig, chart_frame)
-        self.possession_canvas.get_tk_widget().pack(fill='both', expand=True)
+        possession_widget = self.possession_canvas.get_tk_widget()
+        possession_widget.pack(fill='both', expand=True)
+        possession_widget.bind('<Configure>', lambda e: (
+            e.width > 50 and e.height > 50 and (
+                self.possession_fig.set_size_inches(
+                    e.width / self.possession_fig.dpi,
+                    e.height / self.possession_fig.dpi,
+                    forward=False),
+                self.possession_canvas.draw_idle()
+            )
+        ))
     
     def _create_investments_tab(self):
         self.logger.debug("Entered")
@@ -223,11 +233,21 @@ class AssetTab:
         self.investment_history_combo.bind('<<ComboboxSelected>>', lambda _: self._update_investment_chart())
 
         # Matplotlib chart
-        self.investment_fig, self.investment_ax = plt.subplots(figsize=(10, 3))
+        self.investment_fig, self.investment_ax = plt.subplots(figsize=(10, 3), constrained_layout=True)
         self.investment_fig.patch.set_facecolor("#1e1e1e")
         self.investment_ax.set_facecolor("#1e1e1e")
         self.investment_canvas = FigureCanvasTkAgg(self.investment_fig, chart_frame)
-        self.investment_canvas.get_tk_widget().pack(fill='both', expand=True)
+        investment_widget = self.investment_canvas.get_tk_widget()
+        investment_widget.pack(fill='both', expand=True)
+        investment_widget.bind('<Configure>', lambda e: (
+            e.width > 50 and e.height > 50 and (
+                self.investment_fig.set_size_inches(
+                    e.width / self.investment_fig.dpi,
+                    e.height / self.investment_fig.dpi,
+                    forward=False),
+                self.investment_canvas.draw_idle()
+            )
+        ))
 
         # Tooltip for investment chart
         self.investment_tooltip = self.investment_ax.annotate(
@@ -315,11 +335,21 @@ class AssetTab:
         self.savings_history_combo.bind('<<ComboboxSelected>>', lambda _: self._update_savings_chart())
 
         # Matplotlib chart
-        self.savings_fig, self.savings_ax = plt.subplots(figsize=(10, 3))
+        self.savings_fig, self.savings_ax = plt.subplots(figsize=(10, 3), constrained_layout=True)
         self.savings_fig.patch.set_facecolor("#1e1e1e")
         self.savings_ax.set_facecolor("#1e1e1e")
         self.savings_canvas = FigureCanvasTkAgg(self.savings_fig, chart_frame)
-        self.savings_canvas.get_tk_widget().pack(fill='both', expand=True)
+        savings_widget = self.savings_canvas.get_tk_widget()
+        savings_widget.pack(fill='both', expand=True)
+        savings_widget.bind('<Configure>', lambda e: (
+            e.width > 50 and e.height > 50 and (
+                self.savings_fig.set_size_inches(
+                    e.width / self.savings_fig.dpi,
+                    e.height / self.savings_fig.dpi,
+                    forward=False),
+                self.savings_canvas.draw_idle()
+            )
+        ))
 
         # Tooltip for savings chart
         self.savings_tooltip = self.savings_ax.annotate(
@@ -412,11 +442,21 @@ class AssetTab:
         self.loan_history_combo.bind('<<ComboboxSelected>>', lambda _: self._update_loan_chart())
 
         # Matplotlib chart
-        self.loan_fig, self.loan_ax = plt.subplots(figsize=(10, 3))
+        self.loan_fig, self.loan_ax = plt.subplots(figsize=(10, 3), constrained_layout=True)
         self.loan_fig.patch.set_facecolor("#1e1e1e")
         self.loan_ax.set_facecolor("#1e1e1e")
         self.loan_canvas = FigureCanvasTkAgg(self.loan_fig, chart_frame)
-        self.loan_canvas.get_tk_widget().pack(fill='both', expand=True)
+        loan_widget = self.loan_canvas.get_tk_widget()
+        loan_widget.pack(fill='both', expand=True)
+        loan_widget.bind('<Configure>', lambda e: (
+            e.width > 50 and e.height > 50 and (
+                self.loan_fig.set_size_inches(
+                    e.width / self.loan_fig.dpi,
+                    e.height / self.loan_fig.dpi,
+                    forward=False),
+                self.loan_canvas.draw_idle()
+            )
+        ))
 
         # Tooltip for loan chart
         self.loan_tooltip = self.loan_ax.annotate(
@@ -485,12 +525,22 @@ class AssetTab:
         graph_frame = ttk.LabelFrame(frame, text="Visualization", padding=10)
         graph_frame.pack(fill='both', expand=True, padx=10, pady=5)
         
-        self.calc_fig, self.calc_ax = plt.subplots(figsize=(10, 5))
+        self.calc_fig, self.calc_ax = plt.subplots(figsize=(10, 5), constrained_layout=True)
         self.calc_fig.patch.set_facecolor("#1e1e1e")
         self.calc_ax.set_facecolor("#1e1e1e")
-        
+
         self.calc_canvas = FigureCanvasTkAgg(self.calc_fig, graph_frame)
-        self.calc_canvas.get_tk_widget().pack(fill='both', expand=True)
+        calc_widget = self.calc_canvas.get_tk_widget()
+        calc_widget.pack(fill='both', expand=True)
+        calc_widget.bind('<Configure>', lambda e: (
+            e.width > 50 and e.height > 50 and (
+                self.calc_fig.set_size_inches(
+                    e.width / self.calc_fig.dpi,
+                    e.height / self.calc_fig.dpi,
+                    forward=False),
+                self.calc_canvas.draw_idle()
+            )
+        ))
     
     def _calculate(self):
         self.logger.debug("Entered")

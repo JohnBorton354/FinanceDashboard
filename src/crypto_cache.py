@@ -14,6 +14,12 @@ from typing import Dict, List, Optional
 import requests
 from bs4 import BeautifulSoup
 
+try:
+    import ccxt
+    CCXT_AVAILABLE = True
+except ImportError:
+    CCXT_AVAILABLE = False
+
 from Logger import Logger
 
 # Global shutdown flag
@@ -634,14 +640,83 @@ def scrape_price_history_cryptocompare(coin_id: str, days: int = 365) -> Dict[st
         return {}
 
 
+def fetch_price_history_ccxt(coin_id: str, days: int = 365) -> Dict[str, float]:
+    """Fetch historical daily closing prices using ccxt (Binance exchange).
+
+    ccxt provides access to exchange APIs without rate limit concerns.
+    Uses Binance as it has the most comprehensive crypto coverage.
+    """
+    if not CCXT_AVAILABLE:
+        return {}
+
+    logger = Logger.get_instance()
+
+    # Resolve symbol from coin list
+    symbol = None
+    if coin_id in _YAHOO_TICKER_OVERRIDES:
+        symbol = _YAHOO_TICKER_OVERRIDES[coin_id].replace('-USD', '')
+    else:
+        coins = get_cache().get_stale_coin_list()
+        if coins:
+            for coin in coins:
+                if coin.get('id') == coin_id:
+                    symbol = coin.get('symbol', '').upper()
+                    break
+
+    if not symbol:
+        logger.debug(f"ccxt: no symbol found for {coin_id}")
+        return {}
+
+    # Try common trading pairs
+    trading_pairs = [f"{symbol}/USDT", f"{symbol}/USD", f"{symbol}/BUSD"]
+
+    try:
+        # Use Binance - largest exchange with good historical data
+        exchange = ccxt.binance({
+            'enableRateLimit': True,
+            'options': {'defaultType': 'spot'}
+        })
+
+        since = int((datetime.now() - timedelta(days=days)).timestamp() * 1000)
+        prices: Dict[str, float] = {}
+
+        for pair in trading_pairs:
+            try:
+                # Fetch daily OHLCV data
+                ohlcv = exchange.fetch_ohlcv(pair, '1d', since=since, limit=days + 1)
+                if ohlcv:
+                    for candle in ohlcv:
+                        timestamp, _open, _high, _low, close, _volume = candle
+                        if close is not None:
+                            date_str = datetime.fromtimestamp(timestamp / 1000).strftime('%Y-%m-%d')
+                            prices[date_str] = float(close)
+
+                    if prices:
+                        logger.info(f"ccxt (Binance): {len(prices)} days for {coin_id} ({pair})")
+                        return prices
+            except ccxt.BadSymbol:
+                # Pair doesn't exist on this exchange, try next
+                continue
+            except Exception as e:
+                logger.debug(f"ccxt: {pair} failed: {e}")
+                continue
+
+        return {}
+
+    except Exception as e:
+        logger.warning(f"ccxt fetch failed for {coin_id}: {e}")
+        return {}
+
+
 def fetch_price_history(coin_id: str, days: int = 365) -> Dict[str, float]:
     """Return historical daily closing prices for a coin.
 
     Fetch order (least API-quota usage first):
       1. Disk cache (if fresh)
-      2. Yahoo Finance CSV scrape
-      3. CoinGecko HTML page scrape (BeautifulSoup)
-      4. CoinGecko API (last resort — consumes quota)
+      2. Yahoo Finance JSON API
+      3. CryptoCompare histoday (free, no key)
+      4. ccxt via Binance (no rate limit concerns)
+      5. CoinGecko API (last resort — consumes quota)
     """
     logger = Logger.get_instance()
     cache = get_cache()
@@ -664,7 +739,14 @@ def fetch_price_history(coin_id: str, days: int = 365) -> Dict[str, float]:
             cache.save_price_history(coin_id, prices)
             return prices
 
-    # ── 3. CoinGecko API (quota fallback) ─────────────────────────────────
+    # ── 3. ccxt via Binance (no rate limit concerns) ──────────────────────
+    if not is_shutting_down() and CCXT_AVAILABLE:
+        prices = fetch_price_history_ccxt(coin_id, days)
+        if prices:
+            cache.save_price_history(coin_id, prices)
+            return prices
+
+    # ── 4. CoinGecko API (quota fallback) ─────────────────────────────────
     if not is_shutting_down():
         logger.warning(f"Falling back to CoinGecko API for {coin_id} history (scraping failed)")
         url = f"{COINGECKO_BASE_URL}/coins/{coin_id}/market_chart"

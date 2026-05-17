@@ -90,6 +90,9 @@ class LoadingScreen:
         self.frame.resizable(True, True)
         self.frame.protocol('WM_DELETE_WINDOW', self.root.quit)
         self._sync_geometry()
+        # Ensure loading screen stays on top of the root window
+        self.frame.lift()
+        self.frame.focus_force()
 
         # Keep overlay in sync when the main window moves or resizes
         self._configure_binding = self.root.bind(
@@ -222,9 +225,8 @@ class LoadingScreen:
         """Switch to thread-driven animation while the main thread builds the dashboard.
 
         The normal root.after(30, ...) loop can't fire when the main thread is
-        blocked in widget creation.  A background thread queues each frame via
-        root.after(0, ...) (thread-safe), and dashboard.py's yield_to_event_loop()
-        calls root.update() to drain those frames between tab constructions.
+        blocked in widget creation. A background thread queues each frame via
+        root.after(0, ...) (thread-safe) to keep the spinner visually active.
         """
         # Stop the main-thread after() loop so frames don't pile up from two sources
         self._animation_running = False

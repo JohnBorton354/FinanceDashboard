@@ -1770,12 +1770,24 @@ class StockDiscoveryTab:
         chart_frame = ttk.LabelFrame(parent, text="Price History", padding=5)
         chart_frame.pack(fill='both', expand=True)
 
-        self.fig, self.ax = plt.subplots(figsize=(8, 5))
+        self.fig, self.ax = plt.subplots(figsize=(8, 5), constrained_layout=True)
         self.fig.patch.set_facecolor("#1e1e1e")
         self.ax.set_facecolor("#1e1e1e")
 
         self.canvas = FigureCanvasTkAgg(self.fig, chart_frame)
-        self.canvas.get_tk_widget().pack(fill='both', expand=True)
+        chart_widget = self.canvas.get_tk_widget()
+        chart_widget.pack(fill='both', expand=True)
+
+        # Handle resize to fill container
+        chart_widget.bind('<Configure>', lambda e: (
+            e.width > 50 and e.height > 50 and (
+                self.fig.set_size_inches(
+                    e.width / self.fig.dpi,
+                    e.height / self.fig.dpi,
+                    forward=False),
+                self.canvas.draw_idle()
+            )
+        ))
 
         # Initial empty state
         self._show_empty_chart("Select a stock to view price history")
