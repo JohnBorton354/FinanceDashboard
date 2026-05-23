@@ -15,7 +15,7 @@ import threading
 
 from Logger import Logger
 from utils import show_info, show_warning
-from stock_discovery_tab import get_stock_data, SECTORS
+# get_stock_data and SECTORS imported late in methods to avoid circular import
 from stock_cache import get_cache, calculate_period_change, is_shutting_down
 from scaling import FontSizes, get_scaled_font
 
@@ -338,6 +338,7 @@ class StockSummaryTab:
 
     def _refresh_with_cached_data(self):
         """Refresh display immediately using cached price history for current period."""
+        from tabs import get_stock_data
         period = self.period_var.get()
         cache = get_cache()
         stock_data = get_stock_data()
@@ -375,6 +376,7 @@ class StockSummaryTab:
     def _analyze_market_worker(self, period):
         """Background thread: show cached data immediately, then update fundamentals."""
         try:
+            from tabs import get_stock_data
             stock_data = get_stock_data()
             sp500_stocks = [s for s in stock_data if s[4] and s[3] == 'Stock']
 

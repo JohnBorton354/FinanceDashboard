@@ -75,11 +75,8 @@ class AppLauncher:
 
     def start(self):
         """Start the application with loading screen"""
-        # Keep root visible but behind the loading screen Toplevel.
-        # This ensures ttkbootstrap styles are applied when widgets are created.
-        # The Toplevel loading screen covers the root until Launch is clicked.
-        self.root.lower()
-
+        # Create loading screen as Frame overlay within the main window
+        # Dashboard will be created behind it and revealed on launch
         self.loading_screen = LoadingScreen(self.root, on_complete=self._on_launch_clicked)
         logger.info("Loading screen displayed")
 
@@ -230,9 +227,17 @@ class AppLauncher:
     def _preload_cached_stocks(self):
         """Pre-load stock data from cache into memory (no API calls)"""
         from stock_cache import get_cache
+        from tabs import load_stock_data
         cache = get_cache()
 
-        # Load cached stock lists
+        # Load stock list data (S&P 500, Nasdaq 100, etc.) - this may fetch from web if not cached
+        try:
+            stock_data = load_stock_data()
+            logger.info(f"Loaded {len(stock_data)} stocks into memory")
+        except Exception as e:
+            logger.warning(f"Could not load stock data: {e}")
+
+        # Load cached stock lists from disk cache
         sp500 = cache.get_stale_stock_list('sp500')
         nasdaq100 = cache.get_stale_stock_list('nasdaq100')
         logger.info(f"Loaded stock lists from cache: S&P500={len(sp500) if sp500 else 0}, Nasdaq100={len(nasdaq100) if nasdaq100 else 0}")
@@ -305,6 +310,11 @@ class AppLauncher:
                 skip_initial_refresh=True
             )
             logger.info("Finance Dashboard created successfully")
+
+            # Ensure loading screen stays on top after dashboard widgets are created
+            if self.loading_screen:
+                self.loading_screen.ensure_on_top()
+
         except Exception as e:
             logger.exception("Error creating dashboard", e)
             self._init_error = e
@@ -312,21 +322,17 @@ class AppLauncher:
     def _finish_loading(self):
         """Complete loading and show Launch button."""
         if self.loading_screen:
+            # Ensure loading screen is on top before showing Launch button
+            self.loading_screen.ensure_on_top()
             self.loading_screen.complete()
         logger.info("Loading complete, waiting for user to click Launch")
 
     def _on_launch_clicked(self):
-        """Called when user clicks Launch — geometry already committed, just show."""
+        """Called when user clicks Launch — loading frame is destroyed, dashboard revealed."""
         logger.info("Launch clicked — showing dashboard")
 
-        # Root was never withdrawn, just lowered. Bring it to front now that
-        # the loading screen overlay is destroyed.
-        self.root.lift()
+        # Focus the window
         self.root.focus_force()
-
-        ls = self.loading_screen
-        if getattr(ls, 'final_state', None) == 'zoomed':
-            self.root.state('zoomed')
 
         if self.dashboard:
             self.root.after(50, self.dashboard.refresh_all_tabs)

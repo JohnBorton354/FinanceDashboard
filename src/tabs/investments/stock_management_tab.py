@@ -14,7 +14,7 @@ from Logger import Logger
 from utils import center_dialog, show_info, show_error, show_warning, ask_yes_no
 from stock_cache import rate_limited_ticker
 from scaling import FontSizes, get_scaled_font
-from stock_discovery_tab import get_stock_data
+# get_stock_data imported late in _update_holdings_table to avoid circular import
 
 
 class StockManagementTab:
@@ -1025,7 +1025,8 @@ class StockManagementTab:
         if holdings_df.empty:
             return
 
-        # Build symbol-to-name mapping
+        # Build symbol-to-name mapping (late import to avoid circular)
+        from tabs import get_stock_data
         symbol_to_name = {s[0]: s[1] for s in get_stock_data()}
 
         # Populate table

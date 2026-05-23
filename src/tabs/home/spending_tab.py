@@ -58,7 +58,7 @@ class SpendingTab:
 
         # Quick date range presets
         ttk.Label(ctrl_frame, text="Date Range:").pack(side=tk.LEFT, padx=(0, 5))
-        preset_options = ["All Time", "Last AVG_WINDOW Days", "Last 90 Days",
+        preset_options = ["All Time", "Last {} Days".format(AVG_WINDOW), "Last 90 Days",
                          "Last 6 Months", "Last Year", "YTD"]
         self.preset_var = tk.StringVar(value="All Time")
         ttk.OptionMenu(ctrl_frame, self.preset_var, preset_options[0], *preset_options,

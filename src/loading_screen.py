@@ -1,19 +1,19 @@
 """
 Loading Screen Module
 Provides an animated loading screen with spinning wheel for application startup.
+Uses a Toplevel overlay that stays on top of the main window.
 """
 
 import tkinter as tk
 from tkinter import ttk
 from typing import Callable, Optional
-import math
 
 
 class LoadingScreen:
     """Animated loading screen with spinning wheel indicator.
 
-    Uses a canvas-based spinning wheel animation that doesn't
-    depend on main thread timing for smooth visuals.
+    Uses a Toplevel window that overlays the main window and stays on top
+    until the user clicks Launch.
     """
 
     def __init__(self, root: tk.Tk, on_complete: Optional[Callable] = None):
@@ -26,87 +26,43 @@ class LoadingScreen:
         self._status_label = None
         self._launch_button = None
         self._version_label = None
-        self._spinner_arcs = []
-        self._configure_binding = None
-        self._overlay_configure_binding = None
-        self._syncing = False
-        self._building = False  # Disable Configure handlers during dashboard build
+        self._transitioning = False
+        self._lift_timer_active = False
 
-        # Create the loading screen
+        # Create the loading screen as a Toplevel overlay
         self._create_screen()
 
         # Start spinner animation
         self._animate_spinner()
 
-    def _sync_geometry(self):
-        """Match the overlay Toplevel size and position to the main window."""
-        if self._syncing:
-            return
-        try:
-            self._syncing = True
-            # wm_geometry() returns the string set via geometry() before mapping,
-            # unlike winfo_width() which returns 1 until the window is shown.
-            import re
-            geo = self.root.wm_geometry()
-            m = re.match(r'(\d+)x(\d+)', geo)
-            w = int(m.group(1)) if m else 1280
-            h = int(m.group(2)) if m else 960
-            x = self.root.winfo_x()
-            y = self.root.winfo_y()
-            self.frame.geometry(f"{w}x{h}+{x}+{y}")
-        except Exception:
-            pass
-        finally:
-            self._syncing = False
-
-    def _on_root_configure(self, event):
-        """Keep overlay in sync when the main window moves or resizes."""
-        if self._building:
-            return  # Skip during dashboard creation to allow safe update() calls
-        if event.widget is self.root:
-            self._sync_geometry()
-
-    def _on_overlay_configure(self, event):
-        """When the overlay is dragged, move root to stay directly behind it."""
-        if self._building:
-            return  # Skip during dashboard creation
-        if event.widget is self.frame and not self._syncing:
-            try:
-                self._syncing = True
-                x = self.frame.winfo_x()
-                y = self.frame.winfo_y()
-                import re
-                m = re.match(r'(\d+)x(\d+)', self.root.wm_geometry())
-                w = int(m.group(1)) if m else 1280
-                h = int(m.group(2)) if m else 960
-                self.root.geometry(f"{w}x{h}+{x}+{y}")
-            except Exception:
-                pass
-            finally:
-                self._syncing = False
-
     def _create_screen(self):
-        """Create the loading screen UI"""
-        # Toplevel overlay — its own window layer, always above root's child widgets
-        self.root.update_idletasks()
+        """Create the loading screen UI as a Toplevel overlay"""
+        # Create Toplevel that covers the main window
         self.frame = tk.Toplevel(self.root)
         self.frame.title("Finance Dashboard")
         self.frame.configure(bg='#1a1a2e')
+        self.frame.overrideredirect(False)  # Keep window decorations
         self.frame.resizable(True, True)
-        self.frame.protocol('WM_DELETE_WINDOW', self.root.quit)
-        self._sync_geometry()
-        # Ensure loading screen stays on top of the root window
-        self.frame.lift()
+
+        # Match the main window's geometry
+        self.root.update_idletasks()
+        width = self.root.winfo_width() or 1280
+        height = self.root.winfo_height() or 960
+        x = self.root.winfo_x()
+        y = self.root.winfo_y()
+        self.frame.geometry(f"{width}x{height}+{x}+{y}")
+
+        # Keep loading screen on top and focused
+        self.frame.transient(self.root)
+        self.frame.grab_set()
         self.frame.focus_force()
 
-        # Keep overlay in sync when the main window moves or resizes
-        self._configure_binding = self.root.bind(
-            '<Configure>', self._on_root_configure, add='+'
-        )
-        # Snap back if user tries to drag the overlay away from the main window
-        self._overlay_configure_binding = self.frame.bind(
-            '<Configure>', self._on_overlay_configure, add='+'
-        )
+        # Periodically lift the window to stay on top during dashboard building
+        self._lift_timer_active = True
+        self._periodic_lift()
+
+        # Handle close button - close the whole app
+        self.frame.protocol('WM_DELETE_WINDOW', self._on_close)
 
         # Content frame centered within the overlay
         content_frame = tk.Frame(self.frame, bg='#1a1a2e')
@@ -169,6 +125,10 @@ class LoadingScreen:
         )
         self._version_label.pack(pady=(20, 0))
 
+    def _on_close(self):
+        """Handle close button click - close the whole app"""
+        self.root.quit()
+
     def _draw_spinner(self):
         """Draw the spinning wheel on the canvas"""
         if not self._spinner_canvas:
@@ -222,26 +182,19 @@ class LoadingScreen:
 
         # Schedule next frame
         try:
-            self.root.after(30, self._animate_spinner)
+            if self.frame and self.frame.winfo_exists():
+                self.frame.after(30, self._animate_spinner)
         except Exception:
             pass
 
     def set_building_state(self):
-        """Switch to thread-driven animation while the main thread builds the dashboard.
-
-        The normal root.after(30, ...) loop can't fire when the main thread is
-        blocked in widget creation. A background thread queues each frame via
-        root.after(0, ...) (thread-safe) to keep the spinner visually active.
-        """
-        # Disable Configure handlers so update() calls during dashboard creation
-        # don't cause deadlocks from geometry syncing
-        self._building = True
-
-        # Stop the main-thread after() loop so frames don't pile up from two sources
+        """Switch to thread-driven animation while the main thread builds the dashboard."""
+        import threading
+        # Stop the main-thread after() loop
         self._animation_running = False
 
-        import threading
-        self._animation_running = True  # re-enable for the thread loop
+        # Re-enable for the thread loop
+        self._animation_running = True
         t = threading.Thread(target=self._animate_in_thread, daemon=True)
         t.start()
 
@@ -250,7 +203,10 @@ class LoadingScreen:
         import time
         while self._animation_running:
             try:
-                self.root.after(0, self._step_spinner)
+                if self.frame and self.frame.winfo_exists():
+                    self.frame.after(0, self._step_spinner)
+                else:
+                    break
             except Exception:
                 break
             time.sleep(0.033)
@@ -262,20 +218,40 @@ class LoadingScreen:
         self._spinner_angle = (self._spinner_angle - 8) % 360
         self._draw_spinner()
 
-    def update_progress(self, progress: int, status: str = None):
-        """Update the status text.
+    def _periodic_lift(self):
+        """Periodically lift the loading screen to stay on top during dashboard building."""
+        if not self._lift_timer_active:
+            return
+        try:
+            if self.frame and self.frame.winfo_exists():
+                self.frame.lift()
+                self.frame.focus_force()
+                self.frame.after(100, self._periodic_lift)
+        except Exception:
+            pass
 
-        Args:
-            progress: Progress percentage (0-100) - used to detect completion
-            status: Status message to display
-        """
+    def update_progress(self, progress: int, status: str = None):
+        """Update the status text."""
         if status and self._status_label:
             self._status_text = status
-            self._status_label.configure(text=status)
+            try:
+                self._status_label.configure(text=status)
+            except Exception:
+                pass
 
         # Force UI update
         try:
-            self.root.update_idletasks()
+            if self.frame and self.frame.winfo_exists():
+                self.frame.update_idletasks()
+        except Exception:
+            pass
+
+    def ensure_on_top(self):
+        """Ensure the loading screen stays on top of other widgets."""
+        try:
+            if self.frame and self.frame.winfo_exists():
+                self.frame.lift()
+                self.frame.focus_force()
         except Exception:
             pass
 
@@ -284,7 +260,10 @@ class LoadingScreen:
         # Stop spinner animation
         self._animation_running = False
 
-        # Draw a static completed spinner (full circle)
+        # Ensure frame is on top before showing launch button
+        self.ensure_on_top()
+
+        # Draw a static completed spinner (full circle with checkmark)
         if self._spinner_canvas:
             self._spinner_canvas.delete("all")
             canvas_size = 60
@@ -332,7 +311,6 @@ class LoadingScreen:
 
     def _show_launch_button(self):
         """Show the Launch button when loading is complete"""
-        # Use tk.Button for consistent appearance on dark background
         self._launch_button = tk.Button(
             self._content_frame,
             text="Launch",
@@ -350,18 +328,25 @@ class LoadingScreen:
         self._launch_button.pack(pady=(25, 0))
 
         # Add keyboard binding for Enter key
-        self.root.bind('<Return>', lambda e: self._on_launch_click())
+        self.frame.bind('<Return>', lambda e: self._on_launch_click())
 
         # Force UI update to ensure button is visible
         try:
-            self.root.update_idletasks()
+            self.frame.update_idletasks()
         except Exception:
             pass
 
     def _on_launch_click(self):
         """Handle Launch button click"""
+        if self._transitioning:
+            return
+        self._transitioning = True
+
         # Unbind Enter key
-        self.root.unbind('<Return>')
+        try:
+            self.frame.unbind('<Return>')
+        except Exception:
+            pass
 
         # Disable button to prevent double-click
         if self._launch_button:
@@ -370,58 +355,31 @@ class LoadingScreen:
         self._transition_out()
 
     def _transition_out(self):
-        """Remove loading screen overlay and show main app."""
+        """Remove loading screen and reveal dashboard."""
         self._animation_running = False
+        self._lift_timer_active = False
 
-        # Remove Configure bindings so we stop trying to sync a dead window
+        # Release grab so main window can receive events
         try:
-            if self._configure_binding:
-                self.root.unbind('<Configure>', self._configure_binding)
-                self._configure_binding = None
-        except Exception:
-            pass
-        try:
-            if self._overlay_configure_binding and self.frame.winfo_exists():
-                self.frame.unbind('<Configure>', self._overlay_configure_binding)
-                self._overlay_configure_binding = None
+            self.frame.grab_release()
         except Exception:
             pass
 
-        # Capture overlay size/state and apply to root while it is still
-        # withdrawn, so it appears at the correct geometry the instant it
-        # becomes visible — no snap.
-        self.final_state = None
-        self.final_geometry = None
-        try:
-            if self.frame and self.frame.winfo_exists():
-                self.final_state = self.frame.state()
-                self.final_geometry = self.frame.wm_geometry()
-        except Exception:
-            pass
-
-        try:
-            if self.final_geometry:
-                self.root.geometry(self.final_geometry)
-            # Commit the geometry to the window manager before the window
-            # is made visible so there is no intermediate wrong-size frame.
-            self.root.update_idletasks()
-        except Exception:
-            pass
-
-        # Show root BEFORE destroying overlay — no blank-window gap
+        # Call completion callback (triggers dashboard refresh)
         if self.on_complete:
             self.on_complete()
 
+        # Destroy the loading screen Toplevel
         if self.frame and self.frame.winfo_exists():
             self.frame.destroy()
 
     def destroy(self):
         """Clean up the loading screen."""
         self._animation_running = False
+        self._lift_timer_active = False
         try:
-            if self._configure_binding:
-                self.root.unbind('<Configure>', self._configure_binding)
+            if self.frame and self.frame.winfo_exists():
+                self.frame.grab_release()
+                self.frame.destroy()
         except Exception:
             pass
-        if self.frame and self.frame.winfo_exists():
-            self.frame.destroy()

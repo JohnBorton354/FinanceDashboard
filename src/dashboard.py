@@ -85,26 +85,15 @@ def get_crypto_cache_path() -> str:
 
     return cache_folder
 
-from input_tab import InputTab
-from import_tab import ImportTab
-from portfolio_data_tab import PortfolioDataTab
-from settings_tab import SettingsTab
-from home_tab import HomeTab
-from budget_tab import BudgetTab
-from forecast_tab import ForecastTab
-from profile_tab import ProfileTab
-from categories_tab import CategoriesTab
-from spending_tab import SpendingTab
-from taxes_tab import TaxesTab
-from stock_discovery_tab import StockDiscoveryTab
-from stock_holdings_tab import StockHoldingsTab
-from stock_management_tab import StockManagementTab
-from stock_summary_tab import StockSummaryTab
+from tabs import (
+    InputTab, ImportTab, PortfolioDataTab, SettingsTab,
+    HomeTab, BudgetTab, ForecastTab, ProfileTab, CategoriesTab,
+    SpendingTab, TaxesTab, StockDiscoveryTab, StockHoldingsTab,
+    StockManagementTab, StockSummaryTab, CryptoDiscoveryTab,
+    SavingsTab, LoansTab
+)
 from stock_cache import StockCache, set_api_queries_disabled
-from crypto_discovery_tab import CryptoDiscoveryTab
 from crypto_cache import CryptoCache, set_crypto_api_disabled
-from savings_tab import SavingsTab
-from loans_tab import LoansTab
 from tutorial import run_tutorial_if_needed, show_tutorial
 from scaling import (ScalingManager, FontSizes, Dimensions,
                      get_scaled_font, get_scaled_dimension, configure_widget_scaling)

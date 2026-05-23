@@ -22,7 +22,7 @@ from crypto_cache import (
     calculate_period_change, is_shutting_down, batch_fetch_price_history
 )
 from scaling import FontSizes, get_scaled_font, scaled_dialog_size
-from settings_tab import SettingsTab
+# SettingsTab imported late in _start_preload to avoid circular import
 
 
 # Crypto categories for filtering
@@ -162,6 +162,12 @@ class CryptoDiscoveryTab:
         # Sort state
         self._sort_column = 'mcap'
         self._sort_reverse = True
+
+        # Load market caps from memory cache BEFORE creating UI
+        # This must happen after cache singleton is initialized during app preload
+        cache = get_cache()
+        self._market_caps = cache.get_bulk_market_caps()
+        self._all_coins = cache.get_stale_coin_list() or []
 
         # Create UI
         self._create_layout()
@@ -465,7 +471,8 @@ class CryptoDiscoveryTab:
 
     def _start_preload(self):
         """Start background preloading"""
-        # Check if auto-load is disabled in settings
+        # Check if auto-load is disabled in settings (late import to avoid circular)
+        from tabs import SettingsTab
         if SettingsTab.is_auto_load_disabled(self.data_manager):
             self.logger.info("Auto-load cache disabled in settings, skipping crypto preload")
             self.preload_complete = True

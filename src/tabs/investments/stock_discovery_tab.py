@@ -20,7 +20,7 @@ from Logger import Logger
 from utils import show_info, show_warning, show_error
 from stock_cache import get_cache, rate_limited_ticker, rate_limited_download, get_rate_limiter, calculate_period_change
 from scaling import FontSizes, get_scaled_font, scaled_dialog_size
-from settings_tab import SettingsTab
+# SettingsTab imported late in _start_preload to avoid circular import
 
 # GICS Sector mapping
 GICS_SECTOR_MAP = {
@@ -882,6 +882,10 @@ class StockDiscoveryTab:
         # Industry view mode
         self.industry_view_mode = False
 
+        # Load market caps from memory cache BEFORE creating UI
+        # This must happen after cache singleton is initialized during app preload
+        self._market_caps = get_cache().get_bulk_market_caps()
+
         # Create UI
         self._create_layout()
 
@@ -1035,9 +1039,7 @@ class StockDiscoveryTab:
         self.stock_list.pack(side='left', fill='both', expand=True)
         scrollbar.pack(side='right', fill='y')
 
-        # Load market caps from disk before first render so they show immediately
-        self._load_market_caps_from_cache()
-
+        # Market caps already loaded in __init__ from memory cache
         # Populate with all stocks initially
         self._populate_stock_list()
 
@@ -1329,7 +1331,8 @@ class StockDiscoveryTab:
 
     def _start_preload(self):
         """Start background preloading of stock data"""
-        # Check if auto-load is disabled in settings
+        # Check if auto-load is disabled in settings (late import to avoid circular)
+        from tabs import SettingsTab
         if SettingsTab.is_auto_load_disabled(self.data_manager):
             self.logger.info("Auto-load cache disabled in settings, skipping preload")
             self.preload_complete = True
