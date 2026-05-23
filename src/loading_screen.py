@@ -30,6 +30,7 @@ class LoadingScreen:
         self._configure_binding = None
         self._overlay_configure_binding = None
         self._syncing = False
+        self._building = False  # Disable Configure handlers during dashboard build
 
         # Create the loading screen
         self._create_screen()
@@ -60,11 +61,15 @@ class LoadingScreen:
 
     def _on_root_configure(self, event):
         """Keep overlay in sync when the main window moves or resizes."""
+        if self._building:
+            return  # Skip during dashboard creation to allow safe update() calls
         if event.widget is self.root:
             self._sync_geometry()
 
     def _on_overlay_configure(self, event):
         """When the overlay is dragged, move root to stay directly behind it."""
+        if self._building:
+            return  # Skip during dashboard creation
         if event.widget is self.frame and not self._syncing:
             try:
                 self._syncing = True
@@ -228,6 +233,10 @@ class LoadingScreen:
         blocked in widget creation. A background thread queues each frame via
         root.after(0, ...) (thread-safe) to keep the spinner visually active.
         """
+        # Disable Configure handlers so update() calls during dashboard creation
+        # don't cause deadlocks from geometry syncing
+        self._building = True
+
         # Stop the main-thread after() loop so frames don't pile up from two sources
         self._animation_running = False
 

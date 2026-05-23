@@ -87,11 +87,7 @@ def get_crypto_cache_path() -> str:
 
 from input_tab import InputTab
 from import_tab import ImportTab
-from analysis_tab import AnalysisTab
-from visualization_tab import VisualizationTab
-from timeline_tab import TimelineTab
 from home_tab import HomeTab
-from asset_tab import AssetTab
 from budget_tab import BudgetTab
 from forecast_tab import ForecastTab
 from profile_tab import ProfileTab
@@ -105,6 +101,8 @@ from stock_summary_tab import StockSummaryTab
 from stock_cache import StockCache
 from crypto_discovery_tab import CryptoDiscoveryTab
 from crypto_cache import CryptoCache
+from savings_tab import SavingsTab
+from loans_tab import LoansTab
 from tutorial import run_tutorial_if_needed, show_tutorial
 from scaling import (ScalingManager, FontSizes, Dimensions,
                      get_scaled_font, get_scaled_dimension, configure_widget_scaling)
@@ -276,10 +274,12 @@ class FinanceDashboard:
 
         # Section buttons
         self.section_buttons = {}
-        self.sections = ["Home", "Investments", "Profile", "Forecast", "Taxes", "Data"]
+        self.sections = ["Home", "Savings", "Loans", "Investments", "Profile", "Forecast", "Taxes", "Data"]
 
         section_icons = {
             "Home": "🏠",
+            "Savings": "🏦",
+            "Loans": "💳",
             "Investments": "💹",
             "Profile": "👤",
             "Forecast": "📈",
@@ -334,25 +334,52 @@ class FinanceDashboard:
 
     def _initialize_tabs(self):
         """Initialize all tabs and add them to their respective section notebooks"""
+        # Process pending animation frames queued by loading screen's background thread.
+        # Safe to call update() here because loading screen disables Configure handlers
+        # during building state.
+        def yield_to_event_loop():
+            try:
+                self.root.update()
+            except Exception:
+                pass
+
         # Home section tabs
         home_notebook = self.section_notebooks["Home"]
         self.home_tab = HomeTab(home_notebook, self.data_manager, self.refresh_all_tabs,
                                 tutorial_callback=self._show_tutorial,
                                 skip_initial_refresh=self.skip_initial_refresh)
+        yield_to_event_loop()
         self.budget_tab = BudgetTab(home_notebook, self.data_manager, self.refresh_all_tabs,
                                     skip_initial_refresh=self.skip_initial_refresh)
+        yield_to_event_loop()
         self.spending_tab = SpendingTab(home_notebook, self.data_manager, self.refresh_all_tabs,
                                         skip_initial_refresh=self.skip_initial_refresh)
-        self.asset_tab = AssetTab(home_notebook, self.data_manager, self.refresh_all_tabs,
+        yield_to_event_loop()
+
+        # Savings section tabs
+        savings_notebook = self.section_notebooks["Savings"]
+        self.savings_tab = SavingsTab(savings_notebook, self.data_manager, self.refresh_in_background,
+                                      skip_initial_refresh=self.skip_initial_refresh)
+        yield_to_event_loop()
+
+        # Loans section tabs
+        loans_notebook = self.section_notebooks["Loans"]
+        self.loans_tab = LoansTab(loans_notebook, self.data_manager, self.refresh_in_background,
                                   skip_initial_refresh=self.skip_initial_refresh)
+        yield_to_event_loop()
 
         # Investments section tabs
         investments_notebook = self.section_notebooks["Investments"]
         self.stock_summary_tab = StockSummaryTab(investments_notebook, self.data_manager, self.refresh_in_background)
+        yield_to_event_loop()
         self.stock_discovery_tab = StockDiscoveryTab(investments_notebook, self.data_manager, self.refresh_in_background)
+        yield_to_event_loop()
         self.crypto_discovery_tab = CryptoDiscoveryTab(investments_notebook, self.data_manager, self.refresh_in_background)
+        yield_to_event_loop()
         self.stock_holdings_tab = StockHoldingsTab(investments_notebook, self.data_manager, self.refresh_in_background)
+        yield_to_event_loop()
         self.stock_management_tab = StockManagementTab(investments_notebook, self.data_manager, self.refresh_in_background)
+        yield_to_event_loop()
 
         # Connect summary tab to discovery tab for navigation
         self.stock_summary_tab.set_discovery_tab(self.stock_discovery_tab)
@@ -360,23 +387,30 @@ class FinanceDashboard:
         # Profile section tabs
         profile_notebook = self.section_notebooks["Profile"]
         self.profile_tab = ProfileTab(profile_notebook, self.data_manager, self.refresh_in_background)
+        yield_to_event_loop()
         self.categories_tab = CategoriesTab(profile_notebook, self.data_manager, self.refresh_in_background)
+        yield_to_event_loop()
 
         # Forecast section tabs
         forecast_notebook = self.section_notebooks["Forecast"]
         self.forecast_tab = ForecastTab(forecast_notebook, self.data_manager, self.refresh_in_background)
+        yield_to_event_loop()
 
         # Taxes section tabs
         taxes_notebook = self.section_notebooks["Taxes"]
         self.taxes_tab = TaxesTab(taxes_notebook, self.data_manager, self.refresh_in_background)
+        yield_to_event_loop()
 
         # Data Management section tabs
         data_notebook = self.section_notebooks["Data"]
         self.input_tab = InputTab(data_notebook, self.data_manager, self.refresh_in_background,
                                   self.refresh_tabs_except_input)
+        yield_to_event_loop()
         self.import_tab = ImportTab(data_notebook, self.data_manager, self.refresh_in_background)
+        yield_to_event_loop()
 
-        self.allTabs = [self.home_tab, self.budget_tab, self.spending_tab, self.asset_tab,
+        self.allTabs = [self.home_tab, self.budget_tab, self.spending_tab,
+                        self.savings_tab, self.loans_tab,
                         self.stock_summary_tab, self.stock_discovery_tab, self.stock_holdings_tab, self.stock_management_tab,
                         self.crypto_discovery_tab,
                         self.profile_tab, self.categories_tab, self.forecast_tab, self.taxes_tab, self.input_tab, self.import_tab]
@@ -469,8 +503,7 @@ class FinanceDashboard:
             tab_titles = {
                 self.home_tab.frame: f"{prefix}Home" if prefix else "Home",
                 self.budget_tab.frame: f"{prefix}Budget" if prefix else "Budget",
-                self.timeline_tab.frame: f"{prefix}Timeline" if prefix else "Timeline",
-                self.asset_tab.frame: f"{prefix}Assets" if prefix else "Assets",
+                self.spending_tab.frame: f"{prefix}Spending" if prefix else "Spending",
             }
 
             for tab_frame, title in tab_titles.items():
@@ -478,6 +511,20 @@ class FinanceDashboard:
                     home_notebook.tab(tab_frame, text=title)
                 except Exception:
                     pass
+
+            # Update Savings section
+            savings_notebook = self.section_notebooks["Savings"]
+            try:
+                savings_notebook.tab(self.savings_tab.frame, text=f"{prefix}Savings & Assets" if prefix else "Savings & Assets")
+            except Exception:
+                pass
+
+            # Update Loans section
+            loans_notebook = self.section_notebooks["Loans"]
+            try:
+                loans_notebook.tab(self.loans_tab.frame, text=f"{prefix}Loans & Debt" if prefix else "Loans & Debt")
+            except Exception:
+                pass
 
             # Update Forecast section
             forecast_notebook = self.section_notebooks["Forecast"]
@@ -548,9 +595,14 @@ class FinanceDashboard:
             self.logger.error(f"Error refreshing home_tab: {e}")
 
         try:
-            self.asset_tab.update_display()
+            self.savings_tab.update_display()
         except Exception as e:
-            self.logger.error(f"Error refreshing asset_tab: {e}")
+            self.logger.error(f"Error refreshing savings_tab: {e}")
+
+        try:
+            self.loans_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing loans_tab: {e}")
 
         try:
             self.stock_discovery_tab.update_display()
@@ -613,11 +665,6 @@ class FinanceDashboard:
             self.logger.error(f"Error refreshing input_tab: {e}")
 
         try:
-            self.timeline_tab._update_timeline()
-        except Exception as e:
-            self.logger.error(f"Error refreshing timeline_tab: {e}")
-
-        try:
             self.budget_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing budget_tab: {e}")
@@ -633,9 +680,14 @@ class FinanceDashboard:
             self.logger.error(f"Error refreshing home_tab: {e}")
 
         try:
-            self.asset_tab.update_display()
+            self.savings_tab.update_display()
         except Exception as e:
-            self.logger.error(f"Error refreshing asset_tab: {e}")
+            self.logger.error(f"Error refreshing savings_tab: {e}")
+
+        try:
+            self.loans_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing loans_tab: {e}")
 
         try:
             self.stock_discovery_tab.update_display()
