@@ -20,6 +20,7 @@ from Logger import Logger
 from utils import show_info, show_warning, show_error
 from stock_cache import get_cache, rate_limited_ticker, rate_limited_download, get_rate_limiter, calculate_period_change
 from scaling import FontSizes, get_scaled_font, scaled_dialog_size
+from settings_tab import SettingsTab
 
 # GICS Sector mapping
 GICS_SECTOR_MAP = {
@@ -1328,6 +1329,12 @@ class StockDiscoveryTab:
 
     def _start_preload(self):
         """Start background preloading of stock data"""
+        # Check if auto-load is disabled in settings
+        if SettingsTab.is_auto_load_disabled(self.data_manager):
+            self.logger.info("Auto-load cache disabled in settings, skipping preload")
+            self.preload_complete = True
+            return
+
         self.logger.info("Starting background preload")
         self._show_loading("Fetching stock list...")
         threading.Thread(target=self._preload_all_data, daemon=True).start()

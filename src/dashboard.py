@@ -88,6 +88,7 @@ def get_crypto_cache_path() -> str:
 from input_tab import InputTab
 from import_tab import ImportTab
 from portfolio_data_tab import PortfolioDataTab
+from settings_tab import SettingsTab
 from home_tab import HomeTab
 from budget_tab import BudgetTab
 from forecast_tab import ForecastTab
@@ -99,9 +100,9 @@ from stock_discovery_tab import StockDiscoveryTab
 from stock_holdings_tab import StockHoldingsTab
 from stock_management_tab import StockManagementTab
 from stock_summary_tab import StockSummaryTab
-from stock_cache import StockCache
+from stock_cache import StockCache, set_api_queries_disabled
 from crypto_discovery_tab import CryptoDiscoveryTab
-from crypto_cache import CryptoCache
+from crypto_cache import CryptoCache, set_crypto_api_disabled
 from savings_tab import SavingsTab
 from loans_tab import LoansTab
 from tutorial import run_tutorial_if_needed, show_tutorial
@@ -152,6 +153,9 @@ class FinanceDashboard:
         else:
             db_path = get_data_path("finance_data.db")
             self.data_manager = DataManager(db_path)
+
+        # Load and apply settings
+        self._apply_settings()
 
         # Configure styling
         self._configure_styles()
@@ -303,16 +307,6 @@ class FinanceDashboard:
         # Separator before bottom buttons
         ttk.Separator(self.sidebar, orient='horizontal').pack(fill='x', pady=get_scaled_dimension(20))
 
-        # Settings button for fullscreen toggle
-        self.settings_btn = ttk.Button(
-            self.sidebar,
-            text="⚙️  Settings",
-            command=self._show_settings_menu,
-            style="Sidebar.TButton",
-            width=btn_width
-        )
-        self.settings_btn.pack(fill='x', pady=2)
-
         # Tutorial button at bottom
         tutorial_btn = ttk.Button(
             self.sidebar,
@@ -371,19 +365,31 @@ class FinanceDashboard:
 
         # Investments section tabs
         investments_notebook = self.section_notebooks["Investments"]
-        self.stock_summary_tab = StockSummaryTab(investments_notebook, self.data_manager, self.refresh_in_background)
-        yield_to_event_loop()
-        self.stock_discovery_tab = StockDiscoveryTab(investments_notebook, self.data_manager, self.refresh_in_background)
-        yield_to_event_loop()
-        self.crypto_discovery_tab = CryptoDiscoveryTab(investments_notebook, self.data_manager, self.refresh_in_background)
-        yield_to_event_loop()
-        self.stock_holdings_tab = StockHoldingsTab(investments_notebook, self.data_manager, self.refresh_in_background)
-        yield_to_event_loop()
+
+        # Check if cache loading is disabled - if so, only show Manage Portfolios tab
+        cache_disabled = self.data_manager.get_profile_value('disable_auto_load_cache', 'false').lower() == 'true'
+
+        if not cache_disabled:
+            self.stock_summary_tab = StockSummaryTab(investments_notebook, self.data_manager, self.refresh_in_background)
+            yield_to_event_loop()
+            self.stock_discovery_tab = StockDiscoveryTab(investments_notebook, self.data_manager, self.refresh_in_background)
+            yield_to_event_loop()
+            self.crypto_discovery_tab = CryptoDiscoveryTab(investments_notebook, self.data_manager, self.refresh_in_background)
+            yield_to_event_loop()
+            self.stock_holdings_tab = StockHoldingsTab(investments_notebook, self.data_manager, self.refresh_in_background)
+            yield_to_event_loop()
+        else:
+            self.stock_summary_tab = None
+            self.stock_discovery_tab = None
+            self.crypto_discovery_tab = None
+            self.stock_holdings_tab = None
+
         self.stock_management_tab = StockManagementTab(investments_notebook, self.data_manager, self.refresh_in_background)
         yield_to_event_loop()
 
         # Connect summary tab to discovery tab for navigation
-        self.stock_summary_tab.set_discovery_tab(self.stock_discovery_tab)
+        if self.stock_summary_tab and self.stock_discovery_tab:
+            self.stock_summary_tab.set_discovery_tab(self.stock_discovery_tab)
 
         # Profile section tabs
         profile_notebook = self.section_notebooks["Profile"]
@@ -411,13 +417,18 @@ class FinanceDashboard:
         yield_to_event_loop()
         self.portfolio_data_tab = PortfolioDataTab(data_notebook, self.data_manager, self.refresh_in_background)
         yield_to_event_loop()
+        self.settings_tab = SettingsTab(profile_notebook, self.data_manager, self.refresh_in_background, dashboard=self)
+        yield_to_event_loop()
 
-        self.allTabs = [self.home_tab, self.budget_tab, self.spending_tab,
-                        self.savings_tab, self.loans_tab,
-                        self.stock_summary_tab, self.stock_discovery_tab, self.stock_holdings_tab, self.stock_management_tab,
-                        self.crypto_discovery_tab,
-                        self.profile_tab, self.categories_tab, self.forecast_tab, self.taxes_tab,
-                        self.input_tab, self.import_tab, self.portfolio_data_tab]
+        # Filter out None tabs (some may be disabled by settings)
+        self.allTabs = [tab for tab in [
+            self.home_tab, self.budget_tab, self.spending_tab,
+            self.savings_tab, self.loans_tab,
+            self.stock_summary_tab, self.stock_discovery_tab, self.stock_holdings_tab, self.stock_management_tab,
+            self.crypto_discovery_tab,
+            self.profile_tab, self.categories_tab, self.forecast_tab, self.taxes_tab,
+            self.input_tab, self.import_tab, self.portfolio_data_tab, self.settings_tab
+        ] if tab is not None]
 
     def _select_section(self, section: str):
         """Switch to a different section"""
@@ -461,6 +472,23 @@ class FinanceDashboard:
             pass
         finally:
             menu.grab_release()
+
+    def _apply_settings(self):
+        """Load and apply settings from database"""
+        try:
+            # Apply offline mode setting (disables stock and crypto API queries)
+            offline_mode = self.data_manager.get_profile_value('offline_mode', 'false')
+            is_offline = offline_mode.lower() == 'true'
+            set_api_queries_disabled(is_offline)
+            set_crypto_api_disabled(is_offline)
+
+            # Apply fullscreen on start setting
+            fullscreen_start = self.data_manager.get_profile_value('fullscreen_on_start', 'false')
+            if fullscreen_start.lower() == 'true':
+                self.root.after(100, self._enter_fullscreen)
+
+        except Exception as e:
+            self.logger.error(f"Error applying settings: {e}")
 
     def _toggle_fullscreen(self, event=None):
         """Toggle fullscreen mode"""

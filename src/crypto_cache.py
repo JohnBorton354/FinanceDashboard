@@ -25,6 +25,9 @@ from Logger import Logger
 # Global shutdown flag
 _shutdown_flag = False
 
+# Global flag to disable API queries (set from settings)
+_api_queries_disabled = False
+
 
 def signal_shutdown():
     """Signal background threads to stop."""
@@ -35,6 +38,18 @@ def signal_shutdown():
 def is_shutting_down() -> bool:
     """Check if shutdown has been signaled."""
     return _shutdown_flag
+
+
+def set_crypto_api_disabled(disabled: bool):
+    """Set whether crypto API queries should be disabled."""
+    global _api_queries_disabled
+    _api_queries_disabled = disabled
+    Logger.get_instance().info(f"Crypto API queries disabled: {disabled}")
+
+
+def is_crypto_api_disabled() -> bool:
+    """Check if crypto API queries are disabled."""
+    return _api_queries_disabled
 
 
 class CoinGeckoRateLimiter:
@@ -436,6 +451,11 @@ def fetch_top_cryptos(per_page: int = 250) -> List[Dict]:
         logger.debug("Using cached coin list")
         return cached
 
+    # Check if API queries are disabled
+    if is_crypto_api_disabled():
+        logger.debug("Crypto API queries disabled, returning empty list")
+        return []
+
     # Fetch from API
     url = f"{COINGECKO_BASE_URL}/coins/markets"
     params = {
@@ -725,6 +745,12 @@ def fetch_price_history(coin_id: str, days: int = 365) -> Dict[str, float]:
         cached = cache.get_price_history(coin_id)
         if cached:
             return cached
+
+    # If API queries are disabled, return cached data only
+    if is_crypto_api_disabled():
+        logger.debug(f"API queries disabled, returning cached price history for {coin_id}")
+        cached = cache.get_price_history(coin_id)
+        return cached or {}
 
     # ── 1. Yahoo Finance ──────────────────────────────────────────────────
     prices = scrape_price_history_yahoo(coin_id, days)

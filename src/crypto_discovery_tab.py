@@ -22,6 +22,7 @@ from crypto_cache import (
     calculate_period_change, is_shutting_down, batch_fetch_price_history
 )
 from scaling import FontSizes, get_scaled_font, scaled_dialog_size
+from settings_tab import SettingsTab
 
 
 # Crypto categories for filtering
@@ -464,6 +465,12 @@ class CryptoDiscoveryTab:
 
     def _start_preload(self):
         """Start background preloading"""
+        # Check if auto-load is disabled in settings
+        if SettingsTab.is_auto_load_disabled(self.data_manager):
+            self.logger.info("Auto-load cache disabled in settings, skipping crypto preload")
+            self.preload_complete = True
+            return
+
         self.logger.info("Starting crypto data preload")
         self._show_loading("Loading cryptocurrencies...")
         threading.Thread(target=self._preload_all_data, daemon=True).start()

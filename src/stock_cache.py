@@ -57,6 +57,22 @@ def _market_close_utc() -> datetime:
     return utc_now.replace(hour=close_hour_utc, minute=0, second=0, microsecond=0)
 
 
+# Global flag to disable API queries (set from settings)
+_api_queries_disabled = False
+
+
+def set_api_queries_disabled(disabled: bool):
+    """Set whether API queries should be disabled (use cached data only)."""
+    global _api_queries_disabled
+    _api_queries_disabled = disabled
+    Logger.get_instance().info(f"API queries disabled: {disabled}")
+
+
+def is_api_queries_disabled() -> bool:
+    """Check if API queries are disabled."""
+    return _api_queries_disabled
+
+
 class StockCache:
     """Centralized cache manager for stock data."""
 
@@ -740,6 +756,9 @@ def rate_limited_ticker(symbol: str):
     Note: This only creates the Ticker object - no API call is made until
     you access properties like .info, .history, etc.
     """
+    if is_api_queries_disabled():
+        return None
+
     import yfinance as yf
     limiter = get_rate_limiter()
 
@@ -757,6 +776,9 @@ def fetch_ticker_info(symbol: str, max_retries: int = 2) -> Optional[Dict]:
     This actually makes an API call to get the ticker's info dict.
     Use this when you need the actual data, not during loading screen.
     """
+    if is_api_queries_disabled():
+        return None
+
     limiter = get_rate_limiter()
 
     for attempt in range(max_retries + 1):
@@ -785,6 +807,9 @@ def fetch_ticker_info(symbol: str, max_retries: int = 2) -> Optional[Dict]:
 
 def rate_limited_download(*args, **kwargs):
     """Download data with rate limiting and retry on rate limit errors."""
+    if is_api_queries_disabled():
+        return None
+
     import yfinance as yf
     limiter = get_rate_limiter()
     max_retries = 2
@@ -814,7 +839,10 @@ def rate_limited_download(*args, **kwargs):
                 limiter.report_error()
             raise
 
-    return yf.download(*args, **kwargs)  # Final attempt
+    # Final attempt - but still respect API disabled setting
+    if is_api_queries_disabled():
+        return None
+    return yf.download(*args, **kwargs)
 
 
 def batch_fetch_price_fundamentals(symbols: List[str]) -> Dict[str, Dict]:
