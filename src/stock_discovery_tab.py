@@ -877,8 +877,6 @@ class StockDiscoveryTab:
         # Filter variables
         self.sector_var = tk.StringVar(value="All")
         self.type_var = tk.StringVar(value="All")
-        self.performance_period = None  # None, '1d', '5d', '1mo', '3mo'
-        self.performance_sort = None  # None, 'top', 'bottom'
 
         # Industry view mode
         self.industry_view_mode = False
@@ -906,7 +904,6 @@ class StockDiscoveryTab:
 
         self._create_search_section(left_panel)
         self._create_filter_section(left_panel)
-        self._create_performance_section(left_panel)
         self._create_stock_list(left_panel)
 
         # Right panel - Stock details and chart
@@ -950,7 +947,7 @@ class StockDiscoveryTab:
         search_entry.bind('<Return>', lambda e: self._search_stock())
 
     def _create_filter_section(self, parent):
-        """Create filter dropdowns for sector and type"""
+        """Create filter dropdowns for sector, type, and period"""
         filter_frame = ttk.LabelFrame(parent, text="Filters", padding=5)
         filter_frame.pack(fill='x', pady=(0, 5))
 
@@ -974,6 +971,17 @@ class StockDiscoveryTab:
         self.sector_combo.pack(side='left', fill='x', expand=True)
         self.sector_combo.bind('<<ComboboxSelected>>', lambda e: self._apply_filters())
 
+        # Period filter for performance change display
+        period_frame = ttk.Frame(filter_frame)
+        period_frame.pack(fill='x', pady=2)
+
+        ttk.Label(period_frame, text="Period:").pack(side='left', padx=(0, 5))
+        self.list_period_var = tk.StringVar(value="1mo")
+        for label, value in [("2D", "2d"), ("1W", "5d"), ("1M", "1mo"), ("3M", "3mo"), ("6M", "6mo"), ("1Y", "1y")]:
+            rb = ttk.Radiobutton(period_frame, text=label, variable=self.list_period_var,
+                                 value=value, command=self._on_list_period_change)
+            rb.pack(side='left', padx=2)
+
         # Button row
         btn_row = ttk.Frame(filter_frame)
         btn_row.pack(fill='x', pady=(5, 0))
@@ -986,37 +994,6 @@ class StockDiscoveryTab:
         self.industry_btn = tb.Button(btn_row, text="Industry Chart", command=self._show_industry_chart,
                   bootstyle="info-outline", width=14)
         self.industry_btn.pack(side='left', padx=2)
-
-    def _create_performance_section(self, parent):
-        """Create performance sorting buttons"""
-        perf_frame = ttk.LabelFrame(parent, text="Performance", padding=5)
-        perf_frame.pack(fill='x', pady=(0, 5))
-
-        # Top performers row
-        top_frame = ttk.Frame(perf_frame)
-        top_frame.pack(fill='x', pady=2)
-
-        ttk.Label(top_frame, text="Top:", foreground='#6bcf7f').pack(side='left', padx=(0, 5))
-        for label, period in [("2D", "2d"), ("1W", "5d"), ("1M", "1mo"), ("3M", "3mo"), ("6M", "6mo"), ("1Y", "1y")]:
-            btn = tb.Button(top_frame, text=label, width=3, 
-                           command=lambda p=period: self._show_performers('top', p),
-                           bootstyle="success-outline")
-            btn.pack(side='left', padx=2)
-
-        # Bottom performers row
-        bottom_frame = ttk.Frame(perf_frame)
-        bottom_frame.pack(fill='x', pady=2)
-
-        ttk.Label(bottom_frame, text="Worst:", foreground='#ff6b6b').pack(side='left', padx=(0, 5))
-        for label, period in [("2D", "2d"), ("1W", "5d"), ("1M", "1mo"), ("3M", "3mo"), ("6M", "6mo"), ("1Y", "1y")]:
-            btn = tb.Button(bottom_frame, text=label, width=3,
-                           command=lambda p=period: self._show_performers('bottom', p),
-                           bootstyle="danger-outline")
-            btn.pack(side='left', padx=2)
-
-        # Clear performance filter
-        tb.Button(perf_frame, text="Clear Performance Sort", command=self._clear_performance,
-                  bootstyle="secondary-outline", width=20).pack(pady=(5, 0))
 
     def _create_stock_list(self, parent):
         """Create list of stocks"""
@@ -1134,7 +1111,8 @@ class StockDiscoveryTab:
         if stocks is None:
             stocks = self._get_filtered_stocks()
 
-        period = self.period_var.get()
+        # Use list period for performance display (not chart period)
+        period = getattr(self, 'list_period_var', self.period_var).get()
         bulk = self._market_caps
 
         for stock_info in stocks:
@@ -1196,96 +1174,21 @@ class StockDiscoveryTab:
     def _apply_filters(self):
         """Apply current filters to the stock list"""
         self.logger.debug(f"Filters applied: type={self.type_var.get()}, sector={self.sector_var.get()}")
-        self.performance_period = None
-        self.performance_sort = None
-        self.list_frame.config(text="Stocks")
         self._populate_stock_list()
+
+    def _on_list_period_change(self):
+        """Handle period filter change - refresh change column for all stocks"""
+        self.logger.debug(f"List period changed to {self.list_period_var.get()}")
+        # Simply refresh the stock list with the new period - data is already in memory
+        self._refresh_stock_list_change()
 
     def _reset_filters(self):
         """Reset all filters to default"""
         self.type_var.set('All')
         self.sector_var.set('All')
-        self.performance_period = None
-        self.performance_sort = None
-        self.list_frame.config(text="Stocks")
+        if hasattr(self, 'list_period_var'):
+            self.list_period_var.set('1mo')
         self._populate_stock_list()
-
-    def _show_performers(self, sort_type: str, period: str):
-        """Show top or bottom performers for the given period"""
-        self.logger.debug(f"Performers: {sort_type} for period={period}, preload_complete={self.preload_complete}")
-        self.performance_sort = sort_type
-        self.performance_period = period
-        self.industry_view_mode = False
-
-        # Get filtered stocks
-        stocks = self._get_filtered_stocks()
-
-        # Update label
-        period_labels = {'1d': '1 Day', '5d': '1 Week', '1mo': '1 Month', '3mo': '3 Month', '6mo': '6 Month', '1y': '1 Year'}
-        sort_label = 'Top' if sort_type == 'top' else 'Worst'
-        self.list_frame.config(text=f"{sort_label} Performers - {period_labels.get(period, period)}")
-
-        # Check if data is preloaded
-        if not self.preload_complete:
-            # Show loading and fetch in background
-            self._show_loading(f"Loading {period_labels.get(period, period)} data...")
-            threading.Thread(target=self._load_performers_async,
-                           args=(stocks, sort_type, period), daemon=True).start()
-            return
-
-        # Use cached data
-        stocks_with_perf = []
-        for symbol, name, sector, stype, is_sp500 in stocks:
-            change = self._get_cached_performance(symbol, period)
-            if change is not None:
-                # Filter: top performers only positive, worst performers only negative
-                if sort_type == 'top' and change <= 0:
-                    continue
-                if sort_type == 'bottom' and change >= 0:
-                    continue
-                stocks_with_perf.append((symbol, name, sector, stype, is_sp500, change))
-
-        # Sort by performance
-        if sort_type == 'top':
-            stocks_with_perf.sort(key=lambda x: x[5], reverse=True)
-        else:
-            stocks_with_perf.sort(key=lambda x: x[5])
-
-        # Show top/bottom 20
-        self._populate_stock_list(stocks_with_perf[:20], show_change=True)
-
-    def _load_performers_async(self, stocks, sort_type, period):
-        """Load performer data asynchronously"""
-        stocks_with_perf = []
-        total = len(stocks)
-
-        for i, (symbol, name, sector, stype, is_sp500) in enumerate(stocks):
-            change = self._get_performance(symbol, period)
-            if change is not None:
-                # Filter: top performers only positive, worst performers only negative
-                if sort_type == 'top' and change <= 0:
-                    pass  # Skip negative for top performers
-                elif sort_type == 'bottom' and change >= 0:
-                    pass  # Skip positive for worst performers
-                else:
-                    stocks_with_perf.append((symbol, name, sector, stype, is_sp500, change))
-
-            # Update progress
-            self.frame.after(0, lambda p=i+1, t=total: self._update_loading_progress(p, t))
-
-        # Sort by performance
-        if sort_type == 'top':
-            stocks_with_perf.sort(key=lambda x: x[5], reverse=True)
-        else:
-            stocks_with_perf.sort(key=lambda x: x[5])
-
-        # Update UI on main thread
-        self.frame.after(0, lambda: self._finish_loading_performers(stocks_with_perf[:20]))
-
-    def _finish_loading_performers(self, stocks_with_perf):
-        """Finish loading performers on main thread"""
-        self._hide_loading()
-        self._populate_stock_list(stocks_with_perf, show_change=True)
 
     def _get_cached_performance(self, symbol: str, period: str) -> float:
         """Get cached performance percentage based on the time interval.
@@ -1388,16 +1291,8 @@ class StockDiscoveryTab:
 
         return None
 
-    def _clear_performance(self):
-        """Clear performance sorting"""
-        self.performance_period = None
-        self.performance_sort = None
-        self.industry_view_mode = False
-        self.list_frame.config(text="Stocks")
-        self._apply_filters()
-
     def _on_period_change(self, *args):
-        """Handle chart period change - update stock list and chart"""
+        """Handle chart period change - update chart only (list uses list_period_var)"""
         # Update chart if a stock is selected
         if self.selected_symbol and not self.industry_view_mode:
             self._update_chart()
@@ -1409,14 +1304,10 @@ class StockDiscoveryTab:
                 if sector_stocks:
                     self._plot_industry_chart(sector, sector_stocks)
 
-        # Update stock list change % if not in performance sort mode
-        # Always try to show cached performance from price history
-        if self.performance_sort is None:
-            self._refresh_stock_list_change()
-
     def _refresh_stock_list_change(self):
-        """Refresh the change % column in stock list based on current period"""
-        period = self.period_var.get()
+        """Refresh the change % column in stock list based on current list period"""
+        # Use list period variable for the stock list (not the chart period)
+        period = getattr(self, 'list_period_var', self.period_var).get()
 
         # Update each item in the treeview
         for item_id in self.stock_list.get_children():
@@ -1770,14 +1661,12 @@ class StockDiscoveryTab:
         chart_frame = ttk.LabelFrame(parent, text="Price History", padding=5)
         chart_frame.pack(fill='both', expand=True)
 
-        self.fig, self.ax = plt.subplots(figsize=(8, 5))
+        self.fig, self.ax = plt.subplots(figsize=(8, 5), constrained_layout=True)
         self.fig.patch.set_facecolor("#1e1e1e")
         self.ax.set_facecolor("#1e1e1e")
 
         self.canvas = FigureCanvasTkAgg(self.fig, chart_frame)
         chart_widget = self.canvas.get_tk_widget()
-        # Remove default size constraints so widget expands to fill container
-        chart_widget.configure(width=0, height=0)
         chart_widget.pack(fill='both', expand=True)
 
         # Handle resize to fill container
@@ -1794,7 +1683,8 @@ class StockDiscoveryTab:
         for item in self.stock_list.get_children():
             self.stock_list.delete(item)
 
-        period = self.period_var.get()
+        # Use list period for performance display
+        period = getattr(self, 'list_period_var', self.period_var).get()
         bulk = self._market_caps
 
         for symbol, name, sector, stype, is_sp500 in get_stock_data():
@@ -2452,7 +2342,6 @@ class StockDiscoveryTab:
                 event.height / self.fig.dpi,
                 forward=False
             )
-            self.fig.subplots_adjust(left=0.08, right=0.95, top=0.95, bottom=0.12)
             self.canvas.draw_idle()
 
     def _fit_chart_to_container(self):
@@ -2462,7 +2351,6 @@ class StockDiscoveryTab:
             w, h = widget.winfo_width(), widget.winfo_height()
             if w > 50 and h > 50:
                 self.fig.set_size_inches(w / self.fig.dpi, h / self.fig.dpi, forward=False)
-                self.fig.subplots_adjust(left=0.08, right=0.95, top=0.95, bottom=0.12)
                 self.canvas.draw_idle()
         except Exception:
             pass

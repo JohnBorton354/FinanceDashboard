@@ -117,14 +117,12 @@ class StockSummaryTab:
         chart_frame = ttk.LabelFrame(parent, text="Sector Performance", padding=5)
         chart_frame.pack(fill='both', expand=True)
 
-        self.sector_fig, self.sector_ax = plt.subplots(figsize=(6, 5))
+        self.sector_fig, self.sector_ax = plt.subplots(figsize=(6, 5), constrained_layout=True)
         self.sector_fig.patch.set_facecolor("#1e1e1e")
         self.sector_ax.set_facecolor("#1e1e1e")
 
         self.sector_canvas = FigureCanvasTkAgg(self.sector_fig, chart_frame)
         sector_widget = self.sector_canvas.get_tk_widget()
-        # Remove default size constraints so widget expands to fill container
-        sector_widget.configure(width=0, height=0)
         sector_widget.pack(fill='both', expand=True)
         sector_widget.bind('<Configure>', self._on_sector_chart_resize)
 
@@ -136,8 +134,6 @@ class StockSummaryTab:
                 event.height / self.sector_fig.dpi,
                 forward=False
             )
-            # Use fixed margins that work at any size
-            self.sector_fig.subplots_adjust(left=0.15, right=0.95, top=0.92, bottom=0.08)
             self.sector_canvas.draw_idle()
 
     def _fit_sector_chart_to_container(self):
@@ -147,7 +143,6 @@ class StockSummaryTab:
             w, h = widget.winfo_width(), widget.winfo_height()
             if w > 50 and h > 50:
                 self.sector_fig.set_size_inches(w / self.sector_fig.dpi, h / self.sector_fig.dpi, forward=False)
-                self.sector_fig.subplots_adjust(left=0.15, right=0.95, top=0.92, bottom=0.08)
                 self.sector_canvas.draw_idle()
         except Exception:
             pass
@@ -810,8 +805,6 @@ class StockSummaryTab:
         self.sector_ax.set_title(f"S&P 500 Sector Performance ({period_labels.get(self.period_var.get(), '')})",
                                 fontsize=11, color='wheat', fontweight='bold')
 
-        # Ensure chart fills container with fixed margins
-        self.sector_fig.subplots_adjust(left=0.15, right=0.95, top=0.92, bottom=0.08)
         self.sector_canvas.draw()
         # Schedule a resize after layout settles
         self.frame.after(100, self._fit_sector_chart_to_container)

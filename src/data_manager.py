@@ -1627,6 +1627,43 @@ class DataManager:
             self.logger.error(f"Error getting stock transactions: {e}")
             return pd.DataFrame()
 
+    def get_all_stock_transactions(self, portfolio_id: int = None) -> pd.DataFrame:
+        """Get all stock transactions with portfolio names for export"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                if portfolio_id is None:
+                    # All transactions
+                    query = '''
+                        SELECT st.*, p.name as portfolio_name
+                        FROM stock_transactions st
+                        LEFT JOIN portfolios p ON st.portfolio_id = p.id
+                        ORDER BY st.transaction_date DESC
+                    '''
+                    return pd.read_sql_query(query, conn)
+                elif portfolio_id == -1:
+                    # Unassigned only
+                    query = '''
+                        SELECT st.*, NULL as portfolio_name
+                        FROM stock_transactions st
+                        WHERE st.portfolio_id IS NULL
+                        ORDER BY st.transaction_date DESC
+                    '''
+                    return pd.read_sql_query(query, conn)
+                else:
+                    # Specific portfolio
+                    query = '''
+                        SELECT st.*, p.name as portfolio_name
+                        FROM stock_transactions st
+                        LEFT JOIN portfolios p ON st.portfolio_id = p.id
+                        WHERE st.portfolio_id = ?
+                        ORDER BY st.transaction_date DESC
+                    '''
+                    return pd.read_sql_query(query, conn, params=[portfolio_id])
+        except Exception as e:
+            self.logger.error(f"Error getting all stock transactions: {e}")
+            return pd.DataFrame()
+
     def sell_stock_holding(self, holding_id: int, shares_to_sell: float,
                             price_per_share: float, sell_date: str) -> bool:
         """Sell shares from a holding and add proceeds to portfolio cash"""

@@ -14,6 +14,7 @@ from Logger import Logger
 from utils import center_dialog, show_info, show_error, show_warning, ask_yes_no
 from stock_cache import rate_limited_ticker
 from scaling import FontSizes, get_scaled_font
+from stock_discovery_tab import get_stock_data
 
 
 class StockManagementTab:
@@ -466,11 +467,12 @@ class StockManagementTab:
         self.table_frame.pack(fill='both', expand=True)
 
         # Treeview with scrollbar
-        columns = ('symbol', 'shares', 'purchase_price', 'current_price', 'total_value', 'gain_loss', 'portfolio', 'purchase_date')
+        columns = ('symbol', 'name', 'shares', 'purchase_price', 'current_price', 'total_value', 'gain_loss', 'portfolio', 'purchase_date')
         self.tree = ttk.Treeview(self.table_frame, columns=columns, show='headings', height=12)
 
         # Define column headings
         self.tree.heading('symbol', text='Symbol')
+        self.tree.heading('name', text='Name')
         self.tree.heading('shares', text='Shares')
         self.tree.heading('purchase_price', text='Avg Cost')
         self.tree.heading('current_price', text='Current Price')
@@ -481,6 +483,7 @@ class StockManagementTab:
 
         # Column widths
         self.tree.column('symbol', width=70, anchor='center')
+        self.tree.column('name', width=150, anchor='w')
         self.tree.column('shares', width=70, anchor='e')
         self.tree.column('purchase_price', width=90, anchor='e')
         self.tree.column('current_price', width=90, anchor='e')
@@ -1022,6 +1025,9 @@ class StockManagementTab:
         if holdings_df.empty:
             return
 
+        # Build symbol-to-name mapping
+        symbol_to_name = {s[0]: s[1] for s in get_stock_data()}
+
         # Populate table
         for _, row in holdings_df.iterrows():
             symbol = row['symbol']
@@ -1029,6 +1035,7 @@ class StockManagementTab:
             purchase_price = row['purchase_price']
             purchase_date = row.get('purchase_date', '')
             portfolio_name = row.get('portfolio_name', '') or '(Unassigned)'
+            stock_name = symbol_to_name.get(symbol, '')
 
             # Get current price
             current_price = self._get_current_price(symbol)
@@ -1051,6 +1058,7 @@ class StockManagementTab:
             # Insert row
             self.tree.insert('', 'end', iid=f"holding_{row['id']}", values=(
                 symbol,
+                stock_name,
                 f"{shares:,.4f}".rstrip('0').rstrip('.'),
                 f"${purchase_price:,.2f}",
                 f"${current_price:,.2f}",

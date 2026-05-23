@@ -411,14 +411,12 @@ class CryptoDiscoveryTab:
             rb.pack(side='left', padx=5)
 
         # Chart canvas
-        self.fig, self.ax = plt.subplots(figsize=(8, 5))
+        self.fig, self.ax = plt.subplots(figsize=(8, 5), constrained_layout=True)
         self.fig.patch.set_facecolor("#1e1e1e")
         self.ax.set_facecolor("#1e1e1e")
 
         self.canvas = FigureCanvasTkAgg(self.fig, chart_frame)
         chart_widget = self.canvas.get_tk_widget()
-        # Remove default size constraints so widget expands to fill container
-        chart_widget.configure(width=0, height=0)
         chart_widget.pack(fill='both', expand=True)
         chart_widget.bind('<Configure>', lambda e: self._on_chart_resize(e))
 
@@ -433,7 +431,6 @@ class CryptoDiscoveryTab:
                 event.height / self.fig.dpi,
                 forward=False
             )
-            self.fig.subplots_adjust(left=0.08, right=0.95, top=0.95, bottom=0.12)
             self.canvas.draw_idle()
 
     def _fit_chart_to_container(self):
@@ -443,7 +440,6 @@ class CryptoDiscoveryTab:
             w, h = widget.winfo_width(), widget.winfo_height()
             if w > 50 and h > 50:
                 self.fig.set_size_inches(w / self.fig.dpi, h / self.fig.dpi, forward=False)
-                self.fig.subplots_adjust(left=0.08, right=0.95, top=0.95, bottom=0.12)
                 self.canvas.draw_idle()
         except Exception:
             pass
@@ -990,7 +986,6 @@ class CryptoDiscoveryTab:
         self.canvas.mpl_connect('motion_notify_event', self._on_chart_hover)
 
         self.fig.autofmt_xdate()
-        self.fig.subplots_adjust(left=0.08, right=0.95, top=0.95, bottom=0.12)
         self.canvas.draw()
         self.frame.after(100, self._fit_chart_to_container)
 

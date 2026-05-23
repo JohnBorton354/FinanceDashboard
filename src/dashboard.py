@@ -87,6 +87,7 @@ def get_crypto_cache_path() -> str:
 
 from input_tab import InputTab
 from import_tab import ImportTab
+from portfolio_data_tab import PortfolioDataTab
 from home_tab import HomeTab
 from budget_tab import BudgetTab
 from forecast_tab import ForecastTab
@@ -408,12 +409,15 @@ class FinanceDashboard:
         yield_to_event_loop()
         self.import_tab = ImportTab(data_notebook, self.data_manager, self.refresh_in_background)
         yield_to_event_loop()
+        self.portfolio_data_tab = PortfolioDataTab(data_notebook, self.data_manager, self.refresh_in_background)
+        yield_to_event_loop()
 
         self.allTabs = [self.home_tab, self.budget_tab, self.spending_tab,
                         self.savings_tab, self.loans_tab,
                         self.stock_summary_tab, self.stock_discovery_tab, self.stock_holdings_tab, self.stock_management_tab,
                         self.crypto_discovery_tab,
-                        self.profile_tab, self.categories_tab, self.forecast_tab, self.taxes_tab, self.input_tab, self.import_tab]
+                        self.profile_tab, self.categories_tab, self.forecast_tab, self.taxes_tab,
+                        self.input_tab, self.import_tab, self.portfolio_data_tab]
 
     def _select_section(self, section: str):
         """Switch to a different section"""

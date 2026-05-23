@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from typing import Callable
 from Logger import Logger
 from stock_cache import rate_limited_ticker, get_cache
-from scaling import FontSizes, get_scaled_font, scaled_figsize
+from scaling import FontSizes, get_scaled_font
 
 
 class StockHoldingsTab:
@@ -131,13 +131,11 @@ class StockHoldingsTab:
         pie_frame = ttk.LabelFrame(paned, text="Portfolio Allocation", padding=5)
         paned.add(pie_frame, weight=2)
 
-        self.pie_fig, self.pie_ax = plt.subplots(figsize=scaled_figsize(3.5, 3.5))
+        self.pie_fig, self.pie_ax = plt.subplots(figsize=(4, 4), constrained_layout=True)
         self.pie_fig.patch.set_facecolor("#1e1e1e")
         self.pie_ax.set_facecolor("#1e1e1e")
         self.pie_canvas = FigureCanvasTkAgg(self.pie_fig, pie_frame)
         pie_widget = self.pie_canvas.get_tk_widget()
-        # Remove default size constraints so widget expands to fill container
-        pie_widget.configure(width=0, height=0)
         pie_widget.pack(fill='both', expand=True)
         pie_widget.bind('<Configure>', lambda e: self._on_pie_chart_resize(e))
 
@@ -145,13 +143,11 @@ class StockHoldingsTab:
         trend_frame = ttk.LabelFrame(paned, text="Portfolio Value Trend", padding=5)
         paned.add(trend_frame, weight=3)
 
-        self.trend_fig, self.trend_ax = plt.subplots(figsize=scaled_figsize(8, 4))
+        self.trend_fig, self.trend_ax = plt.subplots(figsize=(8, 4), constrained_layout=True)
         self.trend_fig.patch.set_facecolor("#1e1e1e")
         self.trend_ax.set_facecolor("#1e1e1e")
         self.trend_canvas = FigureCanvasTkAgg(self.trend_fig, trend_frame)
         trend_widget = self.trend_canvas.get_tk_widget()
-        # Remove default size constraints so widget expands to fill container
-        trend_widget.configure(width=0, height=0)
         trend_widget.pack(fill='both', expand=True)
         trend_widget.bind('<Configure>', lambda e: self._on_trend_chart_resize(e))
 
@@ -163,8 +159,6 @@ class StockHoldingsTab:
                 event.height / self.pie_fig.dpi,
                 forward=False
             )
-            # Pie chart needs room for legend at bottom
-            self.pie_fig.subplots_adjust(left=0.05, right=0.95, top=0.95, bottom=0.15)
             self.pie_canvas.draw_idle()
 
     def _on_trend_chart_resize(self, event):
@@ -175,7 +169,6 @@ class StockHoldingsTab:
                 event.height / self.trend_fig.dpi,
                 forward=False
             )
-            self.trend_fig.subplots_adjust(left=0.08, right=0.95, top=0.95, bottom=0.12)
             self.trend_canvas.draw_idle()
 
     def _fit_pie_chart_to_container(self):
@@ -185,7 +178,6 @@ class StockHoldingsTab:
             w, h = widget.winfo_width(), widget.winfo_height()
             if w > 50 and h > 50:
                 self.pie_fig.set_size_inches(w / self.pie_fig.dpi, h / self.pie_fig.dpi, forward=False)
-                self.pie_fig.subplots_adjust(left=0.05, right=0.95, top=0.95, bottom=0.15)
                 self.pie_canvas.draw_idle()
         except Exception:
             pass
@@ -197,7 +189,6 @@ class StockHoldingsTab:
             w, h = widget.winfo_width(), widget.winfo_height()
             if w > 50 and h > 50:
                 self.trend_fig.set_size_inches(w / self.trend_fig.dpi, h / self.trend_fig.dpi, forward=False)
-                self.trend_fig.subplots_adjust(left=0.08, right=0.95, top=0.95, bottom=0.12)
                 self.trend_canvas.draw_idle()
         except Exception:
             pass
@@ -479,7 +470,6 @@ class StockHoldingsTab:
                            bbox_to_anchor=(0.5, -0.05), ncol=max(1, len(symbols) // 3),
                            fontsize=7, framealpha=0.2,
                            labelcolor='wheat', handlelength=1)
-        self.pie_fig.subplots_adjust(left=0.05, right=0.95, top=0.95, bottom=0.15)
         self.pie_canvas.draw()
         self.frame.after(100, self._fit_pie_chart_to_container)
 
@@ -650,7 +640,6 @@ class StockHoldingsTab:
         )
 
         self.trend_fig.autofmt_xdate()
-        self.trend_fig.subplots_adjust(left=0.08, right=0.95, top=0.95, bottom=0.12)
         self.trend_canvas.draw()
         self.frame.after(100, self._fit_trend_chart_to_container)
 
