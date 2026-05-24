@@ -839,13 +839,14 @@ class StockDiscoveryTab:
 
     def __init__(self, notebook, data_manager, refresh_callback: Callable):
         self.initialized = False
+        self._ui_created = False
         self.notebook = notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
         self.logger = Logger.get_instance()
         self.logger.debug("Entered")
 
-        # Create main frame
+        # Create main frame with placeholder
         self.frame = ttk.Frame(notebook)
         self.notebook.add(self.frame, text="Discovery")
 
@@ -867,7 +868,6 @@ class StockDiscoveryTab:
 
         # Period for chart
         self.period_var = tk.StringVar(value="3mo")
-        self.period_var.trace('w', self._on_period_change)
 
         # Chart view mode: 'line' or 'bars'
         self.chart_view_var = tk.StringVar(value="line")
@@ -882,28 +882,25 @@ class StockDiscoveryTab:
         # Industry view mode
         self.industry_view_mode = False
 
-        # Load market caps from memory cache BEFORE creating UI
-        # This must happen after cache singleton is initialized during app preload
+        # Load market caps from memory cache (fast - already in memory from preload)
         self._market_caps = get_cache().get_bulk_market_caps()
 
-        # Yield to event loop to keep loading screen responsive
-        try:
-            notebook.winfo_toplevel().update()
-        except Exception:
-            pass
+        # Mark as initialized - UI will be created lazily
+        self.initialized = True
+
+    def _ensure_ui_created(self):
+        """Create UI if not already created (lazy initialization)"""
+        if self._ui_created:
+            return
+
+        self._ui_created = True
+        self.period_var.trace('w', self._on_period_change)
 
         # Create UI
         self._create_layout()
 
-        # Yield to event loop again after UI creation
-        try:
-            notebook.winfo_toplevel().update()
-        except Exception:
-            pass
-
         # Start background preloading
         self._start_preload()
-        self.initialized = True
 
     def _create_layout(self):
         """Create the tab layout"""
@@ -2574,5 +2571,5 @@ class StockDiscoveryTab:
     def update_display(self):
         """Refresh display - called when tab is shown"""
         self.logger.debug("Entered")
-        # Nothing to refresh on initial load
-        pass
+        # Ensure UI is created (lazy initialization)
+        self._ensure_ui_created()

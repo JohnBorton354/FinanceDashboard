@@ -147,6 +147,19 @@ class AppLauncher:
             dashboard_ready.wait(timeout=60)
             time.sleep(0.3)
 
+            # Step 10: Refresh all tabs to render charts while loading screen is visible
+            self._update_progress(95, "Preparing charts...")
+            refresh_ready = threading.Event()
+
+            def _refresh_dashboard():
+                if self.dashboard:
+                    self.dashboard.refresh_all_tabs()
+                refresh_ready.set()
+
+            self._schedule_on_main(_refresh_dashboard)
+            refresh_ready.wait(timeout=60)
+            time.sleep(0.2)
+
             self._update_progress(100, "Ready to launch!")
             self._init_complete = True
 
@@ -334,9 +347,9 @@ class AppLauncher:
         # Focus the window
         self.root.focus_force()
 
+        # Charts are already rendered during loading, just start background updates
         if self.dashboard:
-            self.root.after(50, self.dashboard.refresh_all_tabs)
-            self.root.after(300, self._start_background_updates)
+            self.root.after(100, self._start_background_updates)
 
     def _start_background_updates(self):
         """Start background updates for stock data"""

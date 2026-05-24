@@ -22,6 +22,7 @@ class StockHoldingsTab:
 
     def __init__(self, notebook, data_manager, refresh_callback: Callable):
         self.initialized = False
+        self._ui_created = False
         self.notebook = notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
@@ -47,12 +48,18 @@ class StockHoldingsTab:
         self.selected_portfolio_id = None  # None means "All Holdings"
         self.portfolio_var = tk.StringVar(value="All Holdings")
 
+        # Mark as initialized - UI will be created lazily
+        self.initialized = True
+
+    def _ensure_ui_created(self):
+        """Create UI if not already created (lazy initialization)"""
+        if self._ui_created:
+            return
+
+        self._ui_created = True
+
         # Create UI
         self._create_layout()
-
-        # Initial load
-        self.update_display()
-        self.initialized = True
 
     def _create_layout(self):
         """Create the tab layout"""
@@ -594,6 +601,7 @@ class StockHoldingsTab:
     def update_display(self):
         """Refresh all displays. Renders cached data immediately, then fetches live data."""
         self.logger.debug("Entered")
+        self._ensure_ui_created()
 
         # Invalidate any in-flight background fetch
         self._fetch_gen += 1

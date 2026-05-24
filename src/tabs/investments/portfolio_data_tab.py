@@ -22,6 +22,7 @@ class PortfolioDataTab:
 
     def __init__(self, parent_notebook, data_manager, refresh_callback: Callable):
         self.initialized = False
+        self._ui_created = False
         self.parent_notebook = parent_notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
@@ -37,9 +38,16 @@ class PortfolioDataTab:
         self.import_file_path = None
         self.import_type = None  # 'holdings' or 'transactions'
 
-        # Create UI
-        self._create_layout()
+        # Mark as initialized - UI will be created lazily
         self.initialized = True
+
+    def _ensure_ui_created(self):
+        """Create UI if not already created (lazy initialization)"""
+        if self._ui_created:
+            return
+
+        self._ui_created = True
+        self._create_layout()
 
     def _create_layout(self):
         """Create the main layout"""
@@ -631,5 +639,6 @@ Optional columns: transaction_date, portfolio, notes"""
 
     def update_display(self):
         """Refresh the display"""
+        self._ensure_ui_created()
         self._update_portfolio_list()
         self._update_import_portfolio_list()

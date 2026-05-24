@@ -31,6 +31,7 @@ class LoadingScreen:
         self.root = root
         self.on_complete = on_complete
         self._animation_running = True
+        self._building_mode = False
         self._status_text = "Initializing..."
         self._spinner_angle = 0
         self._spinner_canvas = None
@@ -216,16 +217,27 @@ class LoadingScreen:
 
         # Re-enable for the thread loop
         self._animation_running = True
+        self._building_mode = True
         t = threading.Thread(target=self._animate_in_thread, daemon=True)
         t.start()
 
     def _animate_in_thread(self):
-        """Background thread: queue one animation frame every ~33 ms."""
+        """Background thread: directly update spinner and force redraw.
+
+        During building mode, we can't rely on the main thread's event loop
+        to process after() callbacks, so we directly update the canvas and
+        call update_idletasks() to flush the drawing.
+        """
         import time
         while self._animation_running:
             try:
                 if self.frame and self.frame.winfo_exists():
-                    self.frame.after(0, self._step_spinner)
+                    # Directly update spinner state and redraw
+                    self._spinner_angle = (self._spinner_angle - 8) % 360
+                    self._draw_spinner()
+                    # Force the canvas to redraw immediately
+                    if self._spinner_canvas:
+                        self._spinner_canvas.update_idletasks()
                 else:
                     break
             except Exception:
@@ -233,7 +245,7 @@ class LoadingScreen:
             time.sleep(0.033)
 
     def _step_spinner(self):
-        """Advance angle and redraw — runs on main thread via after(0, ...)."""
+        """Advance angle and redraw — used by main thread animation."""
         if not self._animation_running:
             return
         self._spinner_angle = (self._spinner_angle - 8) % 360

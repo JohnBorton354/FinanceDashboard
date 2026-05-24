@@ -25,6 +25,7 @@ class StockSummaryTab:
 
     def __init__(self, notebook, data_manager, refresh_callback: Callable):
         self.initialized = False
+        self._ui_created = False
         self.notebook = notebook
         self.data_manager = data_manager
         self.refresh_callback = refresh_callback
@@ -51,24 +52,21 @@ class StockSummaryTab:
         # Reference to discovery tab (set after creation)
         self.discovery_tab = None
 
-        # Yield to event loop to keep loading screen responsive
-        try:
-            notebook.winfo_toplevel().update()
-        except Exception:
-            pass
+        # Mark as initialized - UI will be created lazily
+        self.initialized = True
+
+    def _ensure_ui_created(self):
+        """Create UI if not already created (lazy initialization)"""
+        if self._ui_created:
+            return
+
+        self._ui_created = True
 
         # Create UI
         self._create_layout()
 
-        # Yield to event loop again after UI creation
-        try:
-            notebook.winfo_toplevel().update()
-        except Exception:
-            pass
-
         # Load data in background
         self._start_analysis()
-        self.initialized = True
 
     def set_discovery_tab(self, discovery_tab):
         """Set reference to discovery tab for navigation"""
@@ -878,6 +876,7 @@ class StockSummaryTab:
     def update_display(self):
         """Refresh display - called when tab is shown"""
         self.logger.debug("Entered")
+        self._ensure_ui_created()
         # Refresh if data is stale (not loaded)
         if not self.data_loaded and not self.is_loading:
             self._start_analysis()
