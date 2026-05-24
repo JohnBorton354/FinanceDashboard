@@ -1,0 +1,20 @@
+{
+  "2026": {
+    "salary": 115000.0,
+    "other_income": 2000.0,
+    "filing_status": "Single",
+    "state": "New Hampshire",
+    "dependents": 0,
+    "retirement_contrib": 15000.0,
+    "hsa_contrib": 4000.0,
+    "ira_contrib": 0.0,
+    "other_pretax": 0.0,
+    "deduction_type": "standard",
+    "mortgage_interest": 0.0,
+    "salt": 0.0,
+    "charitable": 0.0,
+    "medical": 0.0,
+    "other_itemized": 0.0,
+    "other_credits": 0.0
+  }
+}

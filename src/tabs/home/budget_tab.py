@@ -79,6 +79,48 @@ class BudgetTab:
     def _create_content(self):
         self.logger.debug("Entered")
         """Create main content area"""
+        # Summary section at top
+        summary_frame = ttk.LabelFrame(self.frame, text="Budget Summary", padding=10)
+        summary_frame.pack(fill='x', padx=10, pady=(5, 0))
+
+        summary_grid = ttk.Frame(summary_frame)
+        summary_grid.pack(fill='x')
+
+        # Total Budget
+        ttk.Label(summary_grid, text="Total Budget:", font=get_scaled_font('Segoe UI', FontSizes.NORMAL, 'bold')).grid(
+            row=0, column=0, padx=10, pady=3, sticky='e')
+        self.total_budget_label = ttk.Label(summary_grid, text="$0.00",
+            font=get_scaled_font('Segoe UI', FontSizes.NORMAL), foreground='#4a90e2')
+        self.total_budget_label.grid(row=0, column=1, padx=5, pady=3, sticky='w')
+
+        # Total Spent
+        ttk.Label(summary_grid, text="Total Spent:", font=get_scaled_font('Segoe UI', FontSizes.NORMAL, 'bold')).grid(
+            row=0, column=2, padx=10, pady=3, sticky='e')
+        self.total_spent_label = ttk.Label(summary_grid, text="$0.00",
+            font=get_scaled_font('Segoe UI', FontSizes.NORMAL), foreground='#ff6b6b')
+        self.total_spent_label.grid(row=0, column=3, padx=5, pady=3, sticky='w')
+
+        # Remaining
+        ttk.Label(summary_grid, text="Remaining:", font=get_scaled_font('Segoe UI', FontSizes.NORMAL, 'bold')).grid(
+            row=0, column=4, padx=10, pady=3, sticky='e')
+        self.total_remaining_label = ttk.Label(summary_grid, text="$0.00",
+            font=get_scaled_font('Segoe UI', FontSizes.NORMAL), foreground='#6bcf7f')
+        self.total_remaining_label.grid(row=0, column=5, padx=5, pady=3, sticky='w')
+
+        # Period Income
+        ttk.Label(summary_grid, text="Period Income:", font=get_scaled_font('Segoe UI', FontSizes.NORMAL, 'bold')).grid(
+            row=0, column=6, padx=10, pady=3, sticky='e')
+        self.period_income_label = ttk.Label(summary_grid, text="$0.00",
+            font=get_scaled_font('Segoe UI', FontSizes.NORMAL), foreground='#87ceeb')
+        self.period_income_label.grid(row=0, column=7, padx=5, pady=3, sticky='w')
+
+        # Budget as % of Income
+        ttk.Label(summary_grid, text="Budget % of Income:", font=get_scaled_font('Segoe UI', FontSizes.NORMAL, 'bold')).grid(
+            row=0, column=8, padx=10, pady=3, sticky='e')
+        self.budget_pct_income_label = ttk.Label(summary_grid, text="0%",
+            font=get_scaled_font('Segoe UI', FontSizes.NORMAL), foreground='wheat')
+        self.budget_pct_income_label.grid(row=0, column=9, padx=5, pady=3, sticky='w')
+
         # Create paned window for table and chart
         paned = ttk.PanedWindow(self.frame, orient='vertical')
         paned.pack(fill='both', expand=True, padx=10, pady=5)
@@ -343,25 +385,31 @@ class BudgetTab:
         df_expenses = df_filtered[df_filtered['type'] == 'Expense']
         spending = df_expenses.groupby('category')['amount'].sum().to_dict()
 
-        # Calculate worst budget status
-        worst_status = 'on_track'
-        max_percentage = 0
+        # Calculate total budget and total spent
+        total_budget = sum(b['amount'] for b in effective_budgets)
+        total_spent = sum(spending.get(b['category'], 0) for b in effective_budgets)
 
+        # Check if any individual category is over budget
+        any_category_over = False
         for budget in effective_budgets:
             category = budget['category']
             budget_amount = budget['amount']
             spent = spending.get(category, 0)
 
-            if budget_amount > 0:
-                percentage = (spent / budget_amount * 100)
-                max_percentage = max(max_percentage, percentage)
+            if budget_amount > 0 and spent > budget_amount:
+                any_category_over = True
+                break
 
-                if percentage > 100:
-                    worst_status = 'over_budget'
-                elif percentage > 80 and worst_status != 'over_budget':
-                    worst_status = 'warning'
-
-        return worst_status
+        # Determine status:
+        # Red (over_budget): Total spending exceeds total budget
+        # Yellow (warning): One or more categories over, but total is within budget
+        # Green (on_track): All categories within budget
+        if total_budget > 0 and total_spent > total_budget:
+            return 'over_budget'
+        elif any_category_over:
+            return 'warning'
+        else:
+            return 'on_track'
 
     def _select_period(self, period):
         self.logger.debug("Entered")
@@ -784,6 +832,32 @@ class BudgetTab:
             budget_amounts.append(budget_amount)
             spent_amounts.append(spent)
             percentages.append(min(percentage, 150))  # Cap at 150% for display
+
+        # Calculate and update summary values
+        total_budget = sum(budget_amounts)
+        total_spent = sum(spent_amounts)
+        total_remaining = total_budget - total_spent
+
+        # Get income for the period
+        df_income = df_filtered[df_filtered['type'] == 'Income']
+        period_income = df_income['amount'].sum() if not df_income.empty else 0
+
+        # Calculate budget as percentage of income
+        budget_pct_income = (total_budget / period_income * 100) if period_income > 0 else 0
+
+        # Update summary labels
+        self.total_budget_label.configure(text=f"${total_budget:,.2f}")
+        self.total_spent_label.configure(text=f"${total_spent:,.2f}")
+        self.total_remaining_label.configure(text=f"${total_remaining:,.2f}")
+
+        # Color remaining based on positive/negative
+        if total_remaining >= 0:
+            self.total_remaining_label.configure(foreground='#6bcf7f')
+        else:
+            self.total_remaining_label.configure(foreground='#ff6b6b')
+
+        self.period_income_label.configure(text=f"${period_income:,.2f}")
+        self.budget_pct_income_label.configure(text=f"{budget_pct_income:.1f}%")
 
         # Update chart
         self._update_chart(categories, budget_amounts, spent_amounts, percentages)

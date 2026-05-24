@@ -886,8 +886,20 @@ class StockDiscoveryTab:
         # This must happen after cache singleton is initialized during app preload
         self._market_caps = get_cache().get_bulk_market_caps()
 
+        # Yield to event loop to keep loading screen responsive
+        try:
+            notebook.winfo_toplevel().update()
+        except Exception:
+            pass
+
         # Create UI
         self._create_layout()
+
+        # Yield to event loop again after UI creation
+        try:
+            notebook.winfo_toplevel().update()
+        except Exception:
+            pass
 
         # Start background preloading
         self._start_preload()
@@ -1671,16 +1683,12 @@ class StockDiscoveryTab:
         chart_frame = ttk.LabelFrame(parent, text="Price History", padding=5)
         chart_frame.pack(fill='both', expand=True)
 
-        self.fig, self.ax = plt.subplots(figsize=(8, 5), constrained_layout=True)
+        self.fig, self.ax = plt.subplots(figsize=(8, 5))
         self.fig.patch.set_facecolor("#1e1e1e")
         self.ax.set_facecolor("#1e1e1e")
 
         self.canvas = FigureCanvasTkAgg(self.fig, chart_frame)
-        chart_widget = self.canvas.get_tk_widget()
-        chart_widget.pack(fill='both', expand=True)
-
-        # Handle resize to fill container
-        chart_widget.bind('<Configure>', lambda e: self._on_chart_resize(e))
+        self.canvas.get_tk_widget().pack(fill='both', expand=True)
 
         # Initial empty state
         self._show_empty_chart("Select a stock to view price history")
@@ -2010,7 +2018,6 @@ class StockDiscoveryTab:
         self.fig.autofmt_xdate()
         self.fig.subplots_adjust(left=0.08, right=0.95, top=0.95, bottom=0.12)
         self.canvas.draw()
-        self.frame.after(100, self._fit_chart_to_container)
 
     def _on_line_chart_hover(self, event):
         """Handle mouse hover over line chart to show tooltip"""
@@ -2179,7 +2186,6 @@ class StockDiscoveryTab:
 
         self.fig.subplots_adjust(left=0.08, right=0.95, top=0.95, bottom=0.12)
         self.canvas.draw()
-        self.frame.after(100, self._fit_chart_to_container)
 
     def _on_bar_hover(self, event):
         """Handle mouse hover over daily bars to show tooltip"""
@@ -2344,27 +2350,6 @@ class StockDiscoveryTab:
         df.sort_index(inplace=True)
         return df
 
-    def _on_chart_resize(self, event):
-        """Handle chart resize to fill container"""
-        if event.width > 50 and event.height > 50:
-            self.fig.set_size_inches(
-                event.width / self.fig.dpi,
-                event.height / self.fig.dpi,
-                forward=False
-            )
-            self.canvas.draw_idle()
-
-    def _fit_chart_to_container(self):
-        """Ensure chart fills its container after drawing"""
-        try:
-            widget = self.canvas.get_tk_widget()
-            w, h = widget.winfo_width(), widget.winfo_height()
-            if w > 50 and h > 50:
-                self.fig.set_size_inches(w / self.fig.dpi, h / self.fig.dpi, forward=False)
-                self.canvas.draw_idle()
-        except Exception:
-            pass
-
     def _show_empty_chart(self, message: str):
         """Show empty state for chart"""
         # Clear all chart state
@@ -2383,7 +2368,6 @@ class StockDiscoveryTab:
         for spine in self.ax.spines.values():
             spine.set_visible(False)
         self.canvas.draw()
-        self.frame.after(100, self._fit_chart_to_container)
 
     def _plot_industry_chart(self, sector: str, sector_stocks: List[tuple]):
         """Plot industry chart showing individual stocks and sector average using cached data"""
@@ -2485,7 +2469,6 @@ class StockDiscoveryTab:
         self.fig.autofmt_xdate()
         self.fig.subplots_adjust(left=0.08, right=0.95, top=0.95, bottom=0.12)
         self.canvas.draw()
-        self.frame.after(100, self._fit_chart_to_container)
 
     def _add_to_holdings(self):
         """Add selected stock to holdings"""

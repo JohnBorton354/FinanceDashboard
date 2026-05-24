@@ -51,8 +51,20 @@ class StockSummaryTab:
         # Reference to discovery tab (set after creation)
         self.discovery_tab = None
 
+        # Yield to event loop to keep loading screen responsive
+        try:
+            notebook.winfo_toplevel().update()
+        except Exception:
+            pass
+
         # Create UI
         self._create_layout()
+
+        # Yield to event loop again after UI creation
+        try:
+            notebook.winfo_toplevel().update()
+        except Exception:
+            pass
 
         # Load data in background
         self._start_analysis()
@@ -117,35 +129,12 @@ class StockSummaryTab:
         chart_frame = ttk.LabelFrame(parent, text="Sector Performance", padding=5)
         chart_frame.pack(fill='both', expand=True)
 
-        self.sector_fig, self.sector_ax = plt.subplots(figsize=(6, 5), constrained_layout=True)
+        self.sector_fig, self.sector_ax = plt.subplots(figsize=(6, 5))
         self.sector_fig.patch.set_facecolor("#1e1e1e")
         self.sector_ax.set_facecolor("#1e1e1e")
 
         self.sector_canvas = FigureCanvasTkAgg(self.sector_fig, chart_frame)
-        sector_widget = self.sector_canvas.get_tk_widget()
-        sector_widget.pack(fill='both', expand=True)
-        sector_widget.bind('<Configure>', self._on_sector_chart_resize)
-
-    def _on_sector_chart_resize(self, event):
-        """Handle sector chart resize to fill container"""
-        if event.width > 50 and event.height > 50:
-            self.sector_fig.set_size_inches(
-                event.width / self.sector_fig.dpi,
-                event.height / self.sector_fig.dpi,
-                forward=False
-            )
-            self.sector_canvas.draw_idle()
-
-    def _fit_sector_chart_to_container(self):
-        """Ensure sector chart fills its container after drawing"""
-        try:
-            widget = self.sector_canvas.get_tk_widget()
-            w, h = widget.winfo_width(), widget.winfo_height()
-            if w > 50 and h > 50:
-                self.sector_fig.set_size_inches(w / self.sector_fig.dpi, h / self.sector_fig.dpi, forward=False)
-                self.sector_canvas.draw_idle()
-        except Exception:
-            pass
+        self.sector_canvas.get_tk_widget().pack(fill='both', expand=True)
 
     def _create_valuation_section(self, parent):
         """Create valuation analysis section"""
@@ -752,7 +741,6 @@ class StockSummaryTab:
             self.sector_ax.text(0.5, 0.5, "No data available", ha='center', va='center',
                                color='wheat', fontsize=12, transform=self.sector_ax.transAxes)
             self.sector_canvas.draw()
-            self.frame.after(100, self._fit_sector_chart_to_container)
             return
 
         # Prepare data
@@ -777,7 +765,6 @@ class StockSummaryTab:
             self.sector_ax.text(0.5, 0.5, "No sector data", ha='center', va='center',
                                color='wheat', fontsize=12, transform=self.sector_ax.transAxes)
             self.sector_canvas.draw()
-            self.frame.after(100, self._fit_sector_chart_to_container)
             return
 
         # Create horizontal bar chart
@@ -808,8 +795,6 @@ class StockSummaryTab:
                                 fontsize=11, color='wheat', fontweight='bold')
 
         self.sector_canvas.draw()
-        # Schedule a resize after layout settles
-        self.frame.after(100, self._fit_sector_chart_to_container)
 
     def _update_sector_table(self):
         """Update sector metrics table"""

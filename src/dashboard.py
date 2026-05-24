@@ -380,13 +380,6 @@ class FinanceDashboard:
         if self.stock_summary_tab and self.stock_discovery_tab:
             self.stock_summary_tab.set_discovery_tab(self.stock_discovery_tab)
 
-        # Profile section tabs
-        profile_notebook = self.section_notebooks["Profile"]
-        self.profile_tab = ProfileTab(profile_notebook, self.data_manager, self.refresh_in_background)
-        yield_to_event_loop()
-        self.categories_tab = CategoriesTab(profile_notebook, self.data_manager, self.refresh_in_background)
-        yield_to_event_loop()
-
         # Forecast section tabs
         forecast_notebook = self.section_notebooks["Forecast"]
         self.forecast_tab = ForecastTab(forecast_notebook, self.data_manager, self.refresh_in_background)
@@ -406,8 +399,16 @@ class FinanceDashboard:
         yield_to_event_loop()
         self.portfolio_data_tab = PortfolioDataTab(data_notebook, self.data_manager, self.refresh_in_background)
         yield_to_event_loop()
+
+        # Profile section tabs
+        profile_notebook = self.section_notebooks["Profile"]
+        self.profile_tab = ProfileTab(profile_notebook, self.data_manager, self.refresh_in_background)
+        yield_to_event_loop()
+        self.categories_tab = CategoriesTab(profile_notebook, self.data_manager, self.refresh_in_background)
+        yield_to_event_loop()
         self.settings_tab = SettingsTab(profile_notebook, self.data_manager, self.refresh_in_background, dashboard=self)
         yield_to_event_loop()
+
 
         # Filter out None tabs (some may be disabled by settings)
         self.allTabs = [tab for tab in [

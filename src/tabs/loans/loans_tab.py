@@ -152,14 +152,11 @@ class LoansTab:
         self.loan_history_combo.bind('<<ComboboxSelected>>', lambda _: self._update_loan_chart())
 
         # Matplotlib chart
-        self.loan_fig, self.loan_ax = plt.subplots(figsize=(10, 3), constrained_layout=True)
+        self.loan_fig, self.loan_ax = plt.subplots(figsize=(10, 3))
         self.loan_fig.patch.set_facecolor("#1e1e1e")
         self.loan_ax.set_facecolor("#1e1e1e")
         self.loan_canvas = FigureCanvasTkAgg(self.loan_fig, chart_frame)
-        loan_widget = self.loan_canvas.get_tk_widget()
-        loan_widget.configure(width=0, height=0)
-        loan_widget.pack(fill='both', expand=True)
-        loan_widget.bind('<Configure>', lambda e: self._on_chart_resize(e, self.loan_fig, self.loan_canvas))
+        self.loan_canvas.get_tk_widget().pack(fill='both', expand=True)
 
         # Tooltip for loan chart
         self.loan_tooltip = self.loan_ax.annotate(
@@ -214,25 +211,12 @@ class LoansTab:
         graph_frame = ttk.LabelFrame(frame, text="Amortization Schedule", padding=10)
         graph_frame.pack(fill='both', expand=True, padx=10, pady=5)
 
-        self.calc_fig, self.calc_ax = plt.subplots(figsize=(10, 4), constrained_layout=True)
+        self.calc_fig, self.calc_ax = plt.subplots(figsize=(10, 4))
         self.calc_fig.patch.set_facecolor("#1e1e1e")
         self.calc_ax.set_facecolor("#1e1e1e")
 
         self.calc_canvas = FigureCanvasTkAgg(self.calc_fig, graph_frame)
-        calc_widget = self.calc_canvas.get_tk_widget()
-        calc_widget.configure(width=0, height=0)
-        calc_widget.pack(fill='both', expand=True)
-        calc_widget.bind('<Configure>', lambda e: self._on_chart_resize(e, self.calc_fig, self.calc_canvas))
-
-    def _on_chart_resize(self, event, fig, canvas):
-        """Handle chart resize"""
-        if event.width > 50 and event.height > 50:
-            fig.set_size_inches(
-                event.width / fig.dpi,
-                event.height / fig.dpi,
-                forward=False
-            )
-            canvas.draw_idle()
+        self.calc_canvas.get_tk_widget().pack(fill='both', expand=True)
 
     def _calculate(self):
         """Perform loan amortization calculation"""

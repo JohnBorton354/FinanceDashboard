@@ -400,6 +400,9 @@ def main():
 
     root.protocol("WM_DELETE_WINDOW", _on_close)
 
+    # Hide the root window while loading screen is showing
+    root.withdraw()
+
     # Create launcher and start with loading screen
     launcher = AppLauncher(root)
     launcher.start()

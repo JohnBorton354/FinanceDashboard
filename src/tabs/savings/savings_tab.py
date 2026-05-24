@@ -147,14 +147,11 @@ class SavingsTab:
         self.savings_history_combo.bind('<<ComboboxSelected>>', lambda _: self._update_savings_chart())
 
         # Matplotlib chart
-        self.savings_fig, self.savings_ax = plt.subplots(figsize=(10, 3), constrained_layout=True)
+        self.savings_fig, self.savings_ax = plt.subplots(figsize=(10, 3))
         self.savings_fig.patch.set_facecolor("#1e1e1e")
         self.savings_ax.set_facecolor("#1e1e1e")
         self.savings_canvas = FigureCanvasTkAgg(self.savings_fig, chart_frame)
-        savings_widget = self.savings_canvas.get_tk_widget()
-        savings_widget.configure(width=0, height=0)
-        savings_widget.pack(fill='both', expand=True)
-        savings_widget.bind('<Configure>', lambda e: self._on_chart_resize(e, self.savings_fig, self.savings_canvas))
+        self.savings_canvas.get_tk_widget().pack(fill='both', expand=True)
 
         # Tooltip for savings chart
         self.savings_tooltip = self.savings_ax.annotate(
@@ -237,14 +234,11 @@ class SavingsTab:
         self.possession_history_combo.bind('<<ComboboxSelected>>', lambda _: self._update_possessions_chart())
 
         # Matplotlib chart
-        self.possession_fig, self.possession_ax = plt.subplots(figsize=(10, 3), constrained_layout=True)
+        self.possession_fig, self.possession_ax = plt.subplots(figsize=(10, 3))
         self.possession_fig.patch.set_facecolor("#1e1e1e")
         self.possession_ax.set_facecolor("#1e1e1e")
         self.possession_canvas = FigureCanvasTkAgg(self.possession_fig, chart_frame)
-        possession_widget = self.possession_canvas.get_tk_widget()
-        possession_widget.configure(width=0, height=0)
-        possession_widget.pack(fill='both', expand=True)
-        possession_widget.bind('<Configure>', lambda e: self._on_chart_resize(e, self.possession_fig, self.possession_canvas))
+        self.possession_canvas.get_tk_widget().pack(fill='both', expand=True)
 
     def _create_calculator_tab(self):
         """Create savings growth calculator tab"""
@@ -290,25 +284,12 @@ class SavingsTab:
         graph_frame = ttk.LabelFrame(frame, text="Growth Projection", padding=10)
         graph_frame.pack(fill='both', expand=True, padx=10, pady=5)
 
-        self.calc_fig, self.calc_ax = plt.subplots(figsize=(10, 4), constrained_layout=True)
+        self.calc_fig, self.calc_ax = plt.subplots(figsize=(10, 4))
         self.calc_fig.patch.set_facecolor("#1e1e1e")
         self.calc_ax.set_facecolor("#1e1e1e")
 
         self.calc_canvas = FigureCanvasTkAgg(self.calc_fig, graph_frame)
-        calc_widget = self.calc_canvas.get_tk_widget()
-        calc_widget.configure(width=0, height=0)
-        calc_widget.pack(fill='both', expand=True)
-        calc_widget.bind('<Configure>', lambda e: self._on_chart_resize(e, self.calc_fig, self.calc_canvas))
-
-    def _on_chart_resize(self, event, fig, canvas):
-        """Handle chart resize"""
-        if event.width > 50 and event.height > 50:
-            fig.set_size_inches(
-                event.width / fig.dpi,
-                event.height / fig.dpi,
-                forward=False
-            )
-            canvas.draw_idle()
+        self.calc_canvas.get_tk_widget().pack(fill='both', expand=True)
 
     def _calculate(self):
         """Perform savings growth calculation"""

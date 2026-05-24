@@ -169,8 +169,20 @@ class CryptoDiscoveryTab:
         self._market_caps = cache.get_bulk_market_caps()
         self._all_coins = cache.get_stale_coin_list() or []
 
+        # Yield to event loop to keep loading screen responsive
+        try:
+            notebook.winfo_toplevel().update()
+        except Exception:
+            pass
+
         # Create UI
         self._create_layout()
+
+        # Yield to event loop again after UI creation
+        try:
+            notebook.winfo_toplevel().update()
+        except Exception:
+            pass
 
         # Start background preloading
         self._start_preload()
@@ -418,38 +430,15 @@ class CryptoDiscoveryTab:
             rb.pack(side='left', padx=5)
 
         # Chart canvas
-        self.fig, self.ax = plt.subplots(figsize=(8, 5), constrained_layout=True)
+        self.fig, self.ax = plt.subplots(figsize=(8, 5))
         self.fig.patch.set_facecolor("#1e1e1e")
         self.ax.set_facecolor("#1e1e1e")
 
         self.canvas = FigureCanvasTkAgg(self.fig, chart_frame)
-        chart_widget = self.canvas.get_tk_widget()
-        chart_widget.pack(fill='both', expand=True)
-        chart_widget.bind('<Configure>', lambda e: self._on_chart_resize(e))
+        self.canvas.get_tk_widget().pack(fill='both', expand=True)
 
         # Initial empty chart
         self._clear_chart()
-
-    def _on_chart_resize(self, event):
-        """Handle chart resize to fill container"""
-        if event.width > 50 and event.height > 50:
-            self.fig.set_size_inches(
-                event.width / self.fig.dpi,
-                event.height / self.fig.dpi,
-                forward=False
-            )
-            self.canvas.draw_idle()
-
-    def _fit_chart_to_container(self):
-        """Ensure chart fills its container after drawing"""
-        try:
-            widget = self.canvas.get_tk_widget()
-            w, h = widget.winfo_width(), widget.winfo_height()
-            if w > 50 and h > 50:
-                self.fig.set_size_inches(w / self.fig.dpi, h / self.fig.dpi, forward=False)
-                self.canvas.draw_idle()
-        except Exception:
-            pass
 
     def _clear_chart(self):
         """Clear the chart display"""
@@ -463,7 +452,6 @@ class CryptoDiscoveryTab:
         for spine in self.ax.spines.values():
             spine.set_visible(False)
         self.canvas.draw()
-        self.frame.after(100, self._fit_chart_to_container)
 
     # ------------------------------------------------------------------
     # Data Loading
@@ -1001,7 +989,6 @@ class CryptoDiscoveryTab:
 
         self.fig.autofmt_xdate()
         self.canvas.draw()
-        self.frame.after(100, self._fit_chart_to_container)
 
     def _on_chart_hover(self, event):
         """Handle mouse hover over chart to show tooltip"""

@@ -4,9 +4,20 @@ Provides an animated loading screen with spinning wheel for application startup.
 Uses a Toplevel overlay that stays on top of the main window.
 """
 
+import os
+import sys
 import tkinter as tk
 from tkinter import ttk
 from typing import Callable, Optional
+
+
+def _get_resource_path(filename):
+    """Get absolute path to resource, works for dev and PyInstaller"""
+    if getattr(sys, 'frozen', False):
+        base_path = sys._MEIPASS
+    else:
+        base_path = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(base_path, filename)
 
 
 class LoadingScreen:
@@ -36,26 +47,36 @@ class LoadingScreen:
         self._animate_spinner()
 
     def _create_screen(self):
-        """Create the loading screen UI as a Toplevel overlay"""
-        # Create Toplevel that covers the main window
+        """Create the loading screen UI as a standalone window"""
+        # Create Toplevel as standalone window (root is hidden during loading)
         self.frame = tk.Toplevel(self.root)
         self.frame.title("Finance Dashboard")
         self.frame.configure(bg='#1a1a2e')
         self.frame.overrideredirect(False)  # Keep window decorations
         self.frame.resizable(True, True)
 
-        # Match the main window's geometry
-        self.root.update_idletasks()
-        width = self.root.winfo_width() or 1280
-        height = self.root.winfo_height() or 960
-        x = self.root.winfo_x()
-        y = self.root.winfo_y()
+        # Center on screen with same dimensions as main dashboard
+        width = 1280
+        height = 960
+        screen_width = self.frame.winfo_screenwidth()
+        screen_height = self.frame.winfo_screenheight()
+        x = (screen_width - width) // 2
+        y = (screen_height - height) // 2
         self.frame.geometry(f"{width}x{height}+{x}+{y}")
 
-        # Keep loading screen on top and focused
-        self.frame.transient(self.root)
-        self.frame.grab_set()
+        # Store geometry for syncing with root window later
+        self._window_geometry = f"{width}x{height}+{x}+{y}"
+
+        # Keep loading screen focused
         self.frame.focus_force()
+
+        # Set window icon to match the main app
+        try:
+            icon_path = _get_resource_path("dashImage.ico")
+            if os.path.exists(icon_path):
+                self.frame.iconbitmap(default=icon_path)
+        except Exception:
+            pass
 
         # Periodically lift the window to stay on top during dashboard building
         self._lift_timer_active = True
@@ -359,9 +380,18 @@ class LoadingScreen:
         self._animation_running = False
         self._lift_timer_active = False
 
-        # Release grab so main window can receive events
+        # Get current loading screen geometry to sync with root window
         try:
-            self.frame.grab_release()
+            current_geometry = self.frame.geometry()
+        except Exception:
+            current_geometry = self._window_geometry
+
+        # Show the root window with the same geometry as loading screen
+        try:
+            self.root.geometry(current_geometry)
+            self.root.deiconify()
+            self.root.lift()
+            self.root.focus_force()
         except Exception:
             pass
 
@@ -378,8 +408,12 @@ class LoadingScreen:
         self._animation_running = False
         self._lift_timer_active = False
         try:
+            # Show root window if it was hidden
+            self.root.deiconify()
+        except Exception:
+            pass
+        try:
             if self.frame and self.frame.winfo_exists():
-                self.frame.grab_release()
                 self.frame.destroy()
         except Exception:
             pass

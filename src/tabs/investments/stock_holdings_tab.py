@@ -131,67 +131,21 @@ class StockHoldingsTab:
         pie_frame = ttk.LabelFrame(paned, text="Portfolio Allocation", padding=5)
         paned.add(pie_frame, weight=2)
 
-        self.pie_fig, self.pie_ax = plt.subplots(figsize=(4, 4), constrained_layout=True)
+        self.pie_fig, self.pie_ax = plt.subplots(figsize=(4, 4))
         self.pie_fig.patch.set_facecolor("#1e1e1e")
         self.pie_ax.set_facecolor("#1e1e1e")
         self.pie_canvas = FigureCanvasTkAgg(self.pie_fig, pie_frame)
-        pie_widget = self.pie_canvas.get_tk_widget()
-        pie_widget.pack(fill='both', expand=True)
-        pie_widget.bind('<Configure>', lambda e: self._on_pie_chart_resize(e))
+        self.pie_canvas.get_tk_widget().pack(fill='both', expand=True)
 
         # Right - Portfolio trend chart
         trend_frame = ttk.LabelFrame(paned, text="Portfolio Value Trend", padding=5)
         paned.add(trend_frame, weight=3)
 
-        self.trend_fig, self.trend_ax = plt.subplots(figsize=(8, 4), constrained_layout=True)
+        self.trend_fig, self.trend_ax = plt.subplots(figsize=(8, 4))
         self.trend_fig.patch.set_facecolor("#1e1e1e")
         self.trend_ax.set_facecolor("#1e1e1e")
         self.trend_canvas = FigureCanvasTkAgg(self.trend_fig, trend_frame)
-        trend_widget = self.trend_canvas.get_tk_widget()
-        trend_widget.pack(fill='both', expand=True)
-        trend_widget.bind('<Configure>', lambda e: self._on_trend_chart_resize(e))
-
-    def _on_pie_chart_resize(self, event):
-        """Handle pie chart resize to fill container"""
-        if event.width > 50 and event.height > 50:
-            self.pie_fig.set_size_inches(
-                event.width / self.pie_fig.dpi,
-                event.height / self.pie_fig.dpi,
-                forward=False
-            )
-            self.pie_canvas.draw_idle()
-
-    def _on_trend_chart_resize(self, event):
-        """Handle trend chart resize to fill container"""
-        if event.width > 50 and event.height > 50:
-            self.trend_fig.set_size_inches(
-                event.width / self.trend_fig.dpi,
-                event.height / self.trend_fig.dpi,
-                forward=False
-            )
-            self.trend_canvas.draw_idle()
-
-    def _fit_pie_chart_to_container(self):
-        """Ensure pie chart fills its container after drawing"""
-        try:
-            widget = self.pie_canvas.get_tk_widget()
-            w, h = widget.winfo_width(), widget.winfo_height()
-            if w > 50 and h > 50:
-                self.pie_fig.set_size_inches(w / self.pie_fig.dpi, h / self.pie_fig.dpi, forward=False)
-                self.pie_canvas.draw_idle()
-        except Exception:
-            pass
-
-    def _fit_trend_chart_to_container(self):
-        """Ensure trend chart fills its container after drawing"""
-        try:
-            widget = self.trend_canvas.get_tk_widget()
-            w, h = widget.winfo_width(), widget.winfo_height()
-            if w > 50 and h > 50:
-                self.trend_fig.set_size_inches(w / self.trend_fig.dpi, h / self.trend_fig.dpi, forward=False)
-                self.trend_canvas.draw_idle()
-        except Exception:
-            pass
+        self.trend_canvas.get_tk_widget().pack(fill='both', expand=True)
 
     def _on_portfolio_selected(self, event=None):
         """Handle portfolio selection change"""
@@ -433,7 +387,6 @@ class StockHoldingsTab:
             self.pie_ax.text(0.5, 0.5, "No holdings", ha='center', va='center',
                             color='wheat', fontsize=12, transform=self.pie_ax.transAxes)
             self.pie_canvas.draw()
-            self.frame.after(100, self._fit_pie_chart_to_container)
             return
 
         # Calculate values
@@ -453,7 +406,6 @@ class StockHoldingsTab:
             self.pie_ax.text(0.5, 0.5, "No value data", ha='center', va='center',
                             color='wheat', fontsize=12, transform=self.pie_ax.transAxes)
             self.pie_canvas.draw()
-            self.frame.after(100, self._fit_pie_chart_to_container)
             return
 
         # Create pie chart — legend instead of outer labels to prevent clipping
@@ -471,7 +423,6 @@ class StockHoldingsTab:
                            fontsize=7, framealpha=0.2,
                            labelcolor='wheat', handlelength=1)
         self.pie_canvas.draw()
-        self.frame.after(100, self._fit_pie_chart_to_container)
 
     def _find_value_at_date(self, stock_values: pd.Series, target_date_str: str):
         """Return the stock value (Close * shares) at the nearest available date"""
@@ -502,7 +453,6 @@ class StockHoldingsTab:
             self.trend_ax.text(0.5, 0.5, "No holdings", ha='center', va='center',
                               color='wheat', fontsize=12, transform=self.trend_ax.transAxes)
             self.trend_canvas.draw()
-            self.frame.after(100, self._fit_trend_chart_to_container)
             return
 
         # Determine history period to cover all purchase dates
@@ -531,7 +481,6 @@ class StockHoldingsTab:
             self.trend_ax.text(0.5, 0.5, "No historical data", ha='center', va='center',
                               color='wheat', fontsize=12, transform=self.trend_ax.transAxes)
             self.trend_canvas.draw()
-            self.frame.after(100, self._fit_trend_chart_to_container)
             return
 
         # Build portfolio total value series
@@ -641,7 +590,6 @@ class StockHoldingsTab:
 
         self.trend_fig.autofmt_xdate()
         self.trend_canvas.draw()
-        self.frame.after(100, self._fit_trend_chart_to_container)
 
     def update_display(self):
         """Refresh all displays. Renders cached data immediately, then fetches live data."""
