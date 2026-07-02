@@ -13,8 +13,9 @@ import threading
 from datetime import datetime, timedelta
 from typing import Callable
 from Logger import Logger
-from stock_cache import rate_limited_ticker, get_cache
+from stock_cache import rate_limited_ticker, get_cache, is_api_queries_disabled
 from scaling import FontSizes, get_scaled_font
+import ttkbootstrap as tb
 
 
 class StockHoldingsTab:
@@ -61,6 +62,13 @@ class StockHoldingsTab:
         # Create UI
         self._create_layout()
 
+    def _yield_to_event_loop(self):
+        """Yield to the event loop to keep loading screen responsive"""
+        try:
+            self.frame.winfo_toplevel().update()
+        except Exception:
+            pass
+
     def _create_layout(self):
         """Create the tab layout"""
         # Main container
@@ -69,16 +77,18 @@ class StockHoldingsTab:
 
         # Top section - Portfolio summary
         self._create_summary_section(main_frame)
+        self._yield_to_event_loop()
 
         # Middle section - Charts
         self._create_charts_section(main_frame)
+        self._yield_to_event_loop()
 
     def _create_summary_section(self, parent):
         """Create portfolio summary cards"""
         summary_frame = ttk.Frame(parent)
         summary_frame.pack(fill='x', pady=(0, 10))
 
-        # Portfolio selector row
+        # Portfolio selector row with refresh button
         portfolio_select_frame = ttk.Frame(summary_frame)
         portfolio_select_frame.pack(fill='x', pady=(0, 10))
 
@@ -87,6 +97,24 @@ class StockHoldingsTab:
                                             state='readonly', width=25)
         self.portfolio_combo.pack(side='left', padx=(0, 10))
         self.portfolio_combo.bind('<<ComboboxSelected>>', self._on_portfolio_selected)
+
+        # Refresh button and last update label on the right
+        refresh_frame = ttk.Frame(portfolio_select_frame)
+        refresh_frame.pack(side='right')
+
+        self._last_refresh_label = ttk.Label(
+            refresh_frame, text="Last refresh: Never",
+            font=get_scaled_font('Segoe UI', FontSizes.SMALL),
+            foreground='#888888'
+        )
+        self._last_refresh_label.pack(side='left', padx=(0, 10))
+
+        self._refresh_btn = tb.Button(
+            refresh_frame, text="Refresh Data",
+            command=self._on_refresh_clicked,
+            bootstyle="info-outline"
+        )
+        self._refresh_btn.pack(side='left')
 
         # Summary cards
         cards_frame = ttk.Frame(summary_frame)
@@ -345,6 +373,13 @@ class StockHoldingsTab:
         self._update_trend_chart(holdings_df)
         self._hide_progress()
 
+        # Save last refresh timestamp and update label
+        self.data_manager.save_user_profile({'stock_holdings_last_refresh': datetime.now().isoformat()})
+        self._update_last_refresh_label()
+
+        # Re-enable refresh button
+        self._refresh_btn.config(state='normal')
+
     def _update_summary(self, holdings_df):
         """Update portfolio summary cards"""
         total_value = 0
@@ -598,8 +633,47 @@ class StockHoldingsTab:
         self.trend_fig.autofmt_xdate()
         self.trend_canvas.draw()
 
+    def _on_refresh_clicked(self):
+        """Handle refresh button click - fetch live data from API"""
+        if is_api_queries_disabled():
+            self.logger.info("API queries disabled (offline mode)")
+            return
+
+        self._refresh_btn.config(state='disabled')
+        holdings_df = self._get_holdings_df()
+        symbols = holdings_df['symbol'].unique().tolist() if not holdings_df.empty else []
+
+        if not symbols:
+            self._refresh_btn.config(state='normal')
+            return
+
+        # Invalidate any in-flight background fetch
+        self._fetch_gen += 1
+        my_gen = self._fetch_gen
+
+        # Kick off background fetch for live data
+        self._show_progress(0, len(symbols) * 2, f"Fetching live data (0/{len(symbols) * 2})...")
+        threading.Thread(
+            target=self._fetch_live_data_bg,
+            args=(holdings_df, symbols, my_gen),
+            daemon=True
+        ).start()
+
+    def _update_last_refresh_label(self):
+        """Update the last refresh label with timestamp from profile"""
+        last_refresh = self.data_manager.get_profile_value('stock_holdings_last_refresh')
+        if last_refresh:
+            try:
+                dt = datetime.fromisoformat(last_refresh)
+                formatted = dt.strftime('%Y-%m-%d %H:%M')
+                self._last_refresh_label.config(text=f"Last refresh: {formatted}")
+            except Exception:
+                self._last_refresh_label.config(text="Last refresh: Unknown")
+        else:
+            self._last_refresh_label.config(text="Last refresh: Never")
+
     def update_display(self):
-        """Refresh all displays. Renders cached data immediately, then fetches live data."""
+        """Refresh all displays using cached data only. Use Refresh button to fetch live data."""
         self.logger.debug("Entered")
         self._ensure_ui_created()
 
@@ -608,6 +682,7 @@ class StockHoldingsTab:
         my_gen = self._fetch_gen
 
         self._update_portfolio_combo()
+        self._update_last_refresh_label()
         holdings_df = self._get_holdings_df()
         symbols = holdings_df['symbol'].unique().tolist() if not holdings_df.empty else []
 
@@ -620,22 +695,11 @@ class StockHoldingsTab:
                 self.logger.info(f"History period changed: {self.history_period} → {new_period}, clearing history cache")
                 self.history_cache.clear()
                 self.history_period = new_period
-            # Pre-populate memory caches from disk (fast, no API calls)
+            # Pre-populate memory caches from database (fast, no API calls)
             self._prefetch_from_disk(symbols)
 
         # Render immediately with whatever is already cached
         self._update_summary(holdings_df)
         self._update_pie_chart(holdings_df)
         self._update_trend_chart(holdings_df)
-
-        if not symbols:
-            self._hide_progress()
-            return
-
-        # Kick off background fetch for live data
-        self._show_progress(0, len(symbols) * 2, f"Fetching live data (0/{len(symbols) * 2})...")
-        threading.Thread(
-            target=self._fetch_live_data_bg,
-            args=(holdings_df, symbols, my_gen),
-            daemon=True
-        ).start()
+        self._hide_progress()

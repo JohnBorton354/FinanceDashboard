@@ -49,6 +49,13 @@ class PortfolioDataTab:
         self._ui_created = True
         self._create_layout()
 
+    def _yield_to_event_loop(self):
+        """Yield to the event loop to keep loading screen responsive"""
+        try:
+            self.frame.winfo_toplevel().update()
+        except Exception:
+            pass
+
     def _create_layout(self):
         """Create the main layout"""
         main_frame = ttk.Frame(self.frame, padding=10)
@@ -62,11 +69,13 @@ class PortfolioDataTab:
         export_frame = ttk.Frame(self.notebook, padding=10)
         self.notebook.add(export_frame, text="Export")
         self._create_export_section(export_frame)
+        self._yield_to_event_loop()
 
         # Import tab
         import_frame = ttk.Frame(self.notebook, padding=10)
         self.notebook.add(import_frame, text="Import")
         self._create_import_section(import_frame)
+        self._yield_to_event_loop()
 
     def _create_export_section(self, parent):
         """Create the export section"""

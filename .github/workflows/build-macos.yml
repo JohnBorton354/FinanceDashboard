@@ -62,4 +62,4 @@ jobs:
           path: |
             dist/FinanceDashboard.app
             dist/FinanceDashboard.dmg
-          retention-days: 30
+          retention-days: 14

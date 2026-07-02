@@ -132,14 +132,14 @@ jobs:
         with:
           name: FinanceDashboard-Windows-Portable
           path: dist/FinanceDashboard.exe
-          retention-days: 30
+          retention-days: 14
 
       - name: Upload Windows Installer
         uses: actions/upload-artifact@v4
         with:
           name: FinanceDashboard-Windows-Installer
           path: dist/FinanceDashboard-Setup.exe
-          retention-days: 30
+          retention-days: 14
 
       - name: Upload to Release
         if: startsWith(github.ref, 'refs/tags/')

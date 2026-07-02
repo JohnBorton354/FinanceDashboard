@@ -56,34 +56,6 @@ def get_logs_path(filename: str) -> str:
     return os.path.join(logs_folder, filename)
 
 
-def get_cache_path() -> str:
-    """Get path for stock cache in the StockCache subfolder.
-
-    Creates the StockCache folder if it doesn't exist.
-    """
-    base_path = get_app_base_path()
-    cache_folder = os.path.join(base_path, "StockCache")
-
-    # Create StockCache folder if it doesn't exist
-    if not os.path.exists(cache_folder):
-        os.makedirs(cache_folder)
-
-    return cache_folder
-
-
-def get_crypto_cache_path() -> str:
-    """Get path for crypto cache in the CryptoCache subfolder.
-
-    Creates the CryptoCache folder if it doesn't exist.
-    """
-    base_path = get_app_base_path()
-    cache_folder = os.path.join(base_path, "CryptoCache")
-
-    # Create CryptoCache folder if it doesn't exist
-    if not os.path.exists(cache_folder):
-        os.makedirs(cache_folder)
-
-    return cache_folder
 
 from tabs import (
     InputTab, ImportTab, PortfolioDataTab, SettingsTab,
@@ -92,8 +64,8 @@ from tabs import (
     StockManagementTab, StockSummaryTab, CryptoDiscoveryTab,
     SavingsTab, LoansTab
 )
-from stock_cache import StockCache, set_api_queries_disabled
-from crypto_cache import CryptoCache, set_crypto_api_disabled
+from stock_cache import set_api_queries_disabled
+from crypto_cache import set_crypto_api_disabled
 from tutorial import run_tutorial_if_needed, show_tutorial
 from scaling import (ScalingManager, FontSizes, Dimensions,
                      get_scaled_font, get_scaled_dimension, configure_widget_scaling)
@@ -124,12 +96,6 @@ class FinanceDashboard:
         # Bind fullscreen keys
         self.root.bind('<F11>', self._toggle_fullscreen)
         self.root.bind('<Escape>', self._exit_fullscreen)
-
-        # Initialize stock cache directory (may already be done by launcher)
-        StockCache.set_cache_dir(get_cache_path())
-
-        # Initialize crypto cache directory
-        CryptoCache.set_cache_dir(get_crypto_cache_path())
 
         # Set seaborn style
         sns.set_style("darkgrid")
@@ -419,6 +385,37 @@ class FinanceDashboard:
             self.profile_tab, self.categories_tab, self.forecast_tab, self.taxes_tab,
             self.input_tab, self.import_tab, self.portfolio_data_tab, self.settings_tab
         ] if tab is not None]
+
+        # Bind tab change events to trigger lazy initialization for investment tabs
+        investments_notebook = self.section_notebooks["Investments"]
+        investments_notebook.bind("<<NotebookTabChanged>>", self._on_investment_tab_changed)
+
+    def _on_investment_tab_changed(self, event):
+        """Handle investment tab selection to trigger lazy initialization"""
+        try:
+            notebook = event.widget
+            selected_tab = notebook.select()
+            if not selected_tab:
+                return
+
+            # Map frame to tab object and call update_display
+            tab_mapping = {
+                getattr(self.stock_summary_tab, 'frame', None): self.stock_summary_tab,
+                getattr(self.stock_discovery_tab, 'frame', None): self.stock_discovery_tab,
+                getattr(self.crypto_discovery_tab, 'frame', None): self.crypto_discovery_tab,
+                getattr(self.stock_holdings_tab, 'frame', None): self.stock_holdings_tab,
+                getattr(self.stock_management_tab, 'frame', None): self.stock_management_tab,
+                getattr(self.portfolio_data_tab, 'frame', None): self.portfolio_data_tab,
+            }
+
+            # Get the tab object for the selected frame
+            for frame, tab in tab_mapping.items():
+                if frame and tab and str(frame) == selected_tab:
+                    if hasattr(tab, 'update_display'):
+                        tab.update_display()
+                    break
+        except Exception as e:
+            self.logger.debug(f"Tab change handler error: {e}")
 
     def _select_section(self, section: str):
         """Switch to a different section"""
@@ -754,33 +751,3 @@ class FinanceDashboard:
         # Clear cache_only flag after refresh completes
         self._cache_only_mode = False
 
-    def trigger_background_stock_update(self):
-        """Trigger background updates for stock data after initial load.
-
-        This is called after the loading screen completes to fetch fresh
-        stock data from the API in the background.
-        """
-        self.logger.info("Triggering background stock data updates")
-
-        def do_update():
-            try:
-                self._safe_stock_update()
-            except Exception as e:
-                self.logger.error(f"Error in background stock update: {e}")
-
-        # Schedule update on main thread after a short delay
-        self.root.after(500, do_update)
-
-    def _safe_stock_update(self):
-        """Safely update stock tabs on the main thread"""
-        try:
-            self.logger.info("Refreshing stock tabs with fresh data...")
-            # Refresh stock tabs with fresh data (not cache-only)
-            self._cache_only_mode = False
-            if hasattr(self, 'stock_discovery_tab'):
-                self.stock_discovery_tab.update_display()
-            if hasattr(self, 'stock_holdings_tab'):
-                self.stock_holdings_tab.update_display()
-            self.logger.info("Stock tabs refreshed")
-        except Exception as e:
-            self.logger.error(f"Error in safe stock update: {e}")

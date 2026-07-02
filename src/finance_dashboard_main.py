@@ -105,28 +105,8 @@ class AppLauncher:
             self._load_transactions()
             time.sleep(0.5)
 
-            # Step 4: Initialize stock cache directory
-            self._update_progress(40, "Initializing stock cache...")
-            self._load_stock_cache()
-            time.sleep(0.5)
-
-            # Step 5: Load stock data from cache (no API calls)
-            self._update_progress(50, "Loading stock data from cache...")
-            self._preload_cached_stocks()
-            time.sleep(0.5)
-
-            # Step 6: Initialize crypto cache directory
-            self._update_progress(55, "Initializing crypto cache...")
-            self._load_crypto_cache()
-            time.sleep(0.5)
-
-            # Step 7: Load crypto data from cache (no API calls)
-            self._update_progress(60, "Loading crypto data from cache...")
-            self._preload_cached_crypto()
-            time.sleep(0.5)
-
-            # Step 8: Pre-load assets and budgets
-            self._update_progress(80, "Loading assets...")
+            # Step 4: Pre-load assets and budgets
+            self._update_progress(60, "Loading assets...")
             self._load_assets_budgets()
             time.sleep(0.5)
 
@@ -147,7 +127,7 @@ class AppLauncher:
             dashboard_ready.wait(timeout=60)
             time.sleep(0.3)
 
-            # Step 10: Refresh all tabs to render charts while loading screen is visible
+            # Step 10: Refresh all tabs while loading screen is visible
             self._update_progress(95, "Preparing charts...")
             refresh_ready = threading.Event()
 
@@ -228,81 +208,6 @@ class AppLauncher:
             _ = self.data_manager.get_transactions_df()
             logger.info("Transactions loaded to memory")
 
-    def _load_stock_cache(self):
-        """Initialize stock cache (from disk only, no API calls)"""
-        from stock_cache import StockCache, get_cache
-        from dashboard import get_cache_path
-        StockCache.set_cache_dir(get_cache_path())
-        cache = get_cache()
-        stats = cache.get_cache_stats()
-        logger.info(f"Stock cache initialized: {stats}")
-
-    def _preload_cached_stocks(self):
-        """Pre-load stock data from cache into memory (no API calls)"""
-        from stock_cache import get_cache
-        from tabs import load_stock_data
-        cache = get_cache()
-
-        # Load stock list data (S&P 500, Nasdaq 100, etc.) - this may fetch from web if not cached
-        try:
-            stock_data = load_stock_data()
-            logger.info(f"Loaded {len(stock_data)} stocks into memory")
-        except Exception as e:
-            logger.warning(f"Could not load stock data: {e}")
-
-        # Load cached stock lists from disk cache
-        sp500 = cache.get_stale_stock_list('sp500')
-        nasdaq100 = cache.get_stale_stock_list('nasdaq100')
-        logger.info(f"Loaded stock lists from cache: S&P500={len(sp500) if sp500 else 0}, Nasdaq100={len(nasdaq100) if nasdaq100 else 0}")
-
-        # Load cached market caps (for sorting/display)
-        market_caps = cache.get_bulk_market_caps()
-        logger.info(f"Loaded {len(market_caps)} market caps from cache")
-
-        # Load cached fundamentals
-        fundamentals = cache.get_bulk_fundamentals()
-        logger.info(f"Loaded {len(fundamentals)} stock fundamentals from cache")
-
-        # Load cached price history for user's holdings
-        if self.data_manager:
-            investments_df = self.data_manager.get_investments_df()
-            if investments_df is not None and not investments_df.empty and 'symbol' in investments_df.columns:
-                symbols = investments_df['symbol'].unique().tolist()
-                price_history = cache.get_bulk_price_history(symbols)
-                logger.info(f"Loaded price history for {len(price_history)}/{len(symbols)} holdings from cache")
-
-    def _load_crypto_cache(self):
-        """Initialize crypto cache (from disk only, no API calls)"""
-        from crypto_cache import CryptoCache, get_cache
-        from dashboard import get_crypto_cache_path
-        CryptoCache.set_cache_dir(get_crypto_cache_path())
-        cache = get_cache()
-        stats = cache.get_cache_stats()
-        logger.info(f"Crypto cache initialized: {stats}")
-
-    def _preload_cached_crypto(self):
-        """Pre-load crypto data from cache into memory (no API calls)"""
-        from crypto_cache import get_cache
-        cache = get_cache()
-
-        # Load cached coin list
-        coins = cache.get_stale_coin_list()
-        logger.info(f"Loaded crypto coin list from cache: {len(coins) if coins else 0} coins")
-
-        # Load cached market caps
-        market_caps = cache.get_bulk_market_caps()
-        logger.info(f"Loaded {len(market_caps)} crypto market caps from cache")
-
-        # Load cached price history for user's crypto holdings
-        if self.data_manager:
-            try:
-                crypto_df = self.data_manager.get_crypto_holdings_df()
-                if crypto_df is not None and not crypto_df.empty and 'coin_id' in crypto_df.columns:
-                    coin_ids = crypto_df['coin_id'].unique().tolist()
-                    price_history = cache.get_bulk_price_history(coin_ids)
-                    logger.info(f"Loaded price history for {len(price_history)}/{len(coin_ids)} crypto holdings from cache")
-            except Exception as e:
-                logger.debug(f"No crypto holdings to preload: {e}")
 
     def _load_assets_budgets(self):
         """Pre-load assets and budget data"""
@@ -347,16 +252,6 @@ class AppLauncher:
         # Focus the window
         self.root.focus_force()
 
-        # Charts are already rendered during loading, just start background updates
-        if self.dashboard:
-            self.root.after(100, self._start_background_updates)
-
-    def _start_background_updates(self):
-        """Start background updates for stock data"""
-        logger.info("Starting background stock data updates...")
-        if self.dashboard and hasattr(self.dashboard, 'trigger_background_stock_update'):
-            self.dashboard.trigger_background_stock_update()
-
 
 def main():
     """Main function to start the finance dashboard application"""
@@ -400,10 +295,6 @@ def main():
 
     def _on_close():
         import time, os
-        from stock_cache import signal_shutdown as stock_shutdown
-        from crypto_cache import signal_shutdown as crypto_shutdown
-        stock_shutdown()
-        crypto_shutdown()
         root.quit()
         # Force-exit after 3 s in case non-daemon threads are still running
         threading.Thread(

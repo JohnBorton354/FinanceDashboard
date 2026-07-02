@@ -18,7 +18,7 @@ import requests
 
 from Logger import Logger
 from utils import show_info, show_warning, show_error
-from stock_cache import get_cache, rate_limited_ticker, rate_limited_download, get_rate_limiter, calculate_period_change
+from stock_cache import get_cache, rate_limited_ticker, rate_limited_download, get_rate_limiter, calculate_period_change, is_api_queries_disabled
 from scaling import FontSizes, get_scaled_font, scaled_dialog_size
 # SettingsTab imported late in _start_preload to avoid circular import
 
@@ -869,6 +869,9 @@ class StockDiscoveryTab:
         # Period for chart
         self.period_var = tk.StringVar(value="3mo")
 
+        # Zoom level for chart (0-100, where 100 = full range, lower = zoomed in to recent data)
+        self.zoom_var = tk.IntVar(value=100)
+
         # Chart view mode: 'line' or 'bars'
         self.chart_view_var = tk.StringVar(value="line")
         self._bars_data = None
@@ -899,8 +902,15 @@ class StockDiscoveryTab:
         # Create UI
         self._create_layout()
 
-        # Start background preloading
-        self._start_preload()
+        # Mark preload as complete (no auto-preloading)
+        self.preload_complete = True
+
+    def _yield_to_event_loop(self):
+        """Yield to the event loop to keep loading screen responsive"""
+        try:
+            self.frame.winfo_toplevel().update()
+        except Exception:
+            pass
 
     def _create_layout(self):
         """Create the tab layout"""
@@ -915,20 +925,48 @@ class StockDiscoveryTab:
 
         # Loading indicator at top
         self._create_loading_indicator(left_panel)
+        self._yield_to_event_loop()
 
         self._create_search_section(left_panel)
+        self._yield_to_event_loop()
+
         self._create_filter_section(left_panel)
+        self._yield_to_event_loop()
+
         self._create_stock_list(left_panel)
+        self._yield_to_event_loop()
 
         # Right panel - Stock details and chart
         right_panel = ttk.Frame(main_frame)
         right_panel.pack(side='left', fill='both', expand=True)
 
         self._create_details_section(right_panel)
+        self._yield_to_event_loop()
+
         self._create_chart_section(right_panel)
+        self._yield_to_event_loop()
 
     def _create_loading_indicator(self, parent):
-        """Create loading indicator"""
+        """Create loading indicator with refresh button"""
+        # Refresh controls row
+        refresh_frame = ttk.Frame(parent)
+        refresh_frame.pack(fill='x', pady=(0, 5))
+
+        self._last_refresh_label = ttk.Label(
+            refresh_frame, text="Last refresh: Never",
+            font=get_scaled_font('Segoe UI', FontSizes.SMALL),
+            foreground='#888888'
+        )
+        self._last_refresh_label.pack(side='left')
+
+        self._refresh_btn = tb.Button(
+            refresh_frame, text="Refresh Data",
+            command=self._on_refresh_clicked,
+            bootstyle="info-outline"
+        )
+        self._refresh_btn.pack(side='right')
+
+        # Loading indicator
         self.loading_frame = ttk.Frame(parent)
         self.loading_frame.pack(fill='x', pady=(0, 5))
 
@@ -938,7 +976,7 @@ class StockDiscoveryTab:
         self.progress_bar = ttk.Progressbar(self.loading_frame, mode='determinate', length=200)
         self.progress_bar.pack(side='left', padx=(10, 0), fill='x', expand=True)
 
-        # Hide initially
+        # Hide loading indicator initially
         self.loading_frame.pack_forget()
 
     def _create_search_section(self, parent):
@@ -961,37 +999,18 @@ class StockDiscoveryTab:
         search_entry.bind('<Return>', lambda e: self._search_stock())
 
     def _create_filter_section(self, parent):
-        """Create filter dropdowns for sector, type, and period"""
-        filter_frame = ttk.LabelFrame(parent, text="Filters", padding=5)
+        """Create filter with period buttons for list performance display"""
+        filter_frame = ttk.LabelFrame(parent, text="Performance Period", padding=5)
         filter_frame.pack(fill='x', pady=(0, 5))
 
-        # Type filter (Stocks/ETFs/S&P 500)
-        type_frame = ttk.Frame(filter_frame)
-        type_frame.pack(fill='x', pady=2)
-
-        ttk.Label(type_frame, text="Type:").pack(side='left', padx=(0, 5))
-        type_combo = ttk.Combobox(type_frame, textvariable=self.type_var,
-                                  values=ASSET_TYPES, state='readonly', width=15)
-        type_combo.pack(side='left', fill='x', expand=True)
-        type_combo.bind('<<ComboboxSelected>>', lambda e: self._apply_filters())
-
-        # Sector filter
-        sector_frame = ttk.Frame(filter_frame)
-        sector_frame.pack(fill='x', pady=2)
-
-        ttk.Label(sector_frame, text="Sector:").pack(side='left', padx=(0, 5))
-        self.sector_combo = ttk.Combobox(sector_frame, textvariable=self.sector_var,
-                                    values=SECTORS, state='readonly', width=15)
-        self.sector_combo.pack(side='left', fill='x', expand=True)
-        self.sector_combo.bind('<<ComboboxSelected>>', lambda e: self._apply_filters())
-
-        # Period filter for performance change display
+        # Period filter for performance change display in the list
         period_frame = ttk.Frame(filter_frame)
         period_frame.pack(fill='x', pady=2)
 
-        ttk.Label(period_frame, text="Period:").pack(side='left', padx=(0, 5))
         self.list_period_var = tk.StringVar(value="1mo")
-        for label, value in [("2D", "2d"), ("1W", "5d"), ("1M", "1mo"), ("3M", "3mo"), ("6M", "6mo"), ("1Y", "1y")]:
+        periods = [("2D", "2d"), ("1W", "5d"), ("1M", "1mo"), ("3M", "3mo"),
+                   ("6M", "6mo"), ("1Y", "1y"), ("2Y", "2y"), ("5Y", "5y")]
+        for label, value in periods:
             rb = ttk.Radiobutton(period_frame, text=label, variable=self.list_period_var,
                                  value=value, command=self._on_list_period_change)
             rb.pack(side='left', padx=2)
@@ -1003,11 +1022,6 @@ class StockDiscoveryTab:
         # Reset button
         tb.Button(btn_row, text="Reset", command=self._reset_filters,
                   bootstyle="secondary-outline", width=8).pack(side='left', padx=2)
-
-        # Industry chart button
-        self.industry_btn = tb.Button(btn_row, text="Industry Chart", command=self._show_industry_chart,
-                  bootstyle="info-outline", width=14)
-        self.industry_btn.pack(side='left', padx=2)
 
     def _create_stock_list(self, parent):
         """Create list of stocks"""
@@ -1189,17 +1203,22 @@ class StockDiscoveryTab:
         self._populate_stock_list()
 
     def _on_list_period_change(self):
-        """Handle period filter change - refresh change column for all stocks"""
+        """Handle period filter change - refresh change column and chart"""
         self.logger.debug(f"List period changed to {self.list_period_var.get()}")
-        # Simply refresh the stock list with the new period - data is already in memory
+        # Refresh the stock list with the new period - data is already in memory
         self._refresh_stock_list_change()
+        # Also update the chart if a stock is selected
+        if self.selected_symbol and not self.industry_view_mode:
+            self._update_chart()
 
     def _reset_filters(self):
-        """Reset all filters to default"""
-        self.type_var.set('All')
-        self.sector_var.set('All')
+        """Reset filters to default"""
+        self.search_var.set('')
         if hasattr(self, 'list_period_var'):
             self.list_period_var.set('1mo')
+        if hasattr(self, 'zoom_var'):
+            self.zoom_var.set(100)
+            self.zoom_label.config(text="100%")
         self._populate_stock_list()
 
     def _get_cached_performance(self, symbol: str, period: str) -> float:
@@ -1235,11 +1254,13 @@ class StockDiscoveryTab:
         # Map period to number of days
         period_days = {
             '1d': 1,
+            '2d': 2,
             '5d': 5,
             '1mo': 30,
             '3mo': 90,
             '6mo': 180,
             '1y': 365,
+            '2y': 730,
             '5y': 1825,
         }
 
@@ -1338,15 +1359,32 @@ class StockDiscoveryTab:
     # PRELOADING METHODS
     # ============================================================
 
-    def _start_preload(self):
-        """Start background preloading of stock data"""
-        # Check if auto-load is disabled in settings (late import to avoid circular)
-        from tabs import SettingsTab
-        if SettingsTab.is_auto_load_disabled(self.data_manager):
-            self.logger.info("Auto-load cache disabled in settings, skipping preload")
-            self.preload_complete = True
+    def _on_refresh_clicked(self):
+        """Handle refresh button click - fetch live data from API"""
+        if is_api_queries_disabled():
+            self.logger.info("API queries disabled (offline mode)")
             return
 
+        self._refresh_btn.config(state='disabled')
+        self.logger.info("Starting stock data refresh")
+        self._show_loading("Fetching stock list...")
+        threading.Thread(target=self._preload_all_data, daemon=True).start()
+
+    def _update_last_refresh_label(self):
+        """Update the last refresh label with timestamp from profile"""
+        last_refresh = self.data_manager.get_profile_value('stock_discovery_last_refresh')
+        if last_refresh:
+            try:
+                dt = datetime.fromisoformat(last_refresh)
+                formatted = dt.strftime('%Y-%m-%d %H:%M')
+                self._last_refresh_label.config(text=f"Last refresh: {formatted}")
+            except Exception:
+                self._last_refresh_label.config(text="Last refresh: Unknown")
+        else:
+            self._last_refresh_label.config(text="Last refresh: Never")
+
+    def _start_preload(self):
+        """Start background preloading - only called from refresh button now"""
         self.logger.info("Starting background preload")
         self._show_loading("Fetching stock list...")
         threading.Thread(target=self._preload_all_data, daemon=True).start()
@@ -1393,14 +1431,28 @@ class StockDiscoveryTab:
         # S&P 500 first, then everything else alphabetically
         ordered = sorted(stock_data, key=lambda s: (0 if s[4] else 1, s[0]))
 
-        for stock_info in ordered:
+        # Filter to only stocks that need updating
+        to_fetch = [s for s in ordered if not self.info_cache.get(s[0], {}).get('longName')]
+        total = len(to_fetch)
+
+        if total == 0:
+            self._safe_after(lambda: self.loading_label.config(text="All stocks cached"))
+            return
+
+        for idx, stock_info in enumerate(to_fetch, 1):
             symbol = stock_info[0]
             if is_shutting_down():
                 return
-            # Already fully loaded — skip
-            if self.info_cache.get(symbol, {}).get('longName'):
-                continue
+
+            # Update progress display
+            if idx % 10 == 0 or idx == total:  # Update every 10 stocks to reduce UI overhead
+                remaining = total - idx
+                self._safe_after(lambda i=idx, t=total, r=remaining:
+                    self.loading_label.config(text=f"Fetching fundamentals... {i}/{t} ({r} remaining)"))
+
             self._fetch_live_info(symbol)
+
+        self._safe_after(lambda: self.loading_label.config(text=f"Fetched {total} stocks"))
 
     def _load_market_caps_from_cache(self):
         """Load cached market caps into self._market_caps.
@@ -1413,128 +1465,34 @@ class StockDiscoveryTab:
         self.logger.debug(f"Loaded {len(self._market_caps)} market caps from cache")
 
     def _preload_all_data(self):
-        """Preload performance and price history data using batch fetching."""
+        """Preload stock list and fundamentals (NOT price history - fetched on selection)."""
         stock_data = get_stock_data()
         symbols = [s[0] for s in stock_data]
-        self.logger.info(f"Preloading {len(symbols)} securities")
+        self.logger.info(f"Preloading {len(symbols)} securities (price history fetched on selection)")
 
         cache = get_cache()
 
         # Step 0: Load all cached fundamentals from disk into info_cache immediately.
         # This must happen before starting _fetch_missing_market_caps_bg so the
         # background thread knows which stocks already have complete data (longName).
+        self._safe_after(lambda: self._update_loading_progress(10, 100))
+        self._safe_after(lambda: self.loading_label.config(text="Loading cached fundamentals..."))
         self._preload_info_from_disk(stock_data, cache)
 
         # Refresh the list so any market caps already on disk show up right away.
+        self._safe_after(lambda: self._update_loading_progress(50, 100))
         self._safe_after(self._populate_stock_list)
 
-        # Start the background full-info fetch NOW — before the price history preload —
-        # so it gets as much head-start as possible.  It runs in its own daemon thread
+        # Start the background full-info fetch NOW — it runs in its own daemon thread
         # and updates each treeview row individually as results arrive.
+        self._safe_after(lambda: self.loading_label.config(text="Fetching fundamentals..."))
         threading.Thread(target=self._fetch_missing_market_caps_bg,
                          args=(stock_data, cache), daemon=True).start()
 
-        # Incrementally update price history (only missing dates)
-        self._safe_after(lambda: self.loading_label.config(text="Checking price history cache..."))
-
-        try:
-            # Returns {symbol: last_date_str or None}
-            # None  → no history at all (need full 5-year fetch)
-            # date  → has history up to that date (incremental update needed)
-            needs_history = cache.get_symbols_needing_price_history(symbols)
-            for symbol in symbols:
-                self._load_stock_details(symbol)
-
-            if not needs_history:
-                self.logger.info("Price history cache is up to date")
-                self._safe_after(lambda: self._update_loading_progress(100, 100))
-            else:
-                new_symbols    = [s for s, d in needs_history.items() if d is None]
-                update_symbols = {s: d for s, d in needs_history.items() if d is not None}
-
-                # Total progress steps: one per new-symbol chunk + one incremental batch
-                chunk_size    = 100
-                new_chunks    = (len(new_symbols) + chunk_size - 1) // chunk_size if new_symbols else 0
-                total_steps   = new_chunks + (1 if update_symbols else 0)
-                steps_done    = [0]
-
-                def advance(label=""):
-                    steps_done[0] += 1
-                    pct = 40 + int((steps_done[0] / max(total_steps, 1)) * 60)
-                    self._safe_after(lambda p=pct: self._update_loading_progress(p, 100))
-                    if label:
-                        self._safe_after(lambda l=label: self.loading_label.config(text=l))
-
-                # Fetch full 5-year history for brand-new symbols
-                if new_symbols:
-                    self.logger.info(f"Fetching full 5-year history for {len(new_symbols)} new symbols")
-                    for chunk_idx in range(new_chunks):
-                        chunk = new_symbols[chunk_idx * chunk_size:(chunk_idx + 1) * chunk_size]
-                        self._safe_after(lambda c=chunk_idx+1, t=new_chunks: self.loading_label.config(
-                            text=f"Fetching full price history... (batch {c}/{t})"
-                        ))
-                        history_results = batch_fetch_price_history(chunk)
-                        for symbol, prices in history_results.items():
-                            cache.update_price_history(symbol, prices)
-                        advance()
-
-                # Incremental fetch for symbols that have partial history.
-                # Split into tracked (in current holdings) vs untracked so that a
-                # stale browsed-but-not-held symbol cannot drag oldest_date far back.
-                if update_symbols:
-                    try:
-                        held_df = self.data_manager.get_stock_holdings_df()
-                        held_set = set(held_df['symbol'].unique()) if not held_df.empty else set()
-                    except Exception:
-                        held_set = set(update_symbols.keys())
-
-                    tracked_update   = {s: d for s, d in update_symbols.items() if s in held_set}
-                    untracked_update = {s: d for s, d in update_symbols.items() if s not in held_set}
-
-                    if untracked_update:
-                        self.logger.info(
-                            f"Skipping {len(untracked_update)} untracked symbols from incremental "
-                            f"batch (oldest would have been {min(untracked_update.values())})"
-                        )
-
-                    # Fetch tracked holdings from their true oldest date
-                    if tracked_update:
-                        oldest_date = min(tracked_update.values())
-                        all_update  = list(tracked_update.keys())
-                        self.logger.info(
-                            f"Incrementally updating {len(all_update)} tracked symbols from {oldest_date}"
-                        )
-                        self._safe_after(lambda n=len(all_update), d=oldest_date: self.loading_label.config(
-                            text=f"Updating recent prices for {n} holdings (since {d})..."
-                        ))
-                        history_results = batch_fetch_price_history(all_update, start_date=oldest_date)
-                        for symbol, prices in history_results.items():
-                            cache.update_price_history(symbol, prices)
-
-                    # Fetch untracked symbols with a short window (last 30 days) so they
-                    # stay reasonably fresh without pulling years of unnecessary data.
-                    if untracked_update:
-                        short_start = (datetime.now() - timedelta(days=30)).strftime('%Y-%m-%d')
-                        all_untracked = list(untracked_update.keys())
-                        self.logger.info(
-                            f"Short-window update for {len(all_untracked)} untracked symbols from {short_start}"
-                        )
-                        history_results = batch_fetch_price_history(all_untracked, start_date=short_start)
-                        for symbol, prices in history_results.items():
-                            cache.update_price_history(symbol, prices)
-
-                    advance()
-
-                self.logger.debug(f"Updating {len(update_symbols)} stocks")
-                for symbol in update_symbols:
-                    self._load_stock_details(symbol)
-                self.logger.debug(f"Adding {len(new_symbols)} new stocks")
-
-                for symbol in new_symbols:
-                    self._load_stock_details(symbol)
-
-        except Exception as e:
-            self.logger.error(f"Error updating price history: {e}")
+        # Price history is NOT bulk-loaded anymore - it's fetched on-demand when
+        # a stock is selected. This significantly reduces startup time and API calls.
+        self._safe_after(lambda: self._update_loading_progress(100, 100))
+        self.logger.info("Preload complete - price history will be fetched on stock selection")
 
         # Mark complete
         self._safe_after(self._finish_preload)
@@ -1551,12 +1509,23 @@ class StockDiscoveryTab:
         self._hide_loading()
         self._refresh_stock_list_change()
 
+        # Save last refresh timestamp and update label
+        self.data_manager.save_user_profile({'stock_discovery_last_refresh': datetime.now().isoformat()})
+        self._update_last_refresh_label()
+
+        # Re-enable refresh button
+        self._refresh_btn.config(state='normal')
+
     def _show_loading(self, message: str):
         """Show loading indicator"""
         self.is_loading = True
         self.loading_label.config(text=message)
         self.progress_bar['value'] = 0
-        self.loading_frame.pack(fill='x', pady=(0, 5), before=self.loading_frame.master.winfo_children()[1])
+        # Re-pack loading frame after the refresh controls
+        try:
+            self.loading_frame.pack(fill='x', pady=(0, 5))
+        except Exception:
+            pass  # Already packed or widget destroyed
 
     def _update_loading_progress(self, current: int, total: int):
         """Update loading progress"""
@@ -1647,48 +1616,82 @@ class StockDiscoveryTab:
         self.volume_label = ttk.Label(info_frame, text="-")
         self.volume_label.grid(row=2, column=5, padx=5, pady=3, sticky='w')
 
-        # Row 1: Add to Holdings + period radio buttons
-        ctrl_row1 = ttk.Frame(details_frame)
-        ctrl_row1.pack(fill='x', pady=(10, 2))
+        # Add to Holdings button
+        ctrl_row = ttk.Frame(details_frame)
+        ctrl_row.pack(fill='x', pady=(10, 0))
 
-        self.add_btn = tb.Button(ctrl_row1, text="Add to Holdings", command=self._add_to_holdings,
+        self.add_btn = tb.Button(ctrl_row, text="Add to Holdings", command=self._add_to_holdings,
                                  bootstyle="success", state='disabled')
         self.add_btn.pack(side='left')
 
-        ttk.Label(ctrl_row1, text="Period:").pack(side='left', padx=(15, 5))
-        periods = [("1M", "1mo"), ("3M", "3mo"), ("6M", "6mo"), ("1Y", "1y"), ("5Y", "5y")]
-        for label, value in periods:
-            ttk.Radiobutton(ctrl_row1, text=label, variable=self.period_var, value=value,
-                           command=self._update_chart).pack(side='left', padx=2)
-
-        # Row 2: Chart view toggle
-        ctrl_row2 = ttk.Frame(details_frame)
-        ctrl_row2.pack(fill='x', pady=(2, 0))
-
-        ttk.Label(ctrl_row2, text="View:").pack(side='left', padx=(0, 5))
-        self.line_btn = tb.Button(ctrl_row2, text="Line", width=6,
-                                  command=lambda: self._set_chart_view('line'),
-                                  bootstyle="info")
-        self.line_btn.pack(side='left', padx=2)
-        self.bars_btn = tb.Button(ctrl_row2, text="Daily ±", width=7,
-                                  command=lambda: self._set_chart_view('bars'),
-                                  bootstyle="info-outline")
-        self.bars_btn.pack(side='left', padx=2)
-
     def _create_chart_section(self, parent):
-        """Create price chart"""
-        chart_frame = ttk.LabelFrame(parent, text="Price History", padding=5)
-        chart_frame.pack(fill='both', expand=True)
+        """Create price/market cap chart with zoom slider and chart type toggle"""
+        self.chart_frame_label = ttk.LabelFrame(parent, text="Price History", padding=5)
+        self.chart_frame_label.pack(fill='both', expand=True)
+
+        # Chart type toggle row
+        toggle_frame = ttk.Frame(self.chart_frame_label)
+        toggle_frame.pack(fill='x', pady=(0, 5))
+
+        ttk.Label(toggle_frame, text="Chart:").pack(side='left', padx=(0, 5))
+        self.chart_type_var = tk.StringVar(value="price")
+        self.price_chart_btn = tb.Button(toggle_frame, text="Price", width=8,
+                                         command=lambda: self._set_chart_type("price"),
+                                         bootstyle="info")
+        self.price_chart_btn.pack(side='left', padx=2)
+        self.mcap_chart_btn = tb.Button(toggle_frame, text="Market Cap", width=10,
+                                        command=lambda: self._set_chart_type("mcap"),
+                                        bootstyle="info-outline")
+        self.mcap_chart_btn.pack(side='left', padx=2)
+
+        # Zoom slider row
+        zoom_frame = ttk.Frame(self.chart_frame_label)
+        zoom_frame.pack(fill='x', pady=(0, 5))
+
+        ttk.Label(zoom_frame, text="Zoom:").pack(side='left', padx=(0, 5))
+        ttk.Label(zoom_frame, text="Recent").pack(side='left')
+        self.zoom_slider = ttk.Scale(zoom_frame, from_=10, to=100, orient='horizontal',
+                                      variable=self.zoom_var, command=self._on_zoom_change)
+        self.zoom_slider.pack(side='left', fill='x', expand=True, padx=5)
+        ttk.Label(zoom_frame, text="Full Range").pack(side='left')
+
+        # Zoom percentage label
+        self.zoom_label = ttk.Label(zoom_frame, text="100%", width=5)
+        self.zoom_label.pack(side='left', padx=(5, 0))
 
         self.fig, self.ax = plt.subplots(figsize=(8, 5))
         self.fig.patch.set_facecolor("#1e1e1e")
         self.ax.set_facecolor("#1e1e1e")
 
-        self.canvas = FigureCanvasTkAgg(self.fig, chart_frame)
+        self.canvas = FigureCanvasTkAgg(self.fig, self.chart_frame_label)
         self.canvas.get_tk_widget().pack(fill='both', expand=True)
 
         # Initial empty state
         self._show_empty_chart("Select a stock to view price history")
+
+    def _set_chart_type(self, chart_type: str):
+        """Set the chart type (price or mcap) and update display"""
+        self.chart_type_var.set(chart_type)
+        if chart_type == "price":
+            self.price_chart_btn.config(bootstyle="info")
+            self.mcap_chart_btn.config(bootstyle="info-outline")
+            self.chart_frame_label.config(text="Price History")
+        else:
+            self.price_chart_btn.config(bootstyle="info-outline")
+            self.mcap_chart_btn.config(bootstyle="info")
+            self.chart_frame_label.config(text="Market Cap History")
+
+        # Update chart if a stock is selected
+        if self.selected_symbol and not self.industry_view_mode:
+            self._update_chart()
+
+    def _on_zoom_change(self, value):
+        """Handle zoom slider change"""
+        zoom_pct = int(float(value))
+        self.zoom_label.config(text=f"{zoom_pct}%")
+        # Update chart if a stock is selected
+        if self.selected_symbol and not self.industry_view_mode:
+            self._update_chart()
 
     def _on_search_change(self, *args):
         """Filter stock list based on search input"""
@@ -1741,37 +1744,29 @@ class StockDiscoveryTab:
                 self._apply_stock_info(symbol, self.info_cache[symbol])
 
     def _load_stock_details(self, symbol: str):
-        """Load and display details for a stock — cache-first, no live fetch if complete."""
+        """Load and display details for a stock — cache only, no live fetch on click."""
         cache = get_cache()
 
-        # Prefer in-memory cache (already complete), then today-fresh disk, then any date
+        # Use cached data only - no live fetch on click (only on refresh button)
         in_memory = symbol in self.info_cache
         info = self.info_cache.get(symbol) or cache.get_fundamentals(symbol) or cache.get_any_fundamentals(symbol)
 
         if info:
-            has_full = bool(info.get('longName'))
-            source = 'memory' if in_memory else 'disk'
             self.info_cache[symbol] = info
-
-            # Only fetch live if this stock doesn't have complete data yet.
-            # 'longName' is written by the full ticker.info fetch; its absence
-            # means the background preload hasn't reached this stock yet.
-            if not has_full:
-                threading.Thread(target=self._fetch_live_info, args=(symbol,), daemon=True).start()
+            # Apply cached info - no live fetch
         else:
-            # No cache at all — show placeholders and fetch immediately
-            self.logger.debug(f"Load details: {symbol} — no cache, fetching live")
+            # No cache at all — show placeholders (user must click Refresh to fetch)
+            self.logger.debug(f"Load details: {symbol} — no cache (click Refresh to fetch)")
             self.symbol_label.config(text=symbol)
             self.name_label.config(text=symbol)
-            self.price_label.config(text="Loading...")
-            self.mcap_label.config(text="...")
-            self.high_label.config(text="...")
-            self.low_label.config(text="...")
-            self.volume_label.config(text="...")
-            self.change_label.config(text="-", foreground='gray')
-            self.add_btn.config(state='disabled')
+            self.price_label.config(text="N/A")
+            self.mcap_label.config(text="N/A")
+            self.high_label.config(text="N/A")
+            self.low_label.config(text="N/A")
+            self.volume_label.config(text="N/A")
+            self.change_label.config(text="—", foreground='gray')
+            self.add_btn.config(state='normal')  # Allow adding even without full info
             self._update_chart()
-            threading.Thread(target=self._fetch_live_info, args=(symbol,), daemon=True).start()
 
     def _apply_stock_info(self, symbol: str, info: dict):
         """Apply a stock info dict to the detail labels. Must be called from main thread."""
@@ -1864,7 +1859,7 @@ class StockDiscoveryTab:
         if not self.selected_symbol:
             return
 
-        period = self.period_var.get()
+        period = self.list_period_var.get() if hasattr(self, 'list_period_var') else self.period_var.get()
         current_price = getattr(self, '_current_stock_price', 0)
 
         if current_price <= 0:
@@ -1913,7 +1908,7 @@ class StockDiscoveryTab:
             self._update_chart()
 
     def _update_chart(self):
-        """Update the price chart using cached data when available"""
+        """Update the chart (price or market cap) - fetches data on-demand if not cached"""
         if not self.selected_symbol:
             return
 
@@ -1921,37 +1916,72 @@ class StockDiscoveryTab:
         self._update_change_display()
 
         symbol = self.selected_symbol
-        period = self.period_var.get()
-        cache_key = f"{symbol}_{period}"
+        # Use the left panel's period filter for the chart
+        period = self.list_period_var.get() if hasattr(self, 'list_period_var') else self.period_var.get()
+        chart_type = self.chart_type_var.get() if hasattr(self, 'chart_type_var') else 'price'
+        cache_key = f"{symbol}_{period}_{chart_type}"
 
         try:
             hist = None
             data_source = None
+            cache = get_cache()
 
-            # Check memory cache first
-            if cache_key in self.history_cache:
-                hist = self.history_cache[cache_key]
-                data_source = 'memory'
-            else:
-                # Try to use file-cached price history
-                cache = get_cache()
-                cached_prices = cache.get_price_history(symbol)
+            if chart_type == 'mcap':
+                # Market Cap Chart
+                mcap_cache_key = f"{symbol}_{period}_mcap"
+                if mcap_cache_key in self.history_cache:
+                    hist = self.history_cache[mcap_cache_key]
+                    data_source = 'memory'
+                else:
+                    cached_mcaps = cache.get_market_cap_history(symbol)
+                    if cached_mcaps:
+                        hist = self._convert_cached_mcaps_to_df(cached_mcaps, period)
+                        if hist is not None and not hist.empty:
+                            data_source = 'disk'
+                            self.history_cache[mcap_cache_key] = hist
 
-                if cached_prices:
-                    # Convert cached data to DataFrame
-                    hist = self._convert_cached_prices_to_df(cached_prices, period)
-                    if hist is not None and not hist.empty:
-                        data_source = 'disk'
-
-                if hist is None or hist.empty:
-                    # Fallback to yfinance with rate limiting
-                    self.logger.debug(f"Chart: {symbol} {period} — no cache, fetching from yfinance")
-                    ticker = rate_limited_ticker(symbol)
-                    hist = ticker.history(period=period)
-                    data_source = 'live'
+                    if hist is None or hist.empty:
+                        # Fetch market cap history on-demand
+                        self.logger.info(f"Chart: {symbol} — fetching market cap history on-demand")
+                        self._show_chart_loading()
+                        threading.Thread(
+                            target=self._fetch_and_cache_price_history,
+                            args=(symbol, period),
+                            daemon=True
+                        ).start()
+                        return
 
                 if hist is not None and not hist.empty:
-                    self.history_cache[cache_key] = hist
+                    self._plot_market_cap_chart(hist)
+                else:
+                    self._show_empty_chart("No market cap data available")
+                return
+            else:
+                # Price Chart (existing logic)
+                if cache_key in self.history_cache:
+                    hist = self.history_cache[cache_key]
+                    data_source = 'memory'
+                else:
+                    cached_prices = cache.get_price_history(symbol)
+
+                    if cached_prices:
+                        hist = self._convert_cached_prices_to_df(cached_prices, period)
+                        if hist is not None and not hist.empty:
+                            data_source = 'disk'
+
+                    if hist is None or hist.empty:
+                        # Fetch price history on-demand for this specific stock
+                        self.logger.info(f"Chart: {symbol} — fetching historical data on-demand")
+                        self._show_chart_loading()
+                        threading.Thread(
+                            target=self._fetch_and_cache_price_history,
+                            args=(symbol, period),
+                            daemon=True
+                        ).start()
+                        return  # Chart will be updated when fetch completes
+
+                    if hist is not None and not hist.empty:
+                        self.history_cache[cache_key] = hist
 
             if hist is None or hist.empty:
                 self.logger.warning(f"Chart: {symbol} {period} — no data available")
@@ -1959,6 +1989,13 @@ class StockDiscoveryTab:
                 return
 
             self.logger.debug(f"Chart: {symbol} {period} — {data_source}, {len(hist)} bars")
+
+            # Apply zoom - slice to show only the most recent portion of the data
+            zoom_pct = self.zoom_var.get()
+            if zoom_pct < 100 and len(hist) > 10:
+                total_points = len(hist)
+                points_to_show = max(10, int(total_points * zoom_pct / 100))
+                hist = hist.iloc[-points_to_show:]
 
             # Check which chart view to display
             if self.chart_view_var.get() == 'bars':
@@ -1969,6 +2006,156 @@ class StockDiscoveryTab:
         except Exception as e:
             self.logger.error(f"Error updating chart for {symbol}: {e}")
             self._show_empty_chart("Error loading chart data")
+
+    def _show_chart_loading(self):
+        """Show loading message on the chart while fetching data"""
+        self.ax.clear()
+        self.ax.set_facecolor("#1e1e1e")
+        chart_type = self.chart_type_var.get() if hasattr(self, 'chart_type_var') else 'price'
+        msg = 'Loading market cap history...' if chart_type == 'mcap' else 'Loading price history...'
+        self.ax.text(0.5, 0.5, msg,
+                     ha='center', va='center', color='#ffd93d',
+                     transform=self.ax.transAxes, fontsize=12)
+        self.ax.set_xticks([])
+        self.ax.set_yticks([])
+        for spine in self.ax.spines.values():
+            spine.set_visible(False)
+        self.canvas.draw()
+
+    def _convert_cached_mcaps_to_df(self, mcaps: Dict[str, float], period: str):
+        """Convert cached market cap data {date: mcap} to DataFrame filtered by period."""
+        if not mcaps:
+            return None
+
+        period_days = {
+            '1d': 1, '2d': 2, '5d': 5, '1mo': 30, '3mo': 90,
+            '6mo': 180, '1y': 365, '2y': 730, '5y': 1825
+        }
+        days = period_days.get(period, 365)
+        cutoff = datetime.now() - timedelta(days=days)
+
+        filtered = {}
+        for date_str, mcap in mcaps.items():
+            try:
+                dt = datetime.strptime(date_str, '%Y-%m-%d')
+                if dt >= cutoff:
+                    filtered[dt] = mcap
+            except Exception:
+                continue
+
+        if not filtered:
+            return None
+
+        df = pd.DataFrame(list(filtered.items()), columns=['Date', 'MarketCap'])
+        df.set_index('Date', inplace=True)
+        df.sort_index(inplace=True)
+        return df
+
+    def _plot_market_cap_chart(self, hist):
+        """Plot market cap history chart"""
+        self._bars_data = None
+        self._bars = None
+        self._hover_annotation = None
+        self._line_chart_data = None
+        self._line_chart_mode = False
+
+        self.ax.clear()
+        self.ax.set_facecolor("#1e1e1e")
+
+        if hist.empty:
+            self._show_empty_chart("No market cap data available")
+            return
+
+        # Determine color based on overall trend
+        start_mcap = hist['MarketCap'].iloc[0]
+        end_mcap = hist['MarketCap'].iloc[-1]
+        color = '#6bcf7f' if end_mcap >= start_mcap else '#ff6b6b'
+
+        # Plot
+        self.ax.fill_between(hist.index, hist['MarketCap'], alpha=0.3, color=color)
+        self.ax.plot(hist.index, hist['MarketCap'], linewidth=2, color=color)
+
+        # Styling
+        self.ax.set_xlabel("Date", fontsize=10, color='wheat')
+        self.ax.set_ylabel("Market Cap", fontsize=10, color='wheat')
+        self.ax.tick_params(colors='wheat', labelsize=9)
+        for spine in self.ax.spines.values():
+            spine.set_color('wheat')
+
+        # Format y-axis for market cap (T/B/M)
+        def format_mcap(x, p):
+            if x >= 1e12:
+                return f'${x/1e12:.1f}T'
+            elif x >= 1e9:
+                return f'${x/1e9:.1f}B'
+            elif x >= 1e6:
+                return f'${x/1e6:.0f}M'
+            return f'${x:,.0f}'
+
+        self.ax.yaxis.set_major_formatter(plt.FuncFormatter(format_mcap))
+
+        # Add current market cap line
+        self.ax.axhline(y=end_mcap, color='#ffd93d', linestyle='--', linewidth=1, alpha=0.7)
+        self.ax.text(hist.index[-1], end_mcap, f' {format_mcap(end_mcap, None)}',
+                    color='#ffd93d', fontsize=9, va='center')
+
+        self.fig.autofmt_xdate()
+        self.fig.subplots_adjust(left=0.12, right=0.95, top=0.95, bottom=0.12)
+        self.canvas.draw()
+
+    def _fetch_and_cache_price_history(self, symbol: str, period: str):
+        """Fetch price and market cap history for a symbol (background thread)."""
+        from stock_cache import is_shutting_down
+        if is_shutting_down():
+            return
+
+        cache = get_cache()
+
+        try:
+            # Fetch historical data using yfinance
+            self.logger.info(f"Fetching price/market cap history for {symbol} (on-demand)")
+            ticker = rate_limited_ticker(symbol)
+            if ticker is None:
+                self._safe_after(lambda: self._show_empty_chart("API queries disabled"))
+                return
+
+            # Get ticker info for shares outstanding (to calculate market cap history)
+            info = ticker.info or {}
+            shares_outstanding = info.get('sharesOutstanding', 0)
+
+            # Fetch 5 years of data to have full history available
+            hist = ticker.history(period='5y')
+
+            if hist is not None and not hist.empty:
+                # Save price history
+                prices = {}
+                market_caps = {}
+                for date, row in hist.iterrows():
+                    date_str = date.strftime('%Y-%m-%d')
+                    close_price = float(row['Close'])
+                    prices[date_str] = close_price
+                    # Calculate historical market cap if we have shares outstanding
+                    if shares_outstanding > 0:
+                        market_caps[date_str] = close_price * shares_outstanding
+
+                cache.save_price_history(symbol, prices)
+                self.logger.info(f"Cached {len(prices)} price points for {symbol}")
+
+                # Save market cap history if available
+                if market_caps:
+                    cache.save_market_cap_history(symbol, market_caps)
+                    self.logger.info(f"Cached {len(market_caps)} market cap points for {symbol}")
+
+                # Update the chart on the main thread (if still the selected symbol)
+                if self.selected_symbol == symbol:
+                    self._safe_after(self._update_chart)
+            else:
+                self.logger.warning(f"No price history data available for {symbol}")
+                self._safe_after(lambda: self._show_empty_chart("No data available"))
+
+        except Exception as e:
+            self.logger.error(f"Error fetching price history for {symbol}: {e}")
+            self._safe_after(lambda: self._show_empty_chart(f"Error: {str(e)[:50]}"))
 
     def _plot_line_chart(self, hist):
         """Plot the standard line chart"""
@@ -2368,7 +2555,7 @@ class StockDiscoveryTab:
 
     def _plot_industry_chart(self, sector: str, sector_stocks: List[tuple]):
         """Plot industry chart showing individual stocks and sector average using cached data"""
-        period = self.period_var.get()
+        period = self.list_period_var.get() if hasattr(self, 'list_period_var') else self.period_var.get()
         self.logger.debug(f"Industry chart: sector={sector}, {len(sector_stocks)} stocks, period={period}")
 
         self.ax.clear()
@@ -2573,3 +2760,4 @@ class StockDiscoveryTab:
         self.logger.debug("Entered")
         # Ensure UI is created (lazy initialization)
         self._ensure_ui_created()
+        self._update_last_refresh_label()

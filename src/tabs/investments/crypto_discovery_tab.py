@@ -19,7 +19,8 @@ from Logger import Logger
 from utils import show_info, show_warning, show_error
 from crypto_cache import (
     get_cache, fetch_top_cryptos, fetch_price_history,
-    calculate_period_change, is_shutting_down, batch_fetch_price_history
+    calculate_period_change, is_shutting_down, batch_fetch_price_history,
+    is_crypto_api_disabled
 )
 from scaling import FontSizes, get_scaled_font, scaled_dialog_size
 # SettingsTab imported late in _start_preload to avoid circular import
@@ -182,8 +183,15 @@ class CryptoDiscoveryTab:
         # Create UI
         self._create_layout()
 
-        # Start background preloading
-        self._start_preload()
+        # Mark preload as complete (no auto-preloading)
+        self.preload_complete = True
+
+    def _yield_to_event_loop(self):
+        """Yield to the event loop to keep loading screen responsive"""
+        try:
+            self.frame.winfo_toplevel().update()
+        except Exception:
+            pass
 
     def _create_layout(self):
         """Create the tab layout"""
@@ -197,21 +205,51 @@ class CryptoDiscoveryTab:
 
         # Loading indicator at top
         self._create_loading_indicator(left_panel)
+        self._yield_to_event_loop()
 
         self._create_search_section(left_panel)
+        self._yield_to_event_loop()
+
         self._create_filter_section(left_panel)
+        self._yield_to_event_loop()
+
         self._create_performance_section(left_panel)
+        self._yield_to_event_loop()
+
         self._create_crypto_list(left_panel)
+        self._yield_to_event_loop()
 
         # Right panel - Crypto details and chart
         right_panel = ttk.Frame(main_frame)
         right_panel.pack(side='left', fill='both', expand=True)
 
         self._create_details_section(right_panel)
+        self._yield_to_event_loop()
+
         self._create_chart_section(right_panel)
+        self._yield_to_event_loop()
 
     def _create_loading_indicator(self, parent):
-        """Create loading indicator"""
+        """Create loading indicator with refresh button"""
+        # Refresh controls row
+        refresh_frame = ttk.Frame(parent)
+        refresh_frame.pack(fill='x', pady=(0, 5))
+
+        self._last_refresh_label = ttk.Label(
+            refresh_frame, text="Last refresh: Never",
+            font=get_scaled_font('Segoe UI', FontSizes.SMALL),
+            foreground='#888888'
+        )
+        self._last_refresh_label.pack(side='left')
+
+        self._refresh_btn = tb.Button(
+            refresh_frame, text="Refresh Data",
+            command=self._on_refresh_clicked,
+            bootstyle="info-outline"
+        )
+        self._refresh_btn.pack(side='right')
+
+        # Loading indicator
         self.loading_frame = ttk.Frame(parent)
         self.loading_frame.pack(fill='x', pady=(0, 5))
 
@@ -221,7 +259,7 @@ class CryptoDiscoveryTab:
         self.progress_bar = ttk.Progressbar(self.loading_frame, mode='determinate', length=200)
         self.progress_bar.pack(side='left', padx=(10, 0), fill='x', expand=True)
 
-        # Hide initially
+        # Hide loading indicator initially
         self.loading_frame.pack_forget()
 
     def _create_search_section(self, parent):
@@ -412,17 +450,30 @@ class CryptoDiscoveryTab:
         self.add_btn.pack(side='right')
 
     def _create_chart_section(self, parent):
-        """Create price chart"""
-        chart_frame = ttk.LabelFrame(parent, text="Price History", padding=10)
-        chart_frame.pack(fill='both', expand=True)
+        """Create price/market cap chart with type toggle"""
+        self.chart_frame_label = ttk.LabelFrame(parent, text="Price History", padding=10)
+        self.chart_frame_label.pack(fill='both', expand=True)
+
+        # Chart type toggle and period selector row
+        controls_frame = ttk.Frame(self.chart_frame_label)
+        controls_frame.pack(fill='x', pady=(0, 10))
+
+        # Chart type toggle
+        ttk.Label(controls_frame, text="Chart:").pack(side='left', padx=(0, 5))
+        self.chart_type_var = tk.StringVar(value="price")
+        self.price_chart_btn = tb.Button(controls_frame, text="Price", width=8,
+                                         command=lambda: self._set_chart_type("price"),
+                                         bootstyle="info")
+        self.price_chart_btn.pack(side='left', padx=2)
+        self.mcap_chart_btn = tb.Button(controls_frame, text="Market Cap", width=10,
+                                        command=lambda: self._set_chart_type("mcap"),
+                                        bootstyle="info-outline")
+        self.mcap_chart_btn.pack(side='left', padx=2)
 
         # Period selector
-        period_frame = ttk.Frame(chart_frame)
-        period_frame.pack(fill='x', pady=(0, 10))
-
-        ttk.Label(period_frame, text="Period:").pack(side='left', padx=(0, 10))
+        ttk.Label(controls_frame, text="Period:").pack(side='left', padx=(20, 10))
         for label, days in [("7D", "7"), ("30D", "30"), ("90D", "90"), ("1Y", "365")]:
-            rb = ttk.Radiobutton(period_frame, text=label, value=days,
+            rb = ttk.Radiobutton(controls_frame, text=label, value=days,
                                  variable=self.period_var)
             rb.pack(side='left', padx=5)
 
@@ -431,11 +482,27 @@ class CryptoDiscoveryTab:
         self.fig.patch.set_facecolor("#1e1e1e")
         self.ax.set_facecolor("#1e1e1e")
 
-        self.canvas = FigureCanvasTkAgg(self.fig, chart_frame)
+        self.canvas = FigureCanvasTkAgg(self.fig, self.chart_frame_label)
         self.canvas.get_tk_widget().pack(fill='both', expand=True)
 
         # Initial empty chart
         self._clear_chart()
+
+    def _set_chart_type(self, chart_type: str):
+        """Set the chart type (price or mcap) and update display"""
+        self.chart_type_var.set(chart_type)
+        if chart_type == "price":
+            self.price_chart_btn.config(bootstyle="info")
+            self.mcap_chart_btn.config(bootstyle="info-outline")
+            self.chart_frame_label.config(text="Price History")
+        else:
+            self.price_chart_btn.config(bootstyle="info-outline")
+            self.mcap_chart_btn.config(bootstyle="info")
+            self.chart_frame_label.config(text="Market Cap History")
+
+        # Update chart if a coin is selected
+        if self.selected_coin_id:
+            self._update_chart()
 
     def _clear_chart(self):
         """Clear the chart display"""
@@ -454,26 +521,43 @@ class CryptoDiscoveryTab:
     # Data Loading
     # ------------------------------------------------------------------
 
-    def _start_preload(self):
-        """Start background preloading"""
-        # Check if auto-load is disabled in settings (late import to avoid circular)
-        from tabs import SettingsTab
-        if SettingsTab.is_auto_load_disabled(self.data_manager):
-            self.logger.info("Auto-load cache disabled in settings, skipping crypto preload")
-            self.preload_complete = True
+    def _on_refresh_clicked(self):
+        """Handle refresh button click - fetch live data from API"""
+        if is_crypto_api_disabled():
+            self.logger.info("Crypto API queries disabled (offline mode)")
             return
 
+        self._refresh_btn.config(state='disabled')
+        self.logger.info("Starting crypto data refresh")
+        self._show_loading("Loading cryptocurrencies...")
+        threading.Thread(target=self._preload_all_data, daemon=True).start()
+
+    def _update_last_refresh_label(self):
+        """Update the last refresh label with timestamp from profile"""
+        last_refresh = self.data_manager.get_profile_value('crypto_discovery_last_refresh')
+        if last_refresh:
+            try:
+                dt = datetime.fromisoformat(last_refresh)
+                formatted = dt.strftime('%Y-%m-%d %H:%M')
+                self._last_refresh_label.config(text=f"Last refresh: {formatted}")
+            except Exception:
+                self._last_refresh_label.config(text="Last refresh: Unknown")
+        else:
+            self._last_refresh_label.config(text="Last refresh: Never")
+
+    def _start_preload(self):
+        """Start background preloading - only called from refresh button now"""
         self.logger.info("Starting crypto data preload")
         self._show_loading("Loading cryptocurrencies...")
         threading.Thread(target=self._preload_all_data, daemon=True).start()
 
     def _preload_all_data(self):
-        """Preload cryptocurrency data with bulk price history fetching."""
+        """Preload coin list only (NOT price history - fetched on selection)."""
         cache = get_cache()
 
         try:
             # Step 0: Load from stale cache immediately so UI isn't empty
-            self._safe_after(lambda: self._update_loading_progress(2, 100, "Loading cached data..."))
+            self._safe_after(lambda: self._update_loading_progress(10, 100, "Loading cached data..."))
             stale_coins = cache.get_stale_coin_list()
             if stale_coins:
                 self._all_coins = stale_coins
@@ -489,7 +573,7 @@ class CryptoDiscoveryTab:
                 self.logger.info(f"Loaded {len(stale_coins)} coins from cache")
 
             # Step 1: Fetch fresh coin list from API (may be slow if rate-limited)
-            self._safe_after(lambda: self._update_loading_progress(5, 100, "Checking for updates..."))
+            self._safe_after(lambda: self._update_loading_progress(30, 100, "Fetching coin list..."))
             coins = fetch_top_cryptos(250)
 
             # Update if we got fresh data
@@ -505,47 +589,13 @@ class CryptoDiscoveryTab:
                 # Re-populate with fresh data
                 self._safe_after(self._populate_crypto_list)
 
-            self._safe_after(lambda: self._update_loading_progress(15, 100, "Coin list loaded"))
+            self._safe_after(lambda: self._update_loading_progress(100, 100, "Coin list loaded"))
 
-            # Step 2: Load existing price history from cache (20% progress)
-            self._safe_after(lambda: self._update_loading_progress(20, 100, "Loading cached price history..."))
-            coin_ids = [c.get('id') for c in coins if c.get('id')]
-            cached_history = cache.get_bulk_price_history(coin_ids)
-            self.price_history_cache.update(cached_history)
-            self._safe_after(lambda: self._update_loading_progress(25, 100, f"Loaded {len(cached_history)} cached histories"))
-
-            # Step 3: Check which coins need price history updates
-            self._safe_after(lambda: self._update_loading_progress(30, 100, "Checking for missing data..."))
-            needs_history = cache.get_coins_needing_price_history(coin_ids)
-
-            if not needs_history:
-                self.logger.info("Crypto price history cache is up to date")
-                self._safe_after(lambda: self._update_loading_progress(100, 100, "Cache up to date"))
-            else:
-                # Step 4: Fetch missing price history in batches
-                coins_to_fetch = list(needs_history.keys())
-                total_coins = len(coins_to_fetch)
-                self.logger.info(f"Fetching price history for {total_coins} cryptocurrencies")
-
-                def progress_callback(current, total):
-                    # Map progress from 35% to 95%
-                    pct = 35 + int((current / total) * 60)
-                    msg = f"Fetching price history... ({current}/{total})"
-                    self._safe_after(lambda p=pct, m=msg: self._update_loading_progress(p, 100, m))
-
-                # Fetch in background with progress updates
-                results = batch_fetch_price_history(
-                    coins_to_fetch,
-                    days=365,
-                    progress_callback=progress_callback
-                )
-
-                # Update local cache
-                self.price_history_cache.update(results)
-                self.logger.info(f"Fetched price history for {len(results)} cryptocurrencies")
+            # Price history is NOT bulk-loaded anymore - it's fetched on-demand when
+            # a cryptocurrency is selected. This significantly reduces startup time and API calls.
+            self.logger.info("Preload complete - price history will be fetched on crypto selection")
 
             # Complete
-            self._safe_after(lambda: self._update_loading_progress(100, 100, "Ready!"))
             self._safe_after(self._finish_preload)
 
         except Exception as e:
@@ -558,6 +608,13 @@ class CryptoDiscoveryTab:
         self._hide_loading()
         self._populate_crypto_list()
         self.logger.info(f"Crypto preload complete: {len(self._all_coins)} coins loaded")
+
+        # Save last refresh timestamp and update label
+        self.data_manager.save_user_profile({'crypto_discovery_last_refresh': datetime.now().isoformat()})
+        self._update_last_refresh_label()
+
+        # Re-enable refresh button
+        self._refresh_btn.config(state='normal')
 
     def _safe_after(self, func):
         """Schedule function on main thread safely"""
@@ -896,25 +953,134 @@ class CryptoDiscoveryTab:
             self._update_chart()
 
     def _update_chart(self):
-        """Update the price chart"""
+        """Update the price or market cap chart"""
         if not self.selected_coin_id:
             return
 
         coin_id = self.selected_coin_id
         days = int(self.period_var.get())
+        chart_type = self.chart_type_var.get() if hasattr(self, 'chart_type_var') else 'price'
 
-        # Fetch price history in background
+        # Fetch data in background
         threading.Thread(target=self._fetch_and_plot_chart,
-                         args=(coin_id, days), daemon=True).start()
+                         args=(coin_id, days, chart_type), daemon=True).start()
 
-    def _fetch_and_plot_chart(self, coin_id: str, days: int):
-        """Fetch price history and plot chart"""
+    def _fetch_and_plot_chart(self, coin_id: str, days: int, chart_type: str = 'price'):
+        """Fetch price/market cap history and plot chart"""
         if is_shutting_down():
             return
 
-        prices = fetch_price_history(coin_id, days)
-        if prices:
-            self._safe_after(lambda: self._plot_chart(prices, days))
+        cache = get_cache()
+
+        if chart_type == 'mcap':
+            # Try to get cached market cap history
+            mcaps = cache.get_market_cap_history(coin_id)
+            if mcaps:
+                self._safe_after(lambda: self._plot_market_cap_chart(mcaps, days))
+            else:
+                # Fetch market cap from coin info
+                coin_info = self.coin_cache.get(coin_id, {})
+                current_mcap = coin_info.get('market_cap', 0)
+                if current_mcap:
+                    # We only have current market cap, show it as a single point
+                    today = datetime.now().strftime('%Y-%m-%d')
+                    mcaps = {today: current_mcap}
+                    self._safe_after(lambda: self._plot_market_cap_chart(mcaps, days))
+                else:
+                    self._safe_after(lambda: self._show_empty_chart("No market cap data available"))
+        else:
+            # Price chart
+            prices = fetch_price_history(coin_id, days)
+            if prices:
+                # Also try to save market cap history if available
+                coin_info = self.coin_cache.get(coin_id, {})
+                current_price = coin_info.get('current_price', 0)
+                current_mcap = coin_info.get('market_cap', 0)
+                if current_price and current_mcap and prices:
+                    # Calculate implied circulating supply
+                    circulating_supply = current_mcap / current_price if current_price else 0
+                    if circulating_supply > 0:
+                        # Calculate historical market caps
+                        market_caps = {date: price * circulating_supply for date, price in prices.items()}
+                        cache.save_market_cap_history(coin_id, market_caps)
+
+                self._safe_after(lambda: self._plot_chart(prices, days))
+            else:
+                self._safe_after(self._clear_chart)
+
+    def _show_empty_chart(self, message: str):
+        """Show an empty chart with a message"""
+        self.ax.clear()
+        self.ax.set_facecolor("#1e1e1e")
+        self.ax.text(0.5, 0.5, message,
+                     ha='center', va='center', color='#888888',
+                     transform=self.ax.transAxes, fontsize=12)
+        self.ax.set_xticks([])
+        self.ax.set_yticks([])
+        for spine in self.ax.spines.values():
+            spine.set_visible(False)
+        self.canvas.draw()
+
+    def _plot_market_cap_chart(self, mcaps: Dict[str, float], days: int):
+        """Plot the market cap chart"""
+        self.ax.clear()
+        self.ax.set_facecolor("#1e1e1e")
+
+        if not mcaps:
+            self._clear_chart()
+            return
+
+        # Convert to sorted lists
+        sorted_dates = sorted(mcaps.keys())
+
+        # Filter to requested days
+        cutoff = datetime.now() - timedelta(days=days)
+        filtered = [(d, mcaps[d]) for d in sorted_dates
+                    if datetime.strptime(d, '%Y-%m-%d') >= cutoff]
+
+        if not filtered:
+            self._clear_chart()
+            return
+
+        dates = [datetime.strptime(d, '%Y-%m-%d') for d, _ in filtered]
+        values = [v for _, v in filtered]
+
+        # Determine color based on overall trend
+        start_mcap = values[0]
+        end_mcap = values[-1]
+        color = '#6bcf7f' if end_mcap >= start_mcap else '#ff6b6b'
+
+        # Plot
+        self.ax.fill_between(dates, values, alpha=0.3, color=color)
+        self.ax.plot(dates, values, linewidth=2, color=color)
+
+        # Styling
+        self.ax.set_xlabel("Date", fontsize=10, color='wheat')
+        self.ax.set_ylabel("Market Cap", fontsize=10, color='wheat')
+        self.ax.tick_params(colors='wheat', labelsize=9)
+        for spine in self.ax.spines.values():
+            spine.set_color('wheat')
+
+        # Format y-axis for market cap
+        def format_mcap(x, p):
+            if x >= 1e12:
+                return f'${x/1e12:.1f}T'
+            elif x >= 1e9:
+                return f'${x/1e9:.1f}B'
+            elif x >= 1e6:
+                return f'${x/1e6:.0f}M'
+            return f'${x:,.0f}'
+
+        self.ax.yaxis.set_major_formatter(plt.FuncFormatter(format_mcap))
+
+        # Add current market cap line
+        self.ax.axhline(y=end_mcap, color='#ffd93d', linestyle='--', linewidth=1, alpha=0.7)
+        self.ax.text(dates[-1], end_mcap, f' {format_mcap(end_mcap, None)}',
+                     color='#ffd93d', fontsize=9, va='center')
+
+        self.fig.autofmt_xdate()
+        self.fig.subplots_adjust(left=0.12, right=0.95, top=0.95, bottom=0.12)
+        self.canvas.draw()
 
     def _plot_chart(self, prices: Dict[str, float], days: int):
         """Plot the price chart"""
@@ -1169,6 +1335,7 @@ class CryptoDiscoveryTab:
     def update_display(self):
         """Called during refresh cycles"""
         self._ensure_ui_created()
+        self._update_last_refresh_label()
         # Refresh the list if preload is complete
         if self.preload_complete:
             self._populate_crypto_list()

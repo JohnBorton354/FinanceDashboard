@@ -3,16 +3,21 @@ Crypto Cache Module
 Provides caching for cryptocurrency data.
 Historical price data is scraped from Yahoo Finance / CoinGecko HTML pages.
 CoinGecko API is used only for realtime market data (coin list, coin details).
+
+Storage:
+  - Price history: SQLite database (crypto_price_history table)
+  - Market data/metrics: SQLite database (crypto_daily_metrics table)
+  - Market cap history: SQLite database (crypto_market_cap_history table)
+
+Note: Data is only refreshed when user explicitly requests it via the refresh button.
+No automatic background updates are performed.
 """
 
-import os
-import json
 import time
 import threading
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 import requests
-from bs4 import BeautifulSoup
 
 try:
     import ccxt
@@ -21,6 +26,17 @@ except ImportError:
     CCXT_AVAILABLE = False
 
 from Logger import Logger
+
+# Lazy import to avoid circular dependencies
+_data_manager_instance = None
+
+def _get_data_manager():
+    """Lazy getter for DataManager to avoid circular imports."""
+    global _data_manager_instance
+    if _data_manager_instance is None:
+        from data_manager import DataManager
+        _data_manager_instance = DataManager()
+    return _data_manager_instance
 
 # Global shutdown flag
 _shutdown_flag = False
@@ -128,17 +144,10 @@ def get_rate_limiter() -> CoinGeckoRateLimiter:
 
 
 class CryptoCache:
-    """Centralized cache manager for cryptocurrency data."""
+    """Centralized cache manager for cryptocurrency data using SQLite database."""
 
     _instance = None
-    _cache_dir = None
     _lock = threading.Lock()
-
-    CACHE_MAX_AGE = {
-        'coin_list': timedelta(hours=1),
-        'market_data': timedelta(minutes=30),
-        'price_history': timedelta(hours=6),
-    }
 
     @classmethod
     def get_instance(cls) -> 'CryptoCache':
@@ -150,175 +159,120 @@ class CryptoCache:
 
     @classmethod
     def set_cache_dir(cls, cache_dir: str):
-        cls._cache_dir = cache_dir
-        if cls._instance:
-            cls._instance._init_cache_dir()
+        """No-op for backwards compatibility. File-based caching is no longer used."""
+        pass
 
     def __init__(self):
         self.logger = Logger.get_instance()
         self._memory_cache: Dict = {}
-        self._init_cache_dir()
-
-    def _init_cache_dir(self):
-        if not self._cache_dir:
-            self._cache_dir = os.path.join(os.path.dirname(__file__), '..', 'CryptoCache')
-
-        self._dirs = {
-            'lists': os.path.join(self._cache_dir, 'lists'),
-            'market_data': os.path.join(self._cache_dir, 'market_data'),
-            'price_history': os.path.join(self._cache_dir, 'price_history'),
-        }
-
-        for dir_path in [self._cache_dir] + list(self._dirs.values()):
-            if not os.path.exists(dir_path):
-                try:
-                    os.makedirs(dir_path)
-                except Exception as e:
-                    self.logger.error(f"Failed to create cache directory {dir_path}: {e}")
-
-    def _read_cache_file(self, file_path: str) -> Optional[Dict]:
-        """Read JSON from cache file."""
-        try:
-            if os.path.exists(file_path):
-                with open(file_path, 'r', encoding='utf-8') as f:
-                    return json.load(f)
-        except Exception as e:
-            self.logger.error(f"Error reading cache file {file_path}: {e}")
-        return None
-
-    def _write_cache_file(self, file_path: str, data: Dict):
-        """Write JSON to cache file."""
-        try:
-            os.makedirs(os.path.dirname(file_path), exist_ok=True)
-            with open(file_path, 'w', encoding='utf-8') as f:
-                json.dump(data, f, indent=2)
-        except Exception as e:
-            self.logger.error(f"Error writing cache file {file_path}: {e}")
-
-    def _is_cache_fresh(self, file_path: str, max_age: timedelta) -> bool:
-        """Check if cache file is fresh enough."""
-        try:
-            if not os.path.exists(file_path):
-                return False
-            mtime = datetime.fromtimestamp(os.path.getmtime(file_path))
-            return datetime.now() - mtime < max_age
-        except Exception:
-            return False
-
-    def _is_from_today(self, file_path: str) -> bool:
-        """Return True if the cache file was written today (same calendar date)."""
-        try:
-            if not os.path.exists(file_path):
-                return False
-            data = self._read_cache_file(file_path)
-            if data and '_cached_at' in data:
-                cached_date = datetime.fromisoformat(data['_cached_at']).date()
-                return cached_date == datetime.now().date()
-            # Fall back to file mtime when _cached_at is absent
-            mtime_date = datetime.fromtimestamp(os.path.getmtime(file_path)).date()
-            return mtime_date == datetime.now().date()
-        except Exception:
-            return False
 
     # ------------------------------------------------------------------
-    # Coin List Methods
+    # Coin List Methods (memory cache only)
     # ------------------------------------------------------------------
 
     def get_coin_list(self) -> Optional[List[Dict]]:
-        """Get cached list of top coins (if already fetched today)."""
-        file_path = os.path.join(self._dirs['lists'], 'top_coins.json')
-        if self._is_from_today(file_path):
-            data = self._read_cache_file(file_path)
-            if data and 'coins' in data:
-                return data['coins']
-        return None
+        """Get cached list of top coins from memory."""
+        return self._memory_cache.get('coin_list')
 
     def get_stale_coin_list(self) -> Optional[List[Dict]]:
-        """Get cached coin list regardless of age."""
-        file_path = os.path.join(self._dirs['lists'], 'top_coins.json')
-        data = self._read_cache_file(file_path)
-        if data and 'coins' in data:
-            return data['coins']
-        return None
+        """Get cached coin list from memory."""
+        return self._memory_cache.get('coin_list')
 
     def save_coin_list(self, coins: List[Dict]):
-        """Save coin list to cache."""
-        file_path = os.path.join(self._dirs['lists'], 'top_coins.json')
-        data = {
-            '_cached_at': datetime.now().isoformat(),
-            'coins': coins
-        }
-        self._write_cache_file(file_path, data)
-        # Also update memory cache
+        """Save coin list to memory cache."""
         self._memory_cache['coin_list'] = coins
+        self._memory_cache['coin_list_updated'] = datetime.now().isoformat()
 
     # ------------------------------------------------------------------
-    # Market Data Methods (per-coin current data)
+    # Market Data Methods (database-backed daily metrics)
     # ------------------------------------------------------------------
 
     def get_market_data(self, coin_id: str) -> Optional[Dict]:
-        """Get cached market data for a coin (if already fetched today)."""
-        file_path = os.path.join(self._dirs['market_data'], f'{coin_id}.json')
-        if self._is_from_today(file_path):
-            return self._read_cache_file(file_path)
-        return None
+        """Get cached market data for a coin (today's metrics)."""
+        dm = _get_data_manager()
+        today_str = datetime.now().strftime('%Y-%m-%d')
+        return dm.get_crypto_daily_metrics(coin_id, today_str)
 
     def save_market_data(self, coin_id: str, data: Dict):
-        """Save market data for a coin."""
-        file_path = os.path.join(self._dirs['market_data'], f'{coin_id}.json')
-        data['_cached_at'] = datetime.now().isoformat()
-        self._write_cache_file(file_path, data)
+        """Save market data for a coin to database."""
+        dm = _get_data_manager()
+        today_str = datetime.now().strftime('%Y-%m-%d')
+
+        # Extract symbol and name for the crypto registry
+        symbol = data.get('symbol', '').upper()
+        name = data.get('name')
+        dm.get_or_create_crypto(coin_id, symbol, name)
+
+        # Save metrics
+        dm.save_crypto_daily_metrics(coin_id, today_str, data)
+
+        # Also save market cap to history if present
+        market_cap = data.get('market_cap')
+        if market_cap and float(market_cap) > 0:
+            dm.save_crypto_market_cap(coin_id, today_str, float(market_cap))
 
     def get_bulk_market_caps(self) -> Dict[str, float]:
-        """Get all cached market caps from coin list."""
-        cache_key = '_bulk_market_caps'
-        if cache_key in self._memory_cache:
-            return self._memory_cache[cache_key]
+        """Get all cached market caps."""
+        dm = _get_data_manager()
+        caps = dm.get_bulk_crypto_market_caps()
 
-        caps = {}
-        coins = self.get_stale_coin_list()
-        if coins:
-            for coin in coins:
-                coin_id = coin.get('id')
-                mcap = coin.get('market_cap', 0)
-                if coin_id and mcap:
-                    caps[coin_id] = float(mcap)
+        # Also check coin list for market caps if DB is empty
+        if not caps:
+            coins = self.get_stale_coin_list()
+            if coins:
+                for coin in coins:
+                    coin_id = coin.get('id')
+                    mcap = coin.get('market_cap', 0)
+                    if coin_id and mcap:
+                        caps[coin_id] = float(mcap)
 
-        self._memory_cache[cache_key] = caps
         return caps
 
     # ------------------------------------------------------------------
-    # Price History Methods
+    # Price History Methods (database-backed)
     # ------------------------------------------------------------------
 
     def get_price_history(self, coin_id: str) -> Optional[Dict[str, float]]:
-        """Get cached price history for a coin."""
-        file_path = os.path.join(self._dirs['price_history'], f'{coin_id}.json')
-        data = self._read_cache_file(file_path)
-        if data and 'prices' in data:
-            return data['prices']
-        return None
+        """Get cached price history for a coin from database."""
+        dm = _get_data_manager()
+        prices = dm.get_crypto_price_history(coin_id)
+        return prices if prices else None
 
     def save_price_history(self, coin_id: str, prices: Dict[str, float]):
-        """Save price history for a coin."""
-        file_path = os.path.join(self._dirs['price_history'], f'{coin_id}.json')
-        data = {
-            '_cached_at': datetime.now().isoformat(),
-            'coin_id': coin_id,
-            'prices': prices
-        }
-        self._write_cache_file(file_path, data)
+        """Save price history for a coin to database."""
+        dm = _get_data_manager()
+        dm.save_crypto_prices_bulk(coin_id, prices)
 
     def update_price_history(self, coin_id: str, new_prices: Dict[str, float]):
-        """Merge new prices into existing history."""
-        existing = self.get_price_history(coin_id) or {}
-        existing.update(new_prices)
-        self.save_price_history(coin_id, existing)
+        """Merge new prices into existing history (database handles upserts)."""
+        dm = _get_data_manager()
+        dm.save_crypto_prices_bulk(coin_id, new_prices)
+
+    def get_price_history_last_date(self, coin_id: str) -> Optional[str]:
+        """Get the most recent date in price history for a coin."""
+        dm = _get_data_manager()
+        return dm.get_crypto_price_history_last_date(coin_id)
 
     def is_price_history_fresh(self, coin_id: str) -> bool:
-        """Return True if price history was already fetched today."""
-        file_path = os.path.join(self._dirs['price_history'], f'{coin_id}.json')
-        return self._is_from_today(file_path)
+        """Return True if price history has today's date."""
+        today_str = datetime.now().strftime('%Y-%m-%d')
+        last_date = self.get_price_history_last_date(coin_id)
+        return last_date == today_str if last_date else False
+
+    # ------------------------------------------------------------------
+    # Market Cap History Caching (database-backed)
+    # ------------------------------------------------------------------
+
+    def get_market_cap_history(self, coin_id: str) -> Optional[Dict[str, float]]:
+        """Return the full cached {date: market_cap} history for a coin."""
+        dm = _get_data_manager()
+        return dm.get_crypto_market_cap_history(coin_id)
+
+    def save_market_cap_history(self, coin_id: str, market_caps: Dict[str, float]):
+        """Save market cap history for a coin."""
+        dm = _get_data_manager()
+        for date_str, mcap in market_caps.items():
+            dm.save_crypto_market_cap(coin_id, date_str, mcap)
 
     # ------------------------------------------------------------------
     # Cache Management
@@ -329,23 +283,20 @@ class CryptoCache:
         self._memory_cache.clear()
 
     def get_cache_stats(self) -> Dict:
-        """Get cache statistics."""
+        """Get cache statistics from database."""
+        dm = _get_data_manager()
         stats = {
-            'cache_dir': self._cache_dir,
-            'lists': 0,
-            'market_data': 0,
-            'price_history': 0,
+            'cryptos_tracked': 0,
         }
         try:
-            for category, dir_path in self._dirs.items():
-                if os.path.exists(dir_path):
-                    stats[category] = len(os.listdir(dir_path))
-        except Exception:
-            pass
+            cryptos = dm.get_all_cached_cryptos()
+            stats['cryptos_tracked'] = len(cryptos)
+        except Exception as e:
+            self.logger.error(f"Error getting cache stats: {e}")
         return stats
 
     def get_bulk_price_history(self, coin_ids: List[str]) -> Dict[str, Dict[str, float]]:
-        """Get price history for multiple coins from cache.
+        """Get price history for multiple coins from database.
 
         Args:
             coin_ids: List of CoinGecko coin IDs
@@ -353,12 +304,8 @@ class CryptoCache:
         Returns:
             Dict mapping coin_id to {date_str: price}
         """
-        result = {}
-        for coin_id in coin_ids:
-            prices = self.get_price_history(coin_id)
-            if prices:
-                result[coin_id] = prices
-        return result
+        dm = _get_data_manager()
+        return dm.get_bulk_crypto_price_history(coin_ids)
 
     def get_coins_needing_price_history(self, coin_ids: List[str]) -> Dict[str, Optional[str]]:
         """Check which coins need price history updates.
@@ -372,23 +319,9 @@ class CryptoCache:
               - last_date_str if history exists but may need update
             Only coins that need updating are included.
         """
-        needs_update = {}
-        for coin_id in coin_ids:
-            file_path = os.path.join(self._dirs['price_history'], f'{coin_id}.json')
-
-            if not os.path.exists(file_path):
-                # No history at all
-                needs_update[coin_id] = None
-            elif not self._is_from_today(file_path):
-                # Has history but stale
-                prices = self.get_price_history(coin_id)
-                if prices:
-                    last_date = max(prices.keys())
-                    needs_update[coin_id] = last_date
-                else:
-                    needs_update[coin_id] = None
-
-        return needs_update
+        dm = _get_data_manager()
+        today_str = datetime.now().strftime('%Y-%m-%d')
+        return dm.get_cryptos_needing_price_update(coin_ids, today_str)
 
 
 def get_cache() -> CryptoCache:

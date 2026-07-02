@@ -72,6 +72,13 @@ class StockSummaryTab:
         """Set reference to discovery tab for navigation"""
         self.discovery_tab = discovery_tab
 
+    def _yield_to_event_loop(self):
+        """Yield to the event loop to keep loading screen responsive"""
+        try:
+            self.frame.winfo_toplevel().update()
+        except Exception:
+            pass
+
     def _create_layout(self):
         """Create the tab layout"""
         # Main container with scrolling
@@ -80,20 +87,23 @@ class StockSummaryTab:
 
         # Top controls
         self._create_controls(main_frame)
+        self._yield_to_event_loop()
 
         # Create paned window for two columns
         paned = ttk.PanedWindow(main_frame, orient='horizontal')
         paned.pack(fill='both', expand=True, pady=(10, 0))
 
-        # Left side - Sector performance
+        # Left side - Sector performance (larger weight for more space)
         left_frame = ttk.Frame(paned)
-        paned.add(left_frame, weight=1)
+        paned.add(left_frame, weight=3)
         self._create_sector_section(left_frame)
+        self._yield_to_event_loop()
 
-        # Right side - Valuation analysis
+        # Right side - Valuation analysis (smaller weight)
         right_frame = ttk.Frame(paned)
-        paned.add(right_frame, weight=1)
+        paned.add(right_frame, weight=2)
         self._create_valuation_section(right_frame)
+        self._yield_to_event_loop()
 
     def _create_controls(self, parent):
         """Create control panel — two rows so controls fit on smaller screens."""
@@ -123,11 +133,11 @@ class StockSummaryTab:
 
     def _create_sector_section(self, parent):
         """Create sector performance section"""
-        # Sector performance chart
+        # Sector performance chart - larger size for better visibility
         chart_frame = ttk.LabelFrame(parent, text="Sector Performance", padding=5)
         chart_frame.pack(fill='both', expand=True)
 
-        self.sector_fig, self.sector_ax = plt.subplots(figsize=(6, 5))
+        self.sector_fig, self.sector_ax = plt.subplots(figsize=(9, 7))
         self.sector_fig.patch.set_facecolor("#1e1e1e")
         self.sector_ax.set_facecolor("#1e1e1e")
 

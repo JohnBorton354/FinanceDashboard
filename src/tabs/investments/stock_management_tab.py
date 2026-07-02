@@ -50,6 +50,13 @@ class StockManagementTab:
         self._ui_created = True
         self._create_layout()
 
+    def _yield_to_event_loop(self):
+        """Yield to the event loop to keep loading screen responsive"""
+        try:
+            self.frame.winfo_toplevel().update()
+        except Exception:
+            pass
+
     def _create_layout(self):
         """Create the tab layout"""
         # Main container with padding
@@ -58,18 +65,21 @@ class StockManagementTab:
 
         # Top section - Portfolio management
         self._create_portfolio_section(main_frame)
+        self._yield_to_event_loop()
 
         # Separator
         ttk.Separator(main_frame, orient='horizontal').pack(fill='x', pady=10)
 
         # Middle section - Add new holding form
         self._create_add_form(main_frame)
+        self._yield_to_event_loop()
 
         # Separator
         ttk.Separator(main_frame, orient='horizontal').pack(fill='x', pady=10)
 
         # Bottom section - Holdings table
         self._create_holdings_table(main_frame)
+        self._yield_to_event_loop()
 
     def _create_portfolio_section(self, parent):
         """Create portfolio management section with summary cards"""

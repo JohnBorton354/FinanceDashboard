@@ -336,6 +336,167 @@ class DataManager:
             except sqlite3.OperationalError:
                 pass  # Column already exists
 
+            # ============================================================
+            # STOCK/CRYPTO CACHE TABLES
+            # ============================================================
+
+            # Stock cache - registry of tracked stocks
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS stock_cache (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    symbol TEXT UNIQUE NOT NULL,
+                    name TEXT,
+                    sector TEXT,
+                    industry TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    closed_at TIMESTAMP
+                )
+            ''')
+
+            # Stock price history
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS stock_price_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    stock_id INTEGER NOT NULL,
+                    date DATE NOT NULL,
+                    close_price REAL NOT NULL,
+                    open_price REAL,
+                    high_price REAL,
+                    low_price REAL,
+                    volume INTEGER,
+                    FOREIGN KEY (stock_id) REFERENCES stock_cache(id),
+                    UNIQUE(stock_id, date)
+                )
+            ''')
+
+            # Stock market cap history
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS stock_market_cap_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    stock_id INTEGER NOT NULL,
+                    date DATE NOT NULL,
+                    market_cap REAL NOT NULL,
+                    FOREIGN KEY (stock_id) REFERENCES stock_cache(id),
+                    UNIQUE(stock_id, date)
+                )
+            ''')
+
+            # Stock daily metrics for buy/sell signals
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS stock_daily_metrics (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    stock_id INTEGER NOT NULL,
+                    date DATE NOT NULL,
+                    pe_ratio REAL,
+                    pb_ratio REAL,
+                    peg_ratio REAL,
+                    forward_pe REAL,
+                    dividend_yield REAL,
+                    profit_margin REAL,
+                    fifty_two_week_high REAL,
+                    fifty_two_week_low REAL,
+                    current_price REAL,
+                    sma_50 REAL,
+                    sma_200 REAL,
+                    rsi_14 REAL,
+                    volume INTEGER,
+                    avg_volume_10d INTEGER,
+                    beta REAL,
+                    FOREIGN KEY (stock_id) REFERENCES stock_cache(id),
+                    UNIQUE(stock_id, date)
+                )
+            ''')
+
+            # Crypto cache - registry of tracked cryptocurrencies
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS crypto_cache (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    coin_id TEXT UNIQUE NOT NULL,
+                    symbol TEXT NOT NULL,
+                    name TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    closed_at TIMESTAMP
+                )
+            ''')
+
+            # Crypto price history
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS crypto_price_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    crypto_id INTEGER NOT NULL,
+                    date DATE NOT NULL,
+                    close_price REAL NOT NULL,
+                    volume REAL,
+                    FOREIGN KEY (crypto_id) REFERENCES crypto_cache(id),
+                    UNIQUE(crypto_id, date)
+                )
+            ''')
+
+            # Crypto market cap history
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS crypto_market_cap_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    crypto_id INTEGER NOT NULL,
+                    date DATE NOT NULL,
+                    market_cap REAL NOT NULL,
+                    FOREIGN KEY (crypto_id) REFERENCES crypto_cache(id),
+                    UNIQUE(crypto_id, date)
+                )
+            ''')
+
+            # Crypto daily metrics for buy/sell signals
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS crypto_daily_metrics (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    crypto_id INTEGER NOT NULL,
+                    date DATE NOT NULL,
+                    circulating_supply REAL,
+                    total_supply REAL,
+                    max_supply REAL,
+                    market_cap_rank INTEGER,
+                    fully_diluted_valuation REAL,
+                    ath REAL,
+                    ath_change_percent REAL,
+                    atl REAL,
+                    atl_change_percent REAL,
+                    price_change_24h_pct REAL,
+                    price_change_7d_pct REAL,
+                    price_change_30d_pct REAL,
+                    sma_50 REAL,
+                    sma_200 REAL,
+                    rsi_14 REAL,
+                    volume_24h REAL,
+                    FOREIGN KEY (crypto_id) REFERENCES crypto_cache(id),
+                    UNIQUE(crypto_id, date)
+                )
+            ''')
+
+            # Indexes for stock/crypto cache tables
+            cursor.execute('''
+                CREATE INDEX IF NOT EXISTS idx_stock_price_history_stock_date
+                ON stock_price_history(stock_id, date)
+            ''')
+            cursor.execute('''
+                CREATE INDEX IF NOT EXISTS idx_stock_daily_metrics_stock_date
+                ON stock_daily_metrics(stock_id, date)
+            ''')
+            cursor.execute('''
+                CREATE INDEX IF NOT EXISTS idx_stock_market_cap_history_stock_date
+                ON stock_market_cap_history(stock_id, date)
+            ''')
+            cursor.execute('''
+                CREATE INDEX IF NOT EXISTS idx_crypto_price_history_crypto_date
+                ON crypto_price_history(crypto_id, date)
+            ''')
+            cursor.execute('''
+                CREATE INDEX IF NOT EXISTS idx_crypto_daily_metrics_crypto_date
+                ON crypto_daily_metrics(crypto_id, date)
+            ''')
+            cursor.execute('''
+                CREATE INDEX IF NOT EXISTS idx_crypto_market_cap_history_crypto_date
+                ON crypto_market_cap_history(crypto_id, date)
+            ''')
+
     def _populate_default_transaction_types(self, conn):
         self.logger.debug("Entered")
         """Populate transaction_types table with all possible combinations"""
@@ -3722,3 +3883,837 @@ class DataManager:
         except Exception as e:
             self.logger.error(f"Error importing tax data from JSON: {e}")
         return imported
+
+    # ============================================================
+    # STOCK CACHE MANAGEMENT
+    # ============================================================
+
+    def get_or_create_stock(self, symbol: str, name: str = None,
+                            sector: str = None, industry: str = None) -> Optional[int]:
+        """Get existing stock ID or create new entry. Returns stock_id."""
+        self.logger.debug(f"get_or_create_stock: {symbol}")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT id FROM stock_cache WHERE symbol = ?', (symbol.upper(),))
+                row = cursor.fetchone()
+                if row:
+                    # Update name/sector/industry if provided
+                    if name or sector or industry:
+                        updates = []
+                        values = []
+                        if name:
+                            updates.append("name = ?")
+                            values.append(name)
+                        if sector:
+                            updates.append("sector = ?")
+                            values.append(sector)
+                        if industry:
+                            updates.append("industry = ?")
+                            values.append(industry)
+                        if updates:
+                            values.append(symbol.upper())
+                            cursor.execute(f'''
+                                UPDATE stock_cache SET {", ".join(updates)} WHERE symbol = ?
+                            ''', values)
+                    return row[0]
+                else:
+                    cursor.execute('''
+                        INSERT INTO stock_cache (symbol, name, sector, industry)
+                        VALUES (?, ?, ?, ?)
+                    ''', (symbol.upper(), name, sector, industry))
+                    return cursor.lastrowid
+        except Exception as e:
+            self.logger.error(f"Error in get_or_create_stock: {e}")
+            return None
+
+    def get_stock_id(self, symbol: str) -> Optional[int]:
+        """Get stock ID by symbol, returns None if not found."""
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT id FROM stock_cache WHERE symbol = ?', (symbol.upper(),))
+                row = cursor.fetchone()
+                return row[0] if row else None
+        except Exception as e:
+            self.logger.error(f"Error getting stock ID: {e}")
+            return None
+
+    def close_stock(self, symbol: str) -> bool:
+        """Mark a stock as closed (no longer tracked)."""
+        self.logger.debug(f"close_stock: {symbol}")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    UPDATE stock_cache SET closed_at = CURRENT_TIMESTAMP WHERE symbol = ?
+                ''', (symbol.upper(),))
+                return cursor.rowcount > 0
+        except Exception as e:
+            self.logger.error(f"Error closing stock: {e}")
+            return False
+
+    def reopen_stock(self, symbol: str) -> bool:
+        """Reopen a previously closed stock."""
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    UPDATE stock_cache SET closed_at = NULL WHERE symbol = ?
+                ''', (symbol.upper(),))
+                return cursor.rowcount > 0
+        except Exception as e:
+            self.logger.error(f"Error reopening stock: {e}")
+            return False
+
+    def save_stock_price(self, symbol: str, date: str, close_price: float,
+                         open_price: float = None, high_price: float = None,
+                         low_price: float = None, volume: int = None) -> bool:
+        """Save a single price point for a stock."""
+        try:
+            stock_id = self.get_or_create_stock(symbol)
+            if not stock_id:
+                return False
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    INSERT OR REPLACE INTO stock_price_history
+                    (stock_id, date, close_price, open_price, high_price, low_price, volume)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                ''', (stock_id, date, close_price, open_price, high_price, low_price, volume))
+                return True
+        except Exception as e:
+            self.logger.error(f"Error saving stock price: {e}")
+            return False
+
+    def save_stock_prices_bulk(self, symbol: str, prices: Dict[str, float]) -> bool:
+        """Save multiple price points for a stock. prices = {date: close_price}."""
+        try:
+            stock_id = self.get_or_create_stock(symbol)
+            if not stock_id:
+                return False
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                for date, close_price in prices.items():
+                    cursor.execute('''
+                        INSERT OR REPLACE INTO stock_price_history
+                        (stock_id, date, close_price)
+                        VALUES (?, ?, ?)
+                    ''', (stock_id, date, close_price))
+                return True
+        except Exception as e:
+            self.logger.error(f"Error saving bulk stock prices: {e}")
+            return False
+
+    def get_stock_price_history(self, symbol: str, start_date: str = None,
+                                 end_date: str = None) -> Dict[str, float]:
+        """Get price history for a stock. Returns {date: close_price}."""
+        try:
+            stock_id = self.get_stock_id(symbol)
+            if not stock_id:
+                return {}
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                query = 'SELECT date, close_price FROM stock_price_history WHERE stock_id = ?'
+                params = [stock_id]
+                if start_date:
+                    query += ' AND date >= ?'
+                    params.append(start_date)
+                if end_date:
+                    query += ' AND date <= ?'
+                    params.append(end_date)
+                query += ' ORDER BY date'
+                cursor.execute(query, params)
+                return {row[0]: row[1] for row in cursor.fetchall()}
+        except Exception as e:
+            self.logger.error(f"Error getting stock price history: {e}")
+            return {}
+
+    def get_stock_price_history_last_date(self, symbol: str) -> Optional[str]:
+        """Get the most recent date in price history for a stock."""
+        try:
+            stock_id = self.get_stock_id(symbol)
+            if not stock_id:
+                return None
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT MAX(date) FROM stock_price_history WHERE stock_id = ?
+                ''', (stock_id,))
+                row = cursor.fetchone()
+                return row[0] if row and row[0] else None
+        except Exception as e:
+            self.logger.error(f"Error getting last price date: {e}")
+            return None
+
+    def save_stock_market_cap(self, symbol: str, date: str, market_cap: float) -> bool:
+        """Save market cap for a stock on a specific date."""
+        try:
+            stock_id = self.get_or_create_stock(symbol)
+            if not stock_id:
+                return False
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    INSERT OR REPLACE INTO stock_market_cap_history
+                    (stock_id, date, market_cap)
+                    VALUES (?, ?, ?)
+                ''', (stock_id, date, market_cap))
+                return True
+        except Exception as e:
+            self.logger.error(f"Error saving market cap: {e}")
+            return False
+
+    def get_stock_market_cap_history(self, symbol: str, start_date: str = None,
+                                      end_date: str = None) -> Dict[str, float]:
+        """Get market cap history. Returns {date: market_cap}."""
+        try:
+            stock_id = self.get_stock_id(symbol)
+            if not stock_id:
+                return {}
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                query = 'SELECT date, market_cap FROM stock_market_cap_history WHERE stock_id = ?'
+                params = [stock_id]
+                if start_date:
+                    query += ' AND date >= ?'
+                    params.append(start_date)
+                if end_date:
+                    query += ' AND date <= ?'
+                    params.append(end_date)
+                query += ' ORDER BY date'
+                cursor.execute(query, params)
+                return {row[0]: row[1] for row in cursor.fetchall()}
+        except Exception as e:
+            self.logger.error(f"Error getting market cap history: {e}")
+            return {}
+
+    def save_stock_daily_metrics(self, symbol: str, date: str, metrics: Dict) -> bool:
+        """Save daily metrics for a stock."""
+        try:
+            stock_id = self.get_or_create_stock(symbol)
+            if not stock_id:
+                return False
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    INSERT OR REPLACE INTO stock_daily_metrics
+                    (stock_id, date, pe_ratio, pb_ratio, peg_ratio, forward_pe,
+                     dividend_yield, profit_margin, fifty_two_week_high, fifty_two_week_low,
+                     current_price, sma_50, sma_200, rsi_14, volume, avg_volume_10d, beta)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ''', (
+                    stock_id, date,
+                    metrics.get('pe_ratio'),
+                    metrics.get('pb_ratio'),
+                    metrics.get('peg_ratio'),
+                    metrics.get('forward_pe'),
+                    metrics.get('dividend_yield'),
+                    metrics.get('profit_margin'),
+                    metrics.get('fifty_two_week_high') or metrics.get('fiftyTwoWeekHigh'),
+                    metrics.get('fifty_two_week_low') or metrics.get('fiftyTwoWeekLow'),
+                    metrics.get('current_price') or metrics.get('currentPrice'),
+                    metrics.get('sma_50'),
+                    metrics.get('sma_200'),
+                    metrics.get('rsi_14'),
+                    metrics.get('volume'),
+                    metrics.get('avg_volume_10d'),
+                    metrics.get('beta')
+                ))
+                return True
+        except Exception as e:
+            self.logger.error(f"Error saving stock daily metrics: {e}")
+            return False
+
+    def get_stock_daily_metrics(self, symbol: str, date: str = None) -> Optional[Dict]:
+        """Get daily metrics for a stock. If date is None, returns most recent."""
+        try:
+            stock_id = self.get_stock_id(symbol)
+            if not stock_id:
+                return None
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                if date:
+                    cursor.execute('''
+                        SELECT * FROM stock_daily_metrics WHERE stock_id = ? AND date = ?
+                    ''', (stock_id, date))
+                else:
+                    cursor.execute('''
+                        SELECT * FROM stock_daily_metrics WHERE stock_id = ?
+                        ORDER BY date DESC LIMIT 1
+                    ''', (stock_id,))
+                row = cursor.fetchone()
+                return dict(row) if row else None
+        except Exception as e:
+            self.logger.error(f"Error getting stock daily metrics: {e}")
+            return None
+
+    def get_stocks_needing_price_update(self, symbols: List[str], today_str: str = None) -> Dict[str, Optional[str]]:
+        """Return symbols that need price updates.
+
+        Returns dict of {symbol: last_date} where last_date is None if no history exists.
+        """
+        if today_str is None:
+            today_str = datetime.now().strftime('%Y-%m-%d')
+        needs: Dict[str, Optional[str]] = {}
+        for symbol in symbols:
+            last_date = self.get_stock_price_history_last_date(symbol)
+            if last_date is None:
+                needs[symbol] = None
+            elif last_date < today_str:
+                needs[symbol] = last_date
+        return needs
+
+    def get_bulk_stock_price_history(self, symbols: List[str]) -> Dict[str, Dict[str, float]]:
+        """Get price history for multiple symbols."""
+        result = {}
+        for symbol in symbols:
+            prices = self.get_stock_price_history(symbol)
+            if prices:
+                result[symbol] = prices
+        return result
+
+    def get_bulk_market_caps(self) -> Dict[str, float]:
+        """Get most recent market cap for all stocks."""
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT sc.symbol, mh.market_cap
+                    FROM stock_cache sc
+                    INNER JOIN (
+                        SELECT stock_id, market_cap, MAX(date) as max_date
+                        FROM stock_market_cap_history
+                        GROUP BY stock_id
+                    ) mh ON sc.id = mh.stock_id
+                ''')
+                return {row[0]: row[1] for row in cursor.fetchall()}
+        except Exception as e:
+            self.logger.error(f"Error getting bulk market caps: {e}")
+            return {}
+
+    def get_all_cached_stocks(self, include_closed: bool = False) -> List[Dict]:
+        """Get all cached stocks."""
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                if include_closed:
+                    cursor.execute('SELECT * FROM stock_cache ORDER BY symbol')
+                else:
+                    cursor.execute('SELECT * FROM stock_cache WHERE closed_at IS NULL ORDER BY symbol')
+                return [dict(row) for row in cursor.fetchall()]
+        except Exception as e:
+            self.logger.error(f"Error getting cached stocks: {e}")
+            return []
+
+    # ============================================================
+    # CRYPTO CACHE MANAGEMENT
+    # ============================================================
+
+    def get_or_create_crypto(self, coin_id: str, symbol: str = None,
+                              name: str = None) -> Optional[int]:
+        """Get existing crypto ID or create new entry. Returns crypto_id."""
+        self.logger.debug(f"get_or_create_crypto: {coin_id}")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT id FROM crypto_cache WHERE coin_id = ?', (coin_id.lower(),))
+                row = cursor.fetchone()
+                if row:
+                    # Update symbol/name if provided
+                    if symbol or name:
+                        updates = []
+                        values = []
+                        if symbol:
+                            updates.append("symbol = ?")
+                            values.append(symbol.upper())
+                        if name:
+                            updates.append("name = ?")
+                            values.append(name)
+                        if updates:
+                            values.append(coin_id.lower())
+                            cursor.execute(f'''
+                                UPDATE crypto_cache SET {", ".join(updates)} WHERE coin_id = ?
+                            ''', values)
+                    return row[0]
+                else:
+                    # Use coin_id as symbol fallback if no symbol provided (symbol is NOT NULL)
+                    actual_symbol = symbol.upper() if symbol else coin_id.upper()
+                    cursor.execute('''
+                        INSERT INTO crypto_cache (coin_id, symbol, name)
+                        VALUES (?, ?, ?)
+                    ''', (coin_id.lower(), actual_symbol, name))
+                    return cursor.lastrowid
+        except Exception as e:
+            self.logger.error(f"Error in get_or_create_crypto: {e}")
+            return None
+
+    def get_crypto_id(self, coin_id: str) -> Optional[int]:
+        """Get crypto ID by coin_id, returns None if not found."""
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT id FROM crypto_cache WHERE coin_id = ?', (coin_id.lower(),))
+                row = cursor.fetchone()
+                return row[0] if row else None
+        except Exception as e:
+            self.logger.error(f"Error getting crypto ID: {e}")
+            return None
+
+    def close_crypto(self, coin_id: str) -> bool:
+        """Mark a crypto as closed (no longer tracked)."""
+        self.logger.debug(f"close_crypto: {coin_id}")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    UPDATE crypto_cache SET closed_at = CURRENT_TIMESTAMP WHERE coin_id = ?
+                ''', (coin_id.lower(),))
+                return cursor.rowcount > 0
+        except Exception as e:
+            self.logger.error(f"Error closing crypto: {e}")
+            return False
+
+    def save_crypto_price(self, coin_id: str, date: str, close_price: float,
+                          volume: float = None) -> bool:
+        """Save a single price point for a crypto."""
+        try:
+            crypto_id = self.get_or_create_crypto(coin_id)
+            if not crypto_id:
+                return False
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    INSERT OR REPLACE INTO crypto_price_history
+                    (crypto_id, date, close_price, volume)
+                    VALUES (?, ?, ?, ?)
+                ''', (crypto_id, date, close_price, volume))
+                return True
+        except Exception as e:
+            self.logger.error(f"Error saving crypto price: {e}")
+            return False
+
+    def save_crypto_prices_bulk(self, coin_id: str, prices: Dict[str, float]) -> bool:
+        """Save multiple price points for a crypto. prices = {date: close_price}."""
+        try:
+            crypto_id = self.get_or_create_crypto(coin_id)
+            if not crypto_id:
+                return False
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                for date, close_price in prices.items():
+                    cursor.execute('''
+                        INSERT OR REPLACE INTO crypto_price_history
+                        (crypto_id, date, close_price)
+                        VALUES (?, ?, ?)
+                    ''', (crypto_id, date, close_price))
+                return True
+        except Exception as e:
+            self.logger.error(f"Error saving bulk crypto prices: {e}")
+            return False
+
+    def get_crypto_price_history(self, coin_id: str, start_date: str = None,
+                                  end_date: str = None) -> Dict[str, float]:
+        """Get price history for a crypto. Returns {date: close_price}."""
+        try:
+            crypto_id = self.get_crypto_id(coin_id)
+            if not crypto_id:
+                return {}
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                query = 'SELECT date, close_price FROM crypto_price_history WHERE crypto_id = ?'
+                params = [crypto_id]
+                if start_date:
+                    query += ' AND date >= ?'
+                    params.append(start_date)
+                if end_date:
+                    query += ' AND date <= ?'
+                    params.append(end_date)
+                query += ' ORDER BY date'
+                cursor.execute(query, params)
+                return {row[0]: row[1] for row in cursor.fetchall()}
+        except Exception as e:
+            self.logger.error(f"Error getting crypto price history: {e}")
+            return {}
+
+    def get_crypto_price_history_last_date(self, coin_id: str) -> Optional[str]:
+        """Get the most recent date in price history for a crypto."""
+        try:
+            crypto_id = self.get_crypto_id(coin_id)
+            if not crypto_id:
+                return None
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT MAX(date) FROM crypto_price_history WHERE crypto_id = ?
+                ''', (crypto_id,))
+                row = cursor.fetchone()
+                return row[0] if row and row[0] else None
+        except Exception as e:
+            self.logger.error(f"Error getting last crypto price date: {e}")
+            return None
+
+    def save_crypto_market_cap(self, coin_id: str, date: str, market_cap: float) -> bool:
+        """Save market cap for a crypto on a specific date."""
+        try:
+            crypto_id = self.get_or_create_crypto(coin_id)
+            if not crypto_id:
+                return False
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    INSERT OR REPLACE INTO crypto_market_cap_history
+                    (crypto_id, date, market_cap)
+                    VALUES (?, ?, ?)
+                ''', (crypto_id, date, market_cap))
+                return True
+        except Exception as e:
+            self.logger.error(f"Error saving crypto market cap: {e}")
+            return False
+
+    def get_crypto_market_cap_history(self, coin_id: str, start_date: str = None,
+                                       end_date: str = None) -> Dict[str, float]:
+        """Get market cap history. Returns {date: market_cap}."""
+        try:
+            crypto_id = self.get_crypto_id(coin_id)
+            if not crypto_id:
+                return {}
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                query = 'SELECT date, market_cap FROM crypto_market_cap_history WHERE crypto_id = ?'
+                params = [crypto_id]
+                if start_date:
+                    query += ' AND date >= ?'
+                    params.append(start_date)
+                if end_date:
+                    query += ' AND date <= ?'
+                    params.append(end_date)
+                query += ' ORDER BY date'
+                cursor.execute(query, params)
+                return {row[0]: row[1] for row in cursor.fetchall()}
+        except Exception as e:
+            self.logger.error(f"Error getting crypto market cap history: {e}")
+            return {}
+
+    def save_crypto_daily_metrics(self, coin_id: str, date: str, metrics: Dict) -> bool:
+        """Save daily metrics for a crypto."""
+        try:
+            crypto_id = self.get_or_create_crypto(coin_id)
+            if not crypto_id:
+                return False
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    INSERT OR REPLACE INTO crypto_daily_metrics
+                    (crypto_id, date, circulating_supply, total_supply, max_supply,
+                     market_cap_rank, fully_diluted_valuation, ath, ath_change_percent,
+                     atl, atl_change_percent, price_change_24h_pct, price_change_7d_pct,
+                     price_change_30d_pct, sma_50, sma_200, rsi_14, volume_24h)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ''', (
+                    crypto_id, date,
+                    metrics.get('circulating_supply'),
+                    metrics.get('total_supply'),
+                    metrics.get('max_supply'),
+                    metrics.get('market_cap_rank'),
+                    metrics.get('fully_diluted_valuation'),
+                    metrics.get('ath'),
+                    metrics.get('ath_change_percent'),
+                    metrics.get('atl'),
+                    metrics.get('atl_change_percent'),
+                    metrics.get('price_change_24h_pct') or metrics.get('price_change_percentage_24h'),
+                    metrics.get('price_change_7d_pct') or metrics.get('price_change_percentage_7d'),
+                    metrics.get('price_change_30d_pct') or metrics.get('price_change_percentage_30d'),
+                    metrics.get('sma_50'),
+                    metrics.get('sma_200'),
+                    metrics.get('rsi_14'),
+                    metrics.get('volume_24h') or metrics.get('total_volume')
+                ))
+                return True
+        except Exception as e:
+            self.logger.error(f"Error saving crypto daily metrics: {e}")
+            return False
+
+    def get_crypto_daily_metrics(self, coin_id: str, date: str = None) -> Optional[Dict]:
+        """Get daily metrics for a crypto. If date is None, returns most recent."""
+        try:
+            crypto_id = self.get_crypto_id(coin_id)
+            if not crypto_id:
+                return None
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                if date:
+                    cursor.execute('''
+                        SELECT * FROM crypto_daily_metrics WHERE crypto_id = ? AND date = ?
+                    ''', (crypto_id, date))
+                else:
+                    cursor.execute('''
+                        SELECT * FROM crypto_daily_metrics WHERE crypto_id = ?
+                        ORDER BY date DESC LIMIT 1
+                    ''', (crypto_id,))
+                row = cursor.fetchone()
+                return dict(row) if row else None
+        except Exception as e:
+            self.logger.error(f"Error getting crypto daily metrics: {e}")
+            return None
+
+    def get_cryptos_needing_price_update(self, coin_ids: List[str], today_str: str = None) -> Dict[str, Optional[str]]:
+        """Return coin_ids that need price updates."""
+        if today_str is None:
+            today_str = datetime.now().strftime('%Y-%m-%d')
+        needs: Dict[str, Optional[str]] = {}
+        for coin_id in coin_ids:
+            last_date = self.get_crypto_price_history_last_date(coin_id)
+            if last_date is None:
+                needs[coin_id] = None
+            elif last_date < today_str:
+                needs[coin_id] = last_date
+        return needs
+
+    def get_bulk_crypto_price_history(self, coin_ids: List[str]) -> Dict[str, Dict[str, float]]:
+        """Get price history for multiple cryptos."""
+        result = {}
+        for coin_id in coin_ids:
+            prices = self.get_crypto_price_history(coin_id)
+            if prices:
+                result[coin_id] = prices
+        return result
+
+    def get_bulk_crypto_market_caps(self) -> Dict[str, float]:
+        """Get most recent market cap for all cryptos."""
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT cc.coin_id, mh.market_cap
+                    FROM crypto_cache cc
+                    INNER JOIN (
+                        SELECT crypto_id, market_cap, MAX(date) as max_date
+                        FROM crypto_market_cap_history
+                        GROUP BY crypto_id
+                    ) mh ON cc.id = mh.crypto_id
+                ''')
+                return {row[0]: row[1] for row in cursor.fetchall()}
+        except Exception as e:
+            self.logger.error(f"Error getting bulk crypto market caps: {e}")
+            return {}
+
+    def get_all_cached_cryptos(self, include_closed: bool = False) -> List[Dict]:
+        """Get all cached cryptos."""
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                if include_closed:
+                    cursor.execute('SELECT * FROM crypto_cache ORDER BY coin_id')
+                else:
+                    cursor.execute('SELECT * FROM crypto_cache WHERE closed_at IS NULL ORDER BY coin_id')
+                return [dict(row) for row in cursor.fetchall()]
+        except Exception as e:
+            self.logger.error(f"Error getting cached cryptos: {e}")
+            return []
+
+    # ============================================================
+    # TECHNICAL INDICATOR CALCULATIONS
+    # ============================================================
+
+    @staticmethod
+    def calculate_sma(prices: List[float], period: int) -> Optional[float]:
+        """Calculate Simple Moving Average for a list of prices.
+
+        Args:
+            prices: List of prices in chronological order (oldest first)
+            period: Number of periods for the SMA (e.g., 50, 200)
+
+        Returns:
+            SMA value or None if not enough data
+        """
+        if len(prices) < period:
+            return None
+        return sum(prices[-period:]) / period
+
+    @staticmethod
+    def calculate_rsi(prices: List[float], period: int = 14) -> Optional[float]:
+        """Calculate Relative Strength Index.
+
+        RSI = 100 - (100 / (1 + RS))
+        RS = Average Gain / Average Loss over the period
+
+        Args:
+            prices: List of prices in chronological order (oldest first)
+            period: Number of periods for RSI (default 14)
+
+        Returns:
+            RSI value (0-100) or None if not enough data
+        """
+        if len(prices) < period + 1:
+            return None
+
+        # Calculate price changes
+        changes = [prices[i] - prices[i-1] for i in range(1, len(prices))]
+
+        # Get the most recent 'period' changes
+        recent_changes = changes[-period:]
+
+        # Separate gains and losses
+        gains = [c if c > 0 else 0 for c in recent_changes]
+        losses = [-c if c < 0 else 0 for c in recent_changes]
+
+        avg_gain = sum(gains) / period
+        avg_loss = sum(losses) / period
+
+        if avg_loss == 0:
+            return 100.0  # No losses means RSI is 100
+
+        rs = avg_gain / avg_loss
+        rsi = 100 - (100 / (1 + rs))
+        return round(rsi, 2)
+
+    @staticmethod
+    def calculate_avg_volume(volumes: List[int], period: int = 10) -> Optional[int]:
+        """Calculate average volume over a period.
+
+        Args:
+            volumes: List of volumes in chronological order
+            period: Number of periods to average (default 10)
+
+        Returns:
+            Average volume or None if not enough data
+        """
+        if len(volumes) < period:
+            return None
+        return int(sum(volumes[-period:]) / period)
+
+    def calculate_stock_technicals(self, symbol: str, as_of_date: str = None) -> Dict:
+        """Calculate technical indicators for a stock based on price history.
+
+        Args:
+            symbol: Stock symbol
+            as_of_date: Date to calculate as of (default: today)
+
+        Returns:
+            Dict with sma_50, sma_200, rsi_14, avg_volume_10d
+        """
+        try:
+            # Get price history
+            prices_dict = self.get_stock_price_history(symbol)
+            if not prices_dict:
+                return {}
+
+            # Sort by date and get prices list
+            sorted_dates = sorted(prices_dict.keys())
+            if as_of_date:
+                sorted_dates = [d for d in sorted_dates if d <= as_of_date]
+
+            prices = [prices_dict[d] for d in sorted_dates]
+
+            result = {
+                'sma_50': self.calculate_sma(prices, 50),
+                'sma_200': self.calculate_sma(prices, 200),
+                'rsi_14': self.calculate_rsi(prices, 14),
+            }
+
+            # Get volume data for avg_volume_10d
+            stock_id = self.get_stock_id(symbol)
+            if stock_id:
+                with self.get_connection() as conn:
+                    cursor = conn.cursor()
+                    query = '''
+                        SELECT volume FROM stock_price_history
+                        WHERE stock_id = ? AND volume IS NOT NULL
+                        ORDER BY date DESC LIMIT 10
+                    '''
+                    cursor.execute(query, (stock_id,))
+                    volumes = [row[0] for row in cursor.fetchall() if row[0]]
+                    if volumes:
+                        result['avg_volume_10d'] = int(sum(volumes) / len(volumes))
+
+            return result
+        except Exception as e:
+            self.logger.error(f"Error calculating stock technicals: {e}")
+            return {}
+
+    def calculate_crypto_technicals(self, coin_id: str, as_of_date: str = None) -> Dict:
+        """Calculate technical indicators for a crypto based on price history.
+
+        Args:
+            coin_id: Crypto coin ID
+            as_of_date: Date to calculate as of (default: today)
+
+        Returns:
+            Dict with sma_50, sma_200, rsi_14
+        """
+        try:
+            # Get price history
+            prices_dict = self.get_crypto_price_history(coin_id)
+            if not prices_dict:
+                return {}
+
+            # Sort by date and get prices list
+            sorted_dates = sorted(prices_dict.keys())
+            if as_of_date:
+                sorted_dates = [d for d in sorted_dates if d <= as_of_date]
+
+            prices = [prices_dict[d] for d in sorted_dates]
+
+            return {
+                'sma_50': self.calculate_sma(prices, 50),
+                'sma_200': self.calculate_sma(prices, 200),
+                'rsi_14': self.calculate_rsi(prices, 14),
+            }
+        except Exception as e:
+            self.logger.error(f"Error calculating crypto technicals: {e}")
+            return {}
+
+    def update_stock_technicals(self, symbol: str, date: str = None) -> bool:
+        """Calculate and update technical indicators for a stock's daily metrics.
+
+        Args:
+            symbol: Stock symbol
+            date: Date to update (default: today)
+
+        Returns:
+            True if successful
+        """
+        if date is None:
+            date = datetime.now().strftime('%Y-%m-%d')
+
+        try:
+            technicals = self.calculate_stock_technicals(symbol, date)
+            if not technicals:
+                return False
+
+            # Get existing metrics or create new
+            metrics = self.get_stock_daily_metrics(symbol, date) or {}
+            metrics.update(technicals)
+
+            return self.save_stock_daily_metrics(symbol, date, metrics)
+        except Exception as e:
+            self.logger.error(f"Error updating stock technicals: {e}")
+            return False
+
+    def update_crypto_technicals(self, coin_id: str, date: str = None) -> bool:
+        """Calculate and update technical indicators for a crypto's daily metrics.
+
+        Args:
+            coin_id: Crypto coin ID
+            date: Date to update (default: today)
+
+        Returns:
+            True if successful
+        """
+        if date is None:
+            date = datetime.now().strftime('%Y-%m-%d')
+
+        try:
+            technicals = self.calculate_crypto_technicals(coin_id, date)
+            if not technicals:
+                return False
+
+            # Get existing metrics or create new
+            metrics = self.get_crypto_daily_metrics(coin_id, date) or {}
+            metrics.update(technicals)
+
+            return self.save_crypto_daily_metrics(coin_id, date, metrics)
+        except Exception as e:
+            self.logger.error(f"Error updating crypto technicals: {e}")
+            return False
