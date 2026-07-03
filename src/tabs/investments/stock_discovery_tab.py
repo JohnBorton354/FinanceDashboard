@@ -803,10 +803,9 @@ def get_stock_data(cache_only: bool = False) -> List[tuple]:
 
 
 def load_stock_data_from_cache() -> List[tuple]:
-    """Load stock data from cache only - no network calls.
+    """Load stock data from cache/database. If no cached data exists, scrape from Wikipedia.
 
-    Returns cached stock lists + ETF data. If no cached lists exist,
-    returns only ETF data.
+    Returns cached stock lists + ETF data.
     """
     global _stock_data_cache, _stock_data_loaded
 
@@ -817,7 +816,7 @@ def load_stock_data_from_cache() -> List[tuple]:
     cache = get_cache()
     all_stocks = {}
 
-    # Try to load each cached list
+    # Try to load each cached list (now backed by database)
     for list_name in ['sp500', 'nasdaq100', 'sp400', 'sp600', 'russell1000']:
         cached = cache.get_stock_list(list_name) or cache.get_stale_stock_list(list_name)
         if cached:
@@ -826,18 +825,19 @@ def load_stock_data_from_cache() -> List[tuple]:
                 if stock[0] not in all_stocks:
                     all_stocks[stock[0]] = stock
 
+    # If no stock data in cache/database, trigger scraping from Wikipedia
+    has_stock_data = any(s[3] == 'Stock' for s in all_stocks.values()) if all_stocks else False
+    if not has_stock_data:
+        logger.info("No stock data in cache - triggering Wikipedia scrape")
+        return load_stock_data()  # This will scrape and save to database
+
     # ETFs always included (static data, no network needed)
     for etf in ETF_DATA:
         all_stocks[etf[0]] = etf
 
-    if all_stocks:
-        _stock_data_cache = list(all_stocks.values())
-        _stock_data_loaded = True
-        logger.info(f"Loaded {len(_stock_data_cache)} securities from cache")
-    else:
-        # No cached data - return just ETFs
-        _stock_data_cache = list(ETF_DATA)
-        logger.info("No cached stock lists, returning ETFs only")
+    _stock_data_cache = list(all_stocks.values())
+    _stock_data_loaded = True
+    logger.info(f"Loaded {len(_stock_data_cache)} securities from cache")
 
     return _stock_data_cache
 

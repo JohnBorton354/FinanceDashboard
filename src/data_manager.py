@@ -447,6 +447,22 @@ class DataManager:
                 )
             ''')
 
+            # Stock securities list - persisted index components (S&P 500, Russell, etc.)
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS stock_securities (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    symbol TEXT NOT NULL,
+                    name TEXT,
+                    sector TEXT,
+                    security_type TEXT DEFAULT 'Stock',
+                    is_sp500 INTEGER DEFAULT 0,
+                    list_name TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(symbol, list_name)
+                )
+            ''')
+
             # Crypto cache - registry of tracked cryptocurrencies
             cursor.execute('''
                 CREATE TABLE IF NOT EXISTS crypto_cache (
@@ -4224,6 +4240,103 @@ class DataManager:
         except Exception as e:
             self.logger.error(f"Error getting stock daily metrics: {e}")
             return None
+
+    # ========================================
+    # Stock Securities List (Index Components)
+    # ========================================
+
+    def save_stock_list(self, list_name: str, stocks: List[tuple]) -> bool:
+        """Save a stock list (e.g., S&P 500, Russell 1000) to the database.
+
+        Args:
+            list_name: Name of the list (e.g., 'sp500', 'russell1000')
+            stocks: List of tuples (symbol, name, sector, security_type, is_sp500)
+        """
+        if not stocks:
+            return False
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+                for stock in stocks:
+                    if len(stock) >= 5:
+                        symbol, name, sector, security_type, is_sp500 = stock[:5]
+                    elif len(stock) >= 4:
+                        symbol, name, sector, security_type = stock[:4]
+                        is_sp500 = 0
+                    else:
+                        continue
+
+                    cursor.execute('''
+                        INSERT OR REPLACE INTO stock_securities
+                        (symbol, name, sector, security_type, is_sp500, list_name, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ''', (symbol, name, sector, security_type, 1 if is_sp500 else 0, list_name, now))
+
+                conn.commit()
+                self.logger.info(f"Saved {len(stocks)} stocks to {list_name}")
+                return True
+        except Exception as e:
+            self.logger.error(f"Error saving stock list {list_name}: {e}")
+            return False
+
+    def get_stock_list(self, list_name: str) -> Optional[List[tuple]]:
+        """Get a saved stock list from the database.
+
+        Returns list of tuples (symbol, name, sector, security_type, is_sp500)
+        """
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT symbol, name, sector, security_type, is_sp500
+                    FROM stock_securities WHERE list_name = ?
+                    ORDER BY symbol
+                ''', (list_name,))
+                rows = cursor.fetchall()
+                if rows:
+                    return [(row['symbol'], row['name'], row['sector'],
+                             row['security_type'], bool(row['is_sp500'])) for row in rows]
+                return None
+        except Exception as e:
+            self.logger.error(f"Error getting stock list {list_name}: {e}")
+            return None
+
+    def get_stock_list_last_update(self, list_name: str) -> Optional[str]:
+        """Get the last update timestamp for a stock list."""
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT MAX(updated_at) as last_update FROM stock_securities WHERE list_name = ?
+                ''', (list_name,))
+                row = cursor.fetchone()
+                return row['last_update'] if row and row['last_update'] else None
+        except Exception as e:
+            self.logger.error(f"Error getting stock list update time: {e}")
+            return None
+
+    def get_all_securities(self) -> List[tuple]:
+        """Get all unique securities across all lists.
+
+        Returns list of tuples (symbol, name, sector, security_type, is_sp500)
+        """
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT DISTINCT symbol, name, sector, security_type, MAX(is_sp500) as is_sp500
+                    FROM stock_securities
+                    GROUP BY symbol
+                    ORDER BY symbol
+                ''')
+                rows = cursor.fetchall()
+                return [(row['symbol'], row['name'], row['sector'],
+                         row['security_type'], bool(row['is_sp500'])) for row in rows]
+        except Exception as e:
+            self.logger.error(f"Error getting all securities: {e}")
+            return []
 
     def get_stocks_needing_price_update(self, symbols: List[str], today_str: str = None) -> Dict[str, Optional[str]]:
         """Return symbols that need price updates.

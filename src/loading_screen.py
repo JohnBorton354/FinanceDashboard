@@ -59,6 +59,7 @@ class LoadingScreen:
         self._launch_button = None
         self._version_label = None
         self._transitioning = False
+        self._loading_complete = False  # Separate flag for dots animation
         self._lift_timer_active = False
         self._bg_canvas = None
         self._progress = 0
@@ -450,7 +451,7 @@ class LoadingScreen:
         self._dots_count = (self._dots_count + 1) % 4
         dots = "." * self._dots_count
 
-        if self._status_label and not self._transitioning:
+        if self._status_label and not self._loading_complete:
             try:
                 base_text = self._status_text.rstrip('.')
                 self._status_label.config(text=f"{base_text}{dots}")
@@ -666,7 +667,9 @@ class LoadingScreen:
 
     def complete(self):
         """Signal that loading is complete and show Launch button"""
-        # Keep animations running for visual appeal while waiting for launch
+        # Stop all animations
+        self._animation_running = False
+        self._loading_complete = True  # Prevents dots animation from overwriting status
         self.ensure_on_top()
 
         # Update progress to 100%

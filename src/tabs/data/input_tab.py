@@ -346,6 +346,7 @@ class InputTab:
         action_button_frame = ttk.Frame(list_frame)
         action_button_frame.pack(pady=5)
         
+        ttk.Button(action_button_frame, text="Clone Selected", command=self.clone_transaction).pack(side='left', padx=5)
         ttk.Button(action_button_frame, text="Delete Selected", command=self.delete_transaction).pack(side='left', padx=5)
 
     def _sort_column(self, col):
@@ -900,7 +901,47 @@ class InputTab:
 
             except Exception as e:
                 show_error(self.frame, "Error", f"Error deleting transactions: {str(e)}")
-    
+
+    def clone_transaction(self):
+        """Clone the selected transaction with today's date"""
+        self.logger.debug("Entered")
+
+        selected = self.transaction_tree.selection()
+        if not selected:
+            show_warning(self.frame, "Warning", "Please select a transaction to clone")
+            return
+
+        if len(selected) > 1:
+            show_warning(self.frame, "Warning", "Please select only one transaction to clone")
+            return
+
+        try:
+            transaction_id = selected[0]
+            transaction = self.data_manager.get_transaction_by_id(transaction_id)
+
+            if not transaction:
+                show_error(self.frame, "Error", "Could not find the selected transaction")
+                return
+
+            # Create a new transaction with the same data but today's date
+            today = datetime.now().strftime('%Y-%m-%d')
+
+            if self.data_manager.add_transaction(
+                today,
+                transaction['amount'],
+                transaction['description'],
+                transaction['type'],
+                transaction['category'],
+                transaction['subcategory']
+            ):
+                self.refresh_callback()
+                show_info(self.frame, "Success", "Transaction cloned successfully!")
+            else:
+                show_error(self.frame, "Error", "Failed to clone transaction")
+
+        except Exception as e:
+            show_error(self.frame, "Error", f"Error cloning transaction: {str(e)}")
+
     def update_display(self):
         self.logger.debug("Entered")
         """Update the transaction list display with filters applied"""

@@ -10,6 +10,7 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import threading
 import json
+import requests
 from typing import Callable, Dict, Optional
 from datetime import datetime
 
@@ -17,10 +18,22 @@ from Logger import Logger
 from scaling import FontSizes, get_scaled_font
 from tabs.taxes.taxes_tab import STATE_TAX_RATES, US_STATES
 
+# Import API keys (optional - will use fallback data if not configured)
+try:
+    from api_keys import RAPIDAPI_KEY, RAPIDAPI_HOST
+except ImportError:
+    RAPIDAPI_KEY = ""
+    RAPIDAPI_HOST = "cost-of-living-and-prices.p.rapidapi.com"
+
+# Cache for API rent data to avoid repeated calls
+_rent_api_cache: Dict[str, Dict] = {}
+
 
 # Average monthly costs for major US cities (in dollars) - ALPHABETICALLY SORTED
-# rent = average 1BR apartment, groceries = monthly food cost per person,
-# transportation = monthly transit/gas/insurance, healthcare = monthly insurance + out of pocket,
+# rent = fallback 1BR apartment cost (median rent fetched from API when available)
+# groceries = monthly food cost per person
+# transportation = monthly transit/gas/insurance
+# healthcare = monthly insurance + out of pocket
 # utilities = electric, gas, water, internet combined
 CITY_AVG_COSTS = {
     # Format: "City, State": {monthly costs in dollars}
@@ -729,10 +742,7 @@ class CostOfLivingTab:
         # Filter cities that contain the typed text
         filtered = [city for city in KNOWN_CITIES if typed in city.lower()]
         combo['values'] = filtered if filtered else KNOWN_CITIES
-
-        # Keep the dropdown open if there are matches
-        if filtered and len(typed) >= 2:
-            combo.event_generate('<Down>')
+        # Note: Don't auto-open dropdown - let user continue typing uninterrupted
 
     def _on_city_selected(self, which: str):
         """Handle city selection - show/hide area dropdown for major cities"""
@@ -864,33 +874,145 @@ class CostOfLivingTab:
             equivalent_salary
         ))
 
+    def _fetch_rent_from_api(self, city: str, state: str, bedrooms: str = "1") -> Optional[int]:
+        """Fetch median rent from Cost of Living API (RapidAPI)
+
+        Args:
+            city: City name
+            state: State name
+            bedrooms: Number of bedrooms ("0" for studio, "1", "2", "3", "4+")
+
+        Returns median apartment rent for the specified bedroom count, or None if API unavailable.
+        Uses cache to avoid repeated API calls.
+        """
+        global _rent_api_cache
+
+        # Normalize bedrooms for cache key
+        br_key = bedrooms.replace("+", "plus")
+        cache_key = f"{city}, {state}_{br_key}br"
+
+        # Check cache first
+        if cache_key in _rent_api_cache:
+            cached = _rent_api_cache[cache_key]
+            if cached.get("rent"):
+                return cached["rent"]
+
+        # Skip if no API key configured
+        if not RAPIDAPI_KEY:
+            return None
+
+        try:
+            url = "https://cost-of-living-and-prices.p.rapidapi.com/prices"
+            headers = {
+                "x-rapidapi-key": RAPIDAPI_KEY,
+                "x-rapidapi-host": RAPIDAPI_HOST
+            }
+            params = {
+                "city_name": city,
+                "country_name": "United States"
+            }
+
+            response = requests.get(url, headers=headers, params=params, timeout=10)
+
+            if response.status_code == 200:
+                data = response.json()
+                prices = data.get("prices", [])
+
+                # Map bedroom count to search terms
+                bedroom_search = {
+                    "0": ["studio", "0 bedroom", "0-bedroom"],
+                    "1": ["1 bedroom", "1-bedroom", "one bedroom"],
+                    "2": ["2 bedroom", "2-bedroom", "two bedroom"],
+                    "3": ["3 bedroom", "3-bedroom", "three bedroom"],
+                    "4+": ["4 bedroom", "4-bedroom", "four bedroom"],
+                }
+                search_terms = bedroom_search.get(bedrooms, ["1 bedroom", "1-bedroom"])
+
+                # Look for apartment rent matching bedroom count
+                rent_value = None
+                rent_outside_center = None
+
+                for item in prices:
+                    item_name = item.get("item_name", "").lower()
+                    if "apartment" not in item_name:
+                        continue
+
+                    # Check if this matches our bedroom count
+                    matches_bedrooms = any(term in item_name for term in search_terms)
+                    if not matches_bedrooms:
+                        continue
+
+                    price = item.get("avg") or item.get("mid")
+                    if not price:
+                        continue
+
+                    # Prefer city center rent, but save outside center as fallback
+                    if "centre" in item_name or "center" in item_name:
+                        rent_value = int(float(price))
+                        break
+                    elif "outside" in item_name and rent_outside_center is None:
+                        rent_outside_center = int(float(price))
+                    elif rent_value is None:
+                        rent_value = int(float(price))
+
+                # Use city center rent, or outside center if not available
+                final_rent = rent_value or rent_outside_center
+
+                if final_rent:
+                    _rent_api_cache[cache_key] = {"rent": final_rent}
+                    br_label = "studio" if bedrooms == "0" else f"{bedrooms}BR"
+                    self.logger.info(f"Fetched median {br_label} rent for {city}: ${final_rent}")
+                    return final_rent
+
+        except requests.exceptions.RequestException as e:
+            self.logger.warning(f"API request failed for {city}: {e}")
+        except (json.JSONDecodeError, KeyError, ValueError) as e:
+            self.logger.warning(f"Failed to parse API response for {city}: {e}")
+
+        return None
+
     def _get_city_costs(self, city: str, state: str, area: str = "") -> Optional[Dict]:
-        """Get average monthly costs for a city, optionally for a specific area/borough"""
+        """Get monthly costs for a city, using API for median rent when available"""
         # Check for area-specific costs first
         if area and area != "(City Average)" and city in CITY_AREA_COSTS:
             if area in CITY_AREA_COSTS[city]:
                 return CITY_AREA_COSTS[city][area]
 
-        # First try exact match in hardcoded data
+        # Get base costs from hardcoded data
+        base_costs = None
         key = f"{city}, {state}"
+
+        # First try exact match
         if key in CITY_AVG_COSTS:
-            return CITY_AVG_COSTS[key]
+            base_costs = CITY_AVG_COSTS[key].copy()
+        else:
+            # Try case-insensitive match
+            key_lower = key.lower()
+            for stored_key, data in CITY_AVG_COSTS.items():
+                if stored_key.lower() == key_lower:
+                    base_costs = data.copy()
+                    break
 
-        # Try case-insensitive match
-        key_lower = key.lower()
-        for stored_key, data in CITY_AVG_COSTS.items():
-            if stored_key.lower() == key_lower:
-                return data
+            # Try partial match (city name only)
+            if not base_costs:
+                city_lower = city.lower()
+                for stored_key, data in CITY_AVG_COSTS.items():
+                    stored_city = stored_key.split(",")[0].strip().lower()
+                    if stored_city == city_lower:
+                        base_costs = data.copy()
+                        break
 
-        # Try partial match (city name only)
-        city_lower = city.lower()
-        for stored_key, data in CITY_AVG_COSTS.items():
-            stored_city = stored_key.split(",")[0].strip().lower()
-            if stored_city == city_lower:
-                return data
+        # Use national average as fallback
+        if not base_costs:
+            base_costs = NATIONAL_AVG_COSTS.copy()
 
-        # Return national average as last resort
-        return NATIONAL_AVG_COSTS.copy()
+        # Try to fetch median rent from API based on selected bedroom count
+        bedrooms = self.bedrooms_var.get() if hasattr(self, 'bedrooms_var') else "1"
+        api_rent = self._fetch_rent_from_api(city, state, bedrooms)
+        if api_rent:
+            base_costs["rent"] = api_rent
+
+        return base_costs
 
     def _calculate_taxes(self, salary: float, state: str) -> Dict:
         """Calculate approximate taxes for a salary in a state"""
@@ -957,20 +1079,28 @@ class CostOfLivingTab:
         current_display = current_area if current_area and current_area != "(City Average)" else current_city
         compare_display = compare_area if compare_area and compare_area != "(City Average)" else compare_city
 
-        # Calculate total monthly costs for comparison
-        current_total = sum(current_city_costs.values())
+        # Get user's entered expenses for current city
+        user_expenses = self._get_user_expenses()
+
+        # Calculate current total using user expenses where available, otherwise city averages
+        expense_keys = ['rent', 'groceries', 'transportation', 'healthcare', 'utilities']
+        current_total = 0
+        for key in expense_keys:
+            user_val = user_expenses.get(key, 0)
+            current_total += user_val if user_val > 0 else current_city_costs.get(key, 0)
+
         compare_total = sum(compare_city_costs.values())
         cost_diff = compare_total - current_total
         cost_pct = ((compare_total / current_total) - 1) * 100 if current_total > 0 else 0
 
         if cost_diff > 0:
-            summary = f"{compare_display} is ${cost_diff:,.0f}/mo ({abs(cost_pct):.1f}%) MORE expensive than {current_display}"
+            summary = f"{compare_display} is ${cost_diff:,.0f}/mo ({abs(cost_pct):.1f}%) MORE expensive than your current costs"
             color = "#f85149"
         elif cost_diff < 0:
-            summary = f"{compare_display} is ${abs(cost_diff):,.0f}/mo ({abs(cost_pct):.1f}%) LESS expensive than {current_display}"
+            summary = f"{compare_display} is ${abs(cost_diff):,.0f}/mo ({abs(cost_pct):.1f}%) LESS expensive than your current costs"
             color = "#3fb950"
         else:
-            summary = f"{compare_display} has similar costs to {current_display}"
+            summary = f"{compare_display} has similar costs to your current spending"
             color = "#8b949e"
 
         self._summary_label.config(text=summary, foreground=color)
@@ -980,12 +1110,6 @@ class CostOfLivingTab:
             text=f"To maintain your lifestyle, you'd need ${equivalent_salary:,.0f}/year in {compare_display}"
         )
 
-        # Get user's actual expenses (monthly)
-        user_expenses = self._get_user_expenses()
-
-        # Calculate projected expenses in new city based on city cost ratios
-        projected_expenses = self._scale_expenses(user_expenses, current_city_costs, compare_city_costs)
-
         # Update table
         self._results_tree.delete(*self._results_tree.get_children())
 
@@ -993,9 +1117,16 @@ class CostOfLivingTab:
         self._results_tree.heading('current_city', text=f'{current_display[:12]}')
         self._results_tree.heading('compare_city', text=f'{compare_display[:12]}')
 
-        # Expense categories - show user expenses vs projected, with city averages for reference
+        # Get user's entered expenses for current city
+        user_expenses = self._get_user_expenses()
+
+        # Get bedroom count for rent label
+        bedrooms = self.bedrooms_var.get() if hasattr(self, 'bedrooms_var') else "1"
+        rent_label = "Rent (Studio)" if bedrooms == "0" else f"Rent ({bedrooms}BR)"
+
+        # Expense categories - show user expenses for current city, actual costs for compare city
         expense_categories = [
-            ("Rent", "rent"),
+            (rent_label, "rent"),
             ("Groceries", "groceries"),
             ("Transportation", "transportation"),
             ("Healthcare", "healthcare"),
@@ -1006,35 +1137,29 @@ class CostOfLivingTab:
         total_compare_expenses = 0
 
         for label, expense_key in expense_categories:
+            # Current city: use user's entered expense, or city average if not entered
             user_val = user_expenses.get(expense_key, 0)
-            city_avg_current = current_city_costs.get(expense_key, 0)
-            city_avg_compare = compare_city_costs.get(expense_key, 0)
-
             if user_val > 0:
-                # User entered their expense - show their value and projected value in new city
-                projected_val = projected_expenses.get(expense_key, 0)
-                total_current_expenses += user_val
-                total_compare_expenses += projected_val
-                diff = projected_val - user_val
-                diff_str = f"${diff:+,.0f}/mo"
-                self._results_tree.insert('', 'end', values=(
-                    label,
-                    f"${user_val:,.0f}/mo",
-                    f"${projected_val:,.0f}/mo",
-                    diff_str
-                ))
+                current_val = user_val
+                display_label = label
             else:
-                # No user expense - show city averages
-                total_current_expenses += city_avg_current
-                total_compare_expenses += city_avg_compare
-                diff = city_avg_compare - city_avg_current
-                diff_str = f"${diff:+,.0f}/mo"
-                self._results_tree.insert('', 'end', values=(
-                    f"{label} (avg)",
-                    f"${city_avg_current:,.0f}/mo",
-                    f"${city_avg_compare:,.0f}/mo",
-                    diff_str
-                ))
+                current_val = current_city_costs.get(expense_key, 0)
+                display_label = f"{label} (avg)"
+
+            # Compare city: always use actual city costs
+            compare_val = compare_city_costs.get(expense_key, 0)
+
+            total_current_expenses += current_val
+            total_compare_expenses += compare_val
+            diff = compare_val - current_val
+            diff_str = f"${diff:+,.0f}/mo"
+
+            self._results_tree.insert('', 'end', values=(
+                display_label,
+                f"${current_val:,.0f}/mo",
+                f"${compare_val:,.0f}/mo",
+                diff_str
+            ))
 
         # Total monthly expenses
         if total_current_expenses > 0:
@@ -1113,8 +1238,8 @@ class CostOfLivingTab:
                 f"${(monthly_compare_remaining - monthly_current_remaining):+,.0f}"
             ))
 
-        # Update chart
-        self._draw_comparison_chart(current_city, current_city_costs, compare_city, compare_city_costs, user_expenses, projected_expenses)
+        # Update chart - user expenses for current city, actual costs for compare city
+        self._draw_comparison_chart(current_display, current_city_costs, compare_display, compare_city_costs, user_expenses)
 
     def _get_user_expenses(self) -> Dict:
         """Get user's current monthly expenses from input fields"""
@@ -1175,32 +1300,36 @@ class CostOfLivingTab:
 
         return scaled
 
-    def _draw_comparison_chart(self, current_city, current_city_costs, compare_city, compare_city_costs,
-                                user_expenses=None, projected_expenses=None):
-        """Draw comparison bar chart showing monthly costs in dollars"""
+    def _draw_comparison_chart(self, current_city, current_city_costs, compare_city, compare_city_costs, user_expenses=None):
+        """Draw comparison bar chart - user expenses for current, actual costs for compare"""
         self._ax.clear()
         self._ax.set_facecolor('#161b22')
 
-        categories = ['Rent', 'Groceries', 'Transport', 'Healthcare', 'Utilities']
+        # Get bedroom label for rent category
+        bedrooms = self.bedrooms_var.get() if hasattr(self, 'bedrooms_var') else "1"
+        rent_label = "Studio" if bedrooms == "0" else f"{bedrooms}BR Rent"
+
+        categories = [rent_label, 'Groceries', 'Transport', 'Healthcare', 'Utilities']
         expense_keys = ['rent', 'groceries', 'transportation', 'healthcare', 'utilities']
 
-        # Check if we have user expense data
-        has_user_data = user_expenses and any(user_expenses.get(k, 0) > 0 for k in expense_keys)
+        # Current city: use user expenses where available, otherwise city averages
+        current_values = []
+        for k in expense_keys:
+            user_val = user_expenses.get(k, 0) if user_expenses else 0
+            current_values.append(user_val if user_val > 0 else current_city_costs.get(k, 0))
 
-        if has_user_data:
-            # Show user expenses vs projected expenses in new city
-            current_values = [user_expenses.get(k, 0) for k in expense_keys]
-            compare_values = [projected_expenses.get(k, 0) for k in expense_keys]
-        else:
-            # Show city average costs
-            current_values = [current_city_costs.get(k, 0) for k in expense_keys]
-            compare_values = [compare_city_costs.get(k, 0) for k in expense_keys]
+        # Compare city: always use actual city costs
+        compare_values = [compare_city_costs.get(k, 0) for k in expense_keys]
 
         x = range(len(categories))
         width = 0.35
 
+        # Label shows "Your Costs" if using user expenses, otherwise city name
+        has_user_expenses = user_expenses and any(user_expenses.get(k, 0) > 0 for k in expense_keys)
+        current_label = "Your Costs" if has_user_expenses else current_city[:15]
+
         bars1 = self._ax.bar([i - width/2 for i in x], current_values, width,
-                             label=current_city[:15], color='#58a6ff', alpha=0.8)
+                             label=current_label, color='#58a6ff', alpha=0.8)
         bars2 = self._ax.bar([i + width/2 for i in x], compare_values, width,
                              label=compare_city[:15], color='#f78166', alpha=0.8)
 

@@ -93,21 +93,35 @@ class StockCache:
         self._stock_lists: Dict[str, List[tuple]] = {}  # Memory cache for stock lists
 
     # ========================================
-    # Stock List Caching (memory-only)
+    # Stock List Caching (database-backed with memory cache)
     # ========================================
 
     def get_stock_list(self, list_name: str) -> Optional[List[tuple]]:
-        """Return cached stock list from memory if available."""
-        return self._stock_lists.get(list_name)
+        """Return cached stock list from memory or database."""
+        # Check memory cache first
+        if list_name in self._stock_lists:
+            return self._stock_lists[list_name]
 
-    def save_stock_list(self, list_name: str, stocks: List[tuple]):
-        """Save stock list to memory cache."""
+        # Try loading from database
+        dm = _get_data_manager()
+        stocks = dm.get_stock_list(list_name)
         if stocks:
             self._stock_lists[list_name] = stocks
+            self.logger.debug(f"Loaded {len(stocks)} stocks from database for {list_name}")
+            return stocks
+        return None
+
+    def save_stock_list(self, list_name: str, stocks: List[tuple]):
+        """Save stock list to memory cache and database."""
+        if stocks:
+            self._stock_lists[list_name] = stocks
+            # Persist to database
+            dm = _get_data_manager()
+            dm.save_stock_list(list_name, stocks)
 
     def get_stale_stock_list(self, list_name: str) -> Optional[List[tuple]]:
-        """Return cached stock list from memory (same as get_stock_list for memory cache)."""
-        return self._stock_lists.get(list_name)
+        """Return cached stock list from memory or database (same as get_stock_list)."""
+        return self.get_stock_list(list_name)
 
     # ========================================
     # Fundamentals Data Caching  (database-backed)
