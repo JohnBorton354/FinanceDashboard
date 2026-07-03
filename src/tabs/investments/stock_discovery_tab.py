@@ -783,11 +783,62 @@ def load_stock_data() -> List[tuple]:
     return _stock_data_cache
 
 
-def get_stock_data() -> List[tuple]:
-    """Get stock data, loading if necessary"""
+def get_stock_data(cache_only: bool = False) -> List[tuple]:
+    """Get stock data, loading if necessary.
+
+    Args:
+        cache_only: If True, only return cached data (no network calls).
+                   Returns ETF_DATA only if no cached stock lists exist.
+    """
     global _stock_data_cache, _stock_data_loaded
-    if not _stock_data_loaded:
-        return load_stock_data()
+
+    if _stock_data_loaded and _stock_data_cache:
+        return _stock_data_cache
+
+    if cache_only:
+        # Only use cached data - no network calls
+        return load_stock_data_from_cache()
+
+    return load_stock_data()
+
+
+def load_stock_data_from_cache() -> List[tuple]:
+    """Load stock data from cache only - no network calls.
+
+    Returns cached stock lists + ETF data. If no cached lists exist,
+    returns only ETF data.
+    """
+    global _stock_data_cache, _stock_data_loaded
+
+    if _stock_data_loaded and _stock_data_cache:
+        return _stock_data_cache
+
+    logger = Logger.get_instance()
+    cache = get_cache()
+    all_stocks = {}
+
+    # Try to load each cached list
+    for list_name in ['sp500', 'nasdaq100', 'sp400', 'sp600', 'russell1000']:
+        cached = cache.get_stock_list(list_name) or cache.get_stale_stock_list(list_name)
+        if cached:
+            logger.debug(f"Loaded {len(cached)} stocks from cached {list_name}")
+            for stock in cached:
+                if stock[0] not in all_stocks:
+                    all_stocks[stock[0]] = stock
+
+    # ETFs always included (static data, no network needed)
+    for etf in ETF_DATA:
+        all_stocks[etf[0]] = etf
+
+    if all_stocks:
+        _stock_data_cache = list(all_stocks.values())
+        _stock_data_loaded = True
+        logger.info(f"Loaded {len(_stock_data_cache)} securities from cache")
+    else:
+        # No cached data - return just ETFs
+        _stock_data_cache = list(ETF_DATA)
+        logger.info("No cached stock lists, returning ETFs only")
+
     return _stock_data_cache
 
 
@@ -1063,11 +1114,37 @@ class StockDiscoveryTab:
         scrollbar.pack(side='right', fill='y')
 
         # Market caps already loaded in __init__ from memory cache
-        # Populate with all stocks initially
-        self._populate_stock_list()
+        # Try to populate from cached stock list data (no network calls)
+        self._populate_from_cache_or_prompt()
 
         # Bind selection
         self.stock_list.bind('<<TreeviewSelect>>', self._on_stock_select)
+
+    def _populate_from_cache_or_prompt(self):
+        """Populate stock list from cached data, or show refresh prompt if no cache."""
+        # Load stock data from cache only (no network calls)
+        cached_data = get_stock_data(cache_only=True)
+
+        if cached_data and len(cached_data) > len(ETF_DATA):
+            # We have more than just ETFs - populate the list
+            self._populate_stock_list()
+        elif cached_data:
+            # Only ETFs available - still show them
+            self._populate_stock_list()
+            self.loading_label.config(text="Only ETFs cached. Click Refresh to load stocks.")
+        else:
+            # No cached data at all - show prompt to click Refresh
+            self._show_refresh_prompt()
+
+    def _show_refresh_prompt(self):
+        """Show a prompt to click Refresh when no data is loaded"""
+        # Clear any existing items
+        for item in self.stock_list.get_children():
+            self.stock_list.delete(item)
+        # Insert a placeholder row
+        self.stock_list.insert('', 'end', iid='_prompt',
+                               values=('', 'Click Refresh to load stocks', '', ''))
+        self.count_label.config(text="0 securities")
 
     def _sort_stock_list(self, column: str):
         """Sort the stock list by the given column"""
@@ -1753,7 +1830,8 @@ class StockDiscoveryTab:
 
         if info:
             self.info_cache[symbol] = info
-            # Apply cached info - no live fetch
+            # Apply cached info to UI
+            self._apply_stock_info(symbol, info)
         else:
             # No cache at all — show placeholders (user must click Refresh to fetch)
             self.logger.debug(f"Load details: {symbol} — no cache (click Refresh to fetch)")
@@ -2120,26 +2198,40 @@ class StockDiscoveryTab:
                 return
 
             # Get ticker info for shares outstanding (to calculate market cap history)
+            # Also extract name, sector, industry for stock_cache
             info = ticker.info or {}
             shares_outstanding = info.get('sharesOutstanding', 0)
+            stock_name = info.get('longName') or info.get('shortName')
+            stock_sector = info.get('sector')
+            stock_industry = info.get('industry')
 
             # Fetch 5 years of data to have full history available
             hist = ticker.history(period='5y')
 
             if hist is not None and not hist.empty:
-                # Save price history
-                prices = {}
+                # Save price history with OHLCV data
+                ohlcv_prices = []
                 market_caps = {}
                 for date, row in hist.iterrows():
                     date_str = date.strftime('%Y-%m-%d')
                     close_price = float(row['Close'])
-                    prices[date_str] = close_price
+                    ohlcv_prices.append({
+                        'date': date_str,
+                        'close': close_price,
+                        'open': float(row['Open']) if 'Open' in row and row['Open'] == row['Open'] else None,
+                        'high': float(row['High']) if 'High' in row and row['High'] == row['High'] else None,
+                        'low': float(row['Low']) if 'Low' in row and row['Low'] == row['Low'] else None,
+                        'volume': int(row['Volume']) if 'Volume' in row and row['Volume'] == row['Volume'] else None
+                    })
                     # Calculate historical market cap if we have shares outstanding
                     if shares_outstanding > 0:
                         market_caps[date_str] = close_price * shares_outstanding
 
-                cache.save_price_history(symbol, prices)
-                self.logger.info(f"Cached {len(prices)} price points for {symbol}")
+                cache.save_price_history_ohlcv(
+                    symbol, ohlcv_prices,
+                    name=stock_name, sector=stock_sector, industry=stock_industry
+                )
+                self.logger.info(f"Cached {len(ohlcv_prices)} OHLCV price points for {symbol}")
 
                 # Save market cap history if available
                 if market_caps:

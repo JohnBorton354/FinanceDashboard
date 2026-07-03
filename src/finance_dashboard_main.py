@@ -5,6 +5,7 @@ Entry point for the finance dashboard application.
 """
 import sys
 import os
+from data_manager import *
 
 # Set up import path for PyInstaller bundled executable
 # This MUST happen before importing local modules like dashboard
@@ -111,34 +112,35 @@ class AppLauncher:
             time.sleep(0.5)
 
             # Step 9: Build dashboard UI on the main thread
-            self._update_progress(90, "Building interface...")
+            self._update_progress(85, "Building interface...")
             dashboard_ready = threading.Event()
 
             def _build_dashboard():
                 self._create_dashboard_on_main()
                 dashboard_ready.set()
 
-            # Switch spinner to static indicator first so it doesn't look frozen,
-            # then immediately build the dashboard (blocks the event loop).
+            # Switch spinner to thread-based animation for smoother rendering
             self._schedule_on_main(
                 lambda: self.loading_screen.set_building_state() if self.loading_screen else None
             )
             self._schedule_on_main(_build_dashboard)
             dashboard_ready.wait(timeout=60)
-            time.sleep(0.3)
+            time.sleep(0.2)
 
-            # Step 10: Refresh all tabs while loading screen is visible
-            self._update_progress(95, "Preparing charts...")
+            # Step 10: Light refresh - just update tab titles and basic UI
+            # Heavy chart refresh is deferred to after launch for smoother loading
+            self._update_progress(95, "Finalizing...")
             refresh_ready = threading.Event()
 
-            def _refresh_dashboard():
+            def _light_refresh():
                 if self.dashboard:
-                    self.dashboard.refresh_all_tabs()
+                    # Only update tab titles - charts load lazily when tabs are viewed
+                    self.dashboard._update_tab_titles_with_name()
                 refresh_ready.set()
 
-            self._schedule_on_main(_refresh_dashboard)
-            refresh_ready.wait(timeout=60)
-            time.sleep(0.2)
+            self._schedule_on_main(_light_refresh)
+            refresh_ready.wait(timeout=30)
+            time.sleep(0.1)
 
             self._update_progress(100, "Ready to launch!")
             self._init_complete = True
@@ -196,8 +198,6 @@ class AppLauncher:
 
     def _init_database(self):
         """Initialize database connection and data manager"""
-        from dashboard import get_data_path
-        from data_manager import DataManager
         db_path = get_data_path("finance_data.db")
         self.data_manager = DataManager(db_path)
         logger.info(f"Database initialized: {db_path}")
@@ -247,7 +247,17 @@ class AppLauncher:
 
     def _on_launch_clicked(self):
         """Called when user clicks Launch — loading frame is destroyed, dashboard revealed."""
-        logger.info("Launch clicked — showing dashboard")
+        logger.info("Launch clicked — refreshing tabs with cached data")
+
+        # Refresh all tabs with cached data before showing dashboard
+        # This ensures charts are populated when the user sees the dashboard
+        if self.dashboard:
+            try:
+                # Update display on all tabs using cached data only (no API calls)
+                self.dashboard.refresh_all_tabs(cache_only=True)
+                logger.info("Tabs refreshed with cached data")
+            except Exception as e:
+                logger.error(f"Error refreshing tabs: {e}")
 
         # Focus the window
         self.root.focus_force()

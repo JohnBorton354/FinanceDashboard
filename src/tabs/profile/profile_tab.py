@@ -36,6 +36,7 @@ class ProfileTab:
         self.birthday_var = tk.StringVar()
         self.age_var = tk.StringVar(value="--")
         self.state_var = tk.StringVar(value="")
+        self.city_var = tk.StringVar(value="")
         self.retirement_age_var = tk.StringVar(value="65")
         self.monthly_withdrawal_var = tk.StringVar(value="4000")
         self.annual_withdrawal_var = tk.StringVar(value="48000")
@@ -141,6 +142,13 @@ class ProfileTab:
         )
         state_combo.pack(side="left", padx=5)
         ttk.Label(row, text="(for tax calculations)", foreground="gray", font=("TkDefaultFont", 8)).pack(side="left")
+
+        # City
+        row = ttk.Frame(frame)
+        row.pack(fill="x", pady=5)
+        ttk.Label(row, text="City:", width=12).pack(side="left")
+        ttk.Entry(row, textvariable=self.city_var, width=25).pack(side="left", padx=5, fill="x", expand=True)
+        ttk.Label(row, text="(for cost of living)", foreground="gray", font=("TkDefaultFont", 8)).pack(side="left")
 
     def _create_retirement_section(self):
         """Create the retirement goals section"""
@@ -339,6 +347,7 @@ class ProfileTab:
                 'name': self.name_var.get(),
                 'birthday': self.birthday_var.get(),
                 'state': self.state_var.get(),
+                'city': self.city_var.get(),
                 'retirement_age': self.retirement_age_var.get(),
                 'monthly_withdrawal': self.monthly_withdrawal_var.get()
             }
@@ -362,6 +371,7 @@ class ProfileTab:
                 self.name_var.set(profile.get('name', ''))
                 self.birthday_var.set(profile.get('birthday', ''))
                 self.state_var.set(profile.get('state', ''))
+                self.city_var.set(profile.get('city', ''))
                 self.retirement_age_var.set(profile.get('retirement_age', '65'))
                 self.monthly_withdrawal_var.set(profile.get('monthly_withdrawal', '4000'))
 

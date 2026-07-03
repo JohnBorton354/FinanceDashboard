@@ -220,6 +220,21 @@ class StockCache:
         dm = _get_data_manager()
         dm.save_stock_prices_bulk(symbol, prices)
 
+    def save_price_history_ohlcv(self, symbol: str, prices: List[Dict],
+                                  name: str = None, sector: str = None,
+                                  industry: str = None):
+        """Save price history with OHLCV data for a symbol.
+
+        Args:
+            symbol: Stock symbol
+            prices: List of dicts with keys: date, close, open, high, low, volume
+            name: Optional company name to save in stock_cache
+            sector: Optional sector to save in stock_cache
+            industry: Optional industry to save in stock_cache
+        """
+        dm = _get_data_manager()
+        dm.save_stock_prices_bulk_ohlcv(symbol, prices, name=name, sector=sector, industry=industry)
+
     def update_price_history(self, symbol: str, new_prices: Dict[str, float]):
         """Merge new {date: close} entries into the existing cache (never shrinks)."""
         dm = _get_data_manager()

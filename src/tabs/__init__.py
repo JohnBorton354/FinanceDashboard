@@ -34,7 +34,7 @@ from tabs.profile import ProfileTab, CategoriesTab, SettingsTab
 from tabs.forecast import ForecastTab
 
 # Taxes section
-from tabs.taxes import TaxesTab
+from tabs.taxes import TaxesTab, CostOfLivingTab
 
 # Data section
 from tabs.data import InputTab, ImportTab
@@ -66,6 +66,7 @@ __all__ = [
     'ForecastTab',
     # Taxes
     'TaxesTab',
+    'CostOfLivingTab',
     # Data
     'InputTab',
     'ImportTab',

@@ -24,6 +24,46 @@ from constants import *
 
 # Valid date range options
 
+def get_app_base_path() -> str:
+    """Get the base path for app data folders.
+
+    For executables: directory containing the executable
+    For development: current working directory
+    """
+    if getattr(sys, 'frozen', False):
+        return os.path.dirname(sys.executable)
+    else:
+        return os.getcwd()
+    
+def get_logs_path(filename: str) -> str:
+    """Get path for log files in the Logs subfolder.
+
+    Creates the Logs folder if it doesn't exist.
+    """
+    base_path = get_app_base_path()
+    logs_folder = os.path.join(base_path, "Logs")
+
+    # Create Logs folder if it doesn't exist
+    if not os.path.exists(logs_folder):
+        os.makedirs(logs_folder)
+
+    return os.path.join(logs_folder, filename)
+
+
+def get_data_path(filename: str) -> str:
+    """Get path for data files (database) in the Database subfolder.
+
+    Creates the Database folder if it doesn't exist.
+    """
+    base_path = get_app_base_path()
+    db_folder = os.path.join(base_path, "Database")
+
+    # Create Database folder if it doesn't exist
+    if not os.path.exists(db_folder):
+        os.makedirs(db_folder)
+
+    return os.path.join(db_folder, filename)
+
 class DataManager:
     """Manages transaction data using SQLite database"""
     
@@ -38,7 +78,7 @@ class DataManager:
     @contextmanager
     def get_connection(self):
         """Context manager for database connections"""
-        conn = sqlite3.connect(self.db_file)
+        conn = sqlite3.connect(get_data_path(self.db_file))
         conn.row_factory = sqlite3.Row  # Enable column access by name
         try:
             yield conn
@@ -4003,6 +4043,43 @@ class DataManager:
                 return True
         except Exception as e:
             self.logger.error(f"Error saving bulk stock prices: {e}")
+            return False
+
+    def save_stock_prices_bulk_ohlcv(self, symbol: str, prices: List[Dict],
+                                      name: str = None, sector: str = None,
+                                      industry: str = None) -> bool:
+        """Save multiple OHLCV price points for a stock.
+
+        Args:
+            symbol: Stock symbol
+            prices: List of dicts with keys: date, close, open, high, low, volume
+            name: Optional company name to save in stock_cache
+            sector: Optional sector to save in stock_cache
+            industry: Optional industry to save in stock_cache
+        """
+        try:
+            stock_id = self.get_or_create_stock(symbol, name=name, sector=sector, industry=industry)
+            if not stock_id:
+                return False
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                for price_data in prices:
+                    cursor.execute('''
+                        INSERT OR REPLACE INTO stock_price_history
+                        (stock_id, date, close_price, open_price, high_price, low_price, volume)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ''', (
+                        stock_id,
+                        price_data.get('date'),
+                        price_data.get('close'),
+                        price_data.get('open'),
+                        price_data.get('high'),
+                        price_data.get('low'),
+                        price_data.get('volume')
+                    ))
+                return True
+        except Exception as e:
+            self.logger.error(f"Error saving bulk OHLCV stock prices: {e}")
             return False
 
     def get_stock_price_history(self, symbol: str, start_date: str = None,

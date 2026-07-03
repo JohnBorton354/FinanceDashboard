@@ -12,55 +12,12 @@ import os
 from Logger import *
 import threading
 
-from data_manager import DataManager
-
-def get_app_base_path() -> str:
-    """Get the base path for app data folders.
-
-    For executables: directory containing the executable
-    For development: current working directory
-    """
-    if getattr(sys, 'frozen', False):
-        return os.path.dirname(sys.executable)
-    else:
-        return os.getcwd()
-
-
-def get_data_path(filename: str) -> str:
-    """Get path for data files (database) in the Database subfolder.
-
-    Creates the Database folder if it doesn't exist.
-    """
-    base_path = get_app_base_path()
-    db_folder = os.path.join(base_path, "Database")
-
-    # Create Database folder if it doesn't exist
-    if not os.path.exists(db_folder):
-        os.makedirs(db_folder)
-
-    return os.path.join(db_folder, filename)
-
-
-def get_logs_path(filename: str) -> str:
-    """Get path for log files in the Logs subfolder.
-
-    Creates the Logs folder if it doesn't exist.
-    """
-    base_path = get_app_base_path()
-    logs_folder = os.path.join(base_path, "Logs")
-
-    # Create Logs folder if it doesn't exist
-    if not os.path.exists(logs_folder):
-        os.makedirs(logs_folder)
-
-    return os.path.join(logs_folder, filename)
-
-
+from data_manager import *
 
 from tabs import (
     InputTab, ImportTab, PortfolioDataTab, SettingsTab,
     HomeTab, BudgetTab, ForecastTab, ProfileTab, CategoriesTab,
-    SpendingTab, TaxesTab, StockDiscoveryTab, StockHoldingsTab,
+    SpendingTab, TaxesTab, CostOfLivingTab, StockDiscoveryTab, StockHoldingsTab,
     StockManagementTab, StockSummaryTab, CryptoDiscoveryTab,
     SavingsTab, LoansTab
 )
@@ -147,8 +104,29 @@ class FinanceDashboard:
             self.logger.error(f"Error in delayed refresh: {e}")
 
     def _configure_styles(self):
-        """Configure consistent styling for the application with scaled fonts"""
+        """Configure consistent styling for the application with scaled fonts.
+
+        Uses a modern dark theme matching the loading screen:
+        - Background: #0d1117 (dark), #161b22 (mid), #21262d (light)
+        - Accent: #58a6ff (blue), #3fb950 (green), #a371f7 (purple)
+        - Text: #f0f6fc (primary), #8b949e (secondary)
+        """
         style = ttk.Style()
+
+        # Modern color palette (matching loading screen)
+        colors = {
+            'bg_dark': '#0d1117',
+            'bg_mid': '#161b22',
+            'bg_light': '#21262d',
+            'accent_blue': '#58a6ff',
+            'accent_green': '#3fb950',
+            'accent_purple': '#a371f7',
+            'text_primary': '#f0f6fc',
+            'text_secondary': '#8b949e',
+            'text_muted': '#484f58',
+            'hover': '#30363d',
+            'selected': '#1f6feb',
+        }
 
         # Get scaled padding values
         btn_pad_x = get_scaled_dimension(Dimensions.BUTTON_PADDING_X)
@@ -157,56 +135,75 @@ class FinanceDashboard:
         tab_pad_y = get_scaled_dimension(8)
         row_height = get_scaled_dimension(Dimensions.TREEVIEW_ROW_HEIGHT)
 
-        # Sidebar button styling
+        # Sidebar button styling - modern flat design
         style.configure("Sidebar.TButton",
                 font=get_scaled_font("Segoe UI", FontSizes.MEDIUM),
                 padding=(btn_pad_x, btn_pad_y))
 
         style.map("Sidebar.TButton",
-                background=[("active", "#457b9d"), ("selected", "#1d3557")],
-                foreground=[("active", "#f1faee")])
+                background=[("active", colors['hover']), ("selected", colors['selected'])],
+                foreground=[("active", colors['text_primary'])])
 
-        # Selected sidebar button
+        # Selected sidebar button - accent color
         style.configure("SidebarSelected.TButton",
                 font=get_scaled_font("Segoe UI", FontSizes.MEDIUM, "bold"),
                 padding=(btn_pad_x, btn_pad_y),
-                background="#1d3557")
+                background=colors['selected'])
 
         # Tab styling - cleaner, more modern look
         style.configure("TNotebook.Tab",
-                background="#3d5a80",
-                foreground="#e0e1dd",
+                background=colors['bg_light'],
+                foreground=colors['text_secondary'],
                 font=get_scaled_font("Segoe UI", FontSizes.MEDIUM),
                 padding=(tab_pad_x, tab_pad_y))
 
         style.map("TNotebook.Tab",
-          background=[("selected", "#1d3557"), ("active", "#457b9d")],
-          foreground=[("selected", "#f1faee"), ("active", "#f1faee")])
+          background=[("selected", colors['bg_mid']), ("active", colors['hover'])],
+          foreground=[("selected", colors['text_primary']), ("active", colors['text_primary'])])
 
-        # Treeview styling - better readability
+        # Treeview styling - modern dark theme
         style.configure("Treeview",
-                background="#2b3e50",
-                foreground="#e0e1dd",
-                fieldbackground="#2b3e50",
+                background=colors['bg_mid'],
+                foreground=colors['text_primary'],
+                fieldbackground=colors['bg_mid'],
                 rowheight=row_height,
                 font=get_scaled_font("Segoe UI", FontSizes.NORMAL))
 
         style.configure("Treeview.Heading",
-                background="#1d3557",
-                foreground="#f1faee",
+                background=colors['bg_light'],
+                foreground=colors['text_primary'],
                 font=get_scaled_font("Segoe UI", FontSizes.NORMAL, "bold"))
 
         style.map("Treeview",
-                background=[("selected", "#457b9d")],
+                background=[("selected", colors['selected'])],
                 foreground=[("selected", "#ffffff")])
 
-        # LabelFrame styling
+        # LabelFrame styling - modern with accent border feel
         style.configure("TLabelframe",
-                background="#2b3e50")
+                background=colors['bg_mid'])
 
         style.configure("TLabelframe.Label",
                 font=get_scaled_font("Segoe UI", FontSizes.NORMAL, "bold"),
-                foreground="#a8dadc")
+                foreground=colors['accent_blue'])
+
+        # Entry and Combobox styling
+        style.configure("TEntry",
+                fieldbackground=colors['bg_light'],
+                foreground=colors['text_primary'])
+
+        style.configure("TCombobox",
+                fieldbackground=colors['bg_light'],
+                foreground=colors['text_primary'],
+                arrowcolor=colors['text_secondary'])
+
+        # Button styling - subtle hover effects
+        style.configure("TButton",
+                font=get_scaled_font("Segoe UI", FontSizes.NORMAL))
+
+        # Progress bar with accent color
+        style.configure("TProgressbar",
+                troughcolor=colors['bg_dark'],
+                background=colors['accent_blue'])
 
     def _create_layout(self):
         """Create the main layout with sidebar and content area"""
@@ -354,6 +351,8 @@ class FinanceDashboard:
         # Taxes section tabs
         taxes_notebook = self.section_notebooks["Taxes"]
         self.taxes_tab = TaxesTab(taxes_notebook, self.data_manager, self.refresh_in_background)
+        yield_to_event_loop()
+        self.cost_of_living_tab = CostOfLivingTab(taxes_notebook, self.data_manager, self.refresh_in_background)
         yield_to_event_loop()
 
         # Data Management section tabs
@@ -556,6 +555,7 @@ class FinanceDashboard:
             taxes_notebook = self.section_notebooks["Taxes"]
             try:
                 taxes_notebook.tab(self.taxes_tab.frame, text=f"{prefix}Taxes" if prefix else "Taxes")
+                taxes_notebook.tab(self.cost_of_living_tab.frame, text="Cost of Living")
             except Exception:
                 pass
 
@@ -649,6 +649,11 @@ class FinanceDashboard:
             self.logger.error(f"Error refreshing taxes_tab: {e}")
 
         try:
+            self.cost_of_living_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing cost_of_living_tab: {e}")
+
+        try:
             self.profile_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing profile_tab: {e}")
@@ -732,6 +737,11 @@ class FinanceDashboard:
             self.taxes_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing taxes_tab: {e}")
+
+        try:
+            self.cost_of_living_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing cost_of_living_tab: {e}")
 
         try:
             self.profile_tab.update_display()

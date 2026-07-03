@@ -1069,7 +1069,13 @@ class HomeTab:
         self.canvas.draw()
 
     def _get_stock_holdings_networth_value(self) -> float:
-        """Calculate total value of stock holdings that count towards net worth"""
+        """Calculate total value of stock holdings that count towards net worth.
+
+        Uses cached prices from the database - no API calls.
+        Falls back to purchase price if no cached price is available.
+        """
+        from stock_cache import get_cache
+
         # Get holdings for portfolios that count in net worth (plus unassigned)
         holdings_df = self.transaction_manager.get_holdings_for_networth()
 
@@ -1077,6 +1083,7 @@ class HomeTab:
             return 0.0
 
         total_value = 0.0
+        cache = get_cache()
         price_cache = {}
 
         for _, row in holdings_df.iterrows():
@@ -1084,15 +1091,29 @@ class HomeTab:
             shares = row['shares']
             purchase_price = row.get('purchase_price', 0)
 
-            # # Get current price (cached)
-            # if symbol not in price_cache:
-            #     try:
-            #         ticker = rate_limited_ticker(symbol)
-            #         info = ticker.info
-            #         price = info.get('currentPrice') or info.get('regularMarketPrice') or purchase_price
-            #         price_cache[symbol] = price
-            #     except Exception:
-            #         price_cache[symbol] = purchase_price
+            # Get cached price (no API calls)
+            if symbol not in price_cache:
+                price = 0
+
+                # Try fundamentals cache first
+                data = cache.get_any_fundamentals(symbol)
+                if data:
+                    price = data.get('currentPrice') or data.get('regularMarketPrice') or 0
+
+                # Fall back to latest price from price history
+                if not price:
+                    prices = cache.get_price_history(symbol)
+                    if prices:
+                        try:
+                            # Get the most recent price
+                            sorted_dates = sorted(prices.keys())
+                            if sorted_dates:
+                                price = float(prices[sorted_dates[-1]])
+                        except Exception:
+                            pass
+
+                # Final fallback: use purchase price
+                price_cache[symbol] = price if price > 0 else purchase_price
 
             current_price = price_cache.get(symbol, purchase_price)
             total_value += shares * current_price
