@@ -435,14 +435,17 @@ class CostOfLivingTab:
         current_frame = ttk.LabelFrame(parent, text="Your Current Location", padding=15)
         current_frame.pack(fill="x", pady=(0, 10))
 
-        # Current City (with autocomplete)
+        # Current City (free text with autocomplete suggestions)
         row = ttk.Frame(current_frame)
         row.pack(fill="x", pady=5)
         ttk.Label(row, text="City:", width=12).pack(side="left")
-        current_city_combo = ttk.Combobox(row, textvariable=self.current_city_var, values=KNOWN_CITIES, width=18)
-        current_city_combo.pack(side="left", padx=5)
-        current_city_combo.bind('<KeyRelease>', lambda e: self._on_city_typing(e, current_city_combo, 'current'))
-        current_city_combo.bind('<<ComboboxSelected>>', lambda e: self._on_city_selected('current'))
+        self._current_city_combo = ttk.Combobox(row, textvariable=self.current_city_var, values=KNOWN_CITIES, width=18)
+        self._current_city_combo.pack(side="left", padx=5)
+        self._current_city_combo.bind('<KeyRelease>', lambda e: self._on_city_typing(e, self._current_city_combo, 'current'))
+        self._current_city_combo.bind('<<ComboboxSelected>>', lambda e: self._on_city_selected('current'))
+        self._current_city_combo.bind('<FocusOut>', lambda e: self._on_city_focus_out('current'))
+        # Hint that any city works
+        ttk.Label(row, text="(any city)", foreground="gray", font=("TkDefaultFont", 7)).pack(side="left", padx=2)
 
         # Current State
         row = ttk.Frame(current_frame)
@@ -527,14 +530,17 @@ class CostOfLivingTab:
         compare_frame = ttk.LabelFrame(parent, text="Compare To", padding=15)
         compare_frame.pack(fill="x", pady=(0, 10))
 
-        # Compare City (with autocomplete)
+        # Compare City (free text with autocomplete suggestions)
         row = ttk.Frame(compare_frame)
         row.pack(fill="x", pady=5)
         ttk.Label(row, text="City:", width=12).pack(side="left")
-        compare_city_combo = ttk.Combobox(row, textvariable=self.compare_city_var, values=KNOWN_CITIES, width=18)
-        compare_city_combo.pack(side="left", padx=5)
-        compare_city_combo.bind('<KeyRelease>', lambda e: self._on_city_typing(e, compare_city_combo, 'compare'))
-        compare_city_combo.bind('<<ComboboxSelected>>', lambda e: self._on_city_selected('compare'))
+        self._compare_city_combo = ttk.Combobox(row, textvariable=self.compare_city_var, values=KNOWN_CITIES, width=18)
+        self._compare_city_combo.pack(side="left", padx=5)
+        self._compare_city_combo.bind('<KeyRelease>', lambda e: self._on_city_typing(e, self._compare_city_combo, 'compare'))
+        self._compare_city_combo.bind('<<ComboboxSelected>>', lambda e: self._on_city_selected('compare'))
+        self._compare_city_combo.bind('<FocusOut>', lambda e: self._on_city_focus_out('compare'))
+        # Hint that any city works
+        ttk.Label(row, text="(any city)", foreground="gray", font=("TkDefaultFont", 7)).pack(side="left", padx=2)
 
         # Compare State
         row = ttk.Frame(compare_frame)
@@ -587,31 +593,6 @@ class CostOfLivingTab:
         # Status label
         self._status_label = ttk.Label(parent, text="", foreground="gray")
         self._status_label.pack(pady=5)
-
-        # Quick city selector
-        quick_frame = ttk.LabelFrame(parent, text="Quick Select Major Cities", padding=10)
-        quick_frame.pack(fill="x", pady=(10, 0))
-
-        major_cities = [
-            ("NYC", "New York", "New York"),
-            ("LA", "Los Angeles", "California"),
-            ("Chicago", "Chicago", "Illinois"),
-            ("Houston", "Houston", "Texas"),
-            ("Seattle", "Seattle", "Washington"),
-            ("Denver", "Denver", "Colorado"),
-            ("Austin", "Austin", "Texas"),
-            ("Miami", "Miami", "Florida"),
-        ]
-
-        btn_container = ttk.Frame(quick_frame)
-        btn_container.pack(fill="x")
-
-        for i, (label, city, state) in enumerate(major_cities):
-            btn = ttk.Button(
-                btn_container, text=label, width=8,
-                command=lambda c=city, s=state: self._quick_select(c, s)
-            )
-            btn.grid(row=i // 4, column=i % 4, padx=2, pady=2)
 
     def _create_results_section(self, parent):
         """Create the results section"""
@@ -729,20 +710,49 @@ class CostOfLivingTab:
             self._status_label.config(text="Failed to save expenses", foreground="#f85149")
 
     def _on_city_typing(self, event, combo: ttk.Combobox, which: str):
-        """Filter city autocomplete as user types"""
+        """Filter city autocomplete as user types - allows any city"""
         # Skip special keys
         if event.keysym in ('Up', 'Down', 'Left', 'Right', 'Return', 'Tab', 'Escape'):
             return
 
-        typed = combo.get().lower()
+        typed = combo.get().strip()
         if not typed:
             combo['values'] = KNOWN_CITIES
             return
 
-        # Filter cities that contain the typed text
-        filtered = [city for city in KNOWN_CITIES if typed in city.lower()]
-        combo['values'] = filtered if filtered else KNOWN_CITIES
-        # Note: Don't auto-open dropdown - let user continue typing uninterrupted
+        # Filter cities that contain the typed text (case insensitive)
+        typed_lower = typed.lower()
+        filtered = [city for city in KNOWN_CITIES if typed_lower in city.lower()]
+
+        # Always show filtered results, or indicate custom city is OK
+        if filtered:
+            combo['values'] = filtered
+        else:
+            # Show hint that any city can be entered
+            combo['values'] = [f"(Enter any city - '{typed}' will use state averages)"]
+
+    def _on_city_focus_out(self, which: str):
+        """Handle when user leaves city field - validate and show data source"""
+        if which == 'current':
+            city = self.current_city_var.get().strip()
+            state = self.current_state_var.get().strip()
+        else:
+            city = self.compare_city_var.get().strip()
+            state = self.compare_state_var.get().strip()
+
+        if not city:
+            return
+
+        # Check if this is a known city
+        key = f"{city}, {state}" if state else city
+        is_known = any(key.lower() == k.lower() for k in CITY_AVG_COSTS.keys())
+
+        if not is_known and city:
+            # Show status that this will use estimated data
+            self._status_label.config(
+                text=f"'{city}' will use state average costs + API rent data",
+                foreground="#ffd93d"
+            )
 
     def _on_city_selected(self, which: str):
         """Handle city selection - show/hide area dropdown for major cities"""
@@ -783,12 +793,6 @@ class CostOfLivingTab:
                 else:
                     self.compare_state_var.set(state_name)
                 break
-
-    def _quick_select(self, city: str, state: str):
-        """Quick select a city for comparison"""
-        self.compare_city_var.set(city)
-        self.compare_state_var.set(state)
-        self._on_city_selected('compare')
 
     def _on_compare(self):
         """Handle compare button click"""
@@ -859,9 +863,10 @@ class CostOfLivingTab:
         current_taxes = self._calculate_taxes(current_salary, current_state)
         compare_taxes = self._calculate_taxes(compare_salary, compare_state)
 
-        # Calculate total monthly costs for each city
-        current_total = sum(current_city_costs.values())
-        compare_total = sum(compare_city_costs.values())
+        # Calculate total monthly costs for each city (exclude metadata keys)
+        expense_keys = ['rent', 'groceries', 'transportation', 'healthcare', 'utilities']
+        current_total = sum(current_city_costs.get(k, 0) for k in expense_keys)
+        compare_total = sum(compare_city_costs.get(k, 0) for k in expense_keys)
 
         # Calculate equivalent salary needed based on cost difference
         annual_cost_diff = (compare_total - current_total) * 12
@@ -971,12 +976,52 @@ class CostOfLivingTab:
 
         return None
 
+    def _get_state_average_costs(self, state: str) -> Dict:
+        """Calculate average costs across all known cities in a state.
+
+        Falls back to national averages if no cities found for the state.
+        """
+        state_cities = []
+        for key, costs in CITY_AVG_COSTS.items():
+            _, city_state = key.rsplit(", ", 1)
+            if city_state.lower() == state.lower():
+                state_cities.append(costs)
+
+        if not state_cities:
+            self.logger.debug(f"No cities found for state {state}, using national averages")
+            return NATIONAL_AVG_COSTS.copy()
+
+        # Calculate average for each expense category
+        expense_keys = ['rent', 'groceries', 'transportation', 'healthcare', 'utilities']
+        avg_costs = {}
+        for key in expense_keys:
+            values = [c.get(key, 0) for c in state_cities if c.get(key, 0) > 0]
+            if values:
+                avg_costs[key] = int(sum(values) / len(values))
+            else:
+                avg_costs[key] = NATIONAL_AVG_COSTS.get(key, 0)
+
+        self.logger.debug(f"Calculated state averages for {state} from {len(state_cities)} cities")
+        return avg_costs
+
     def _get_city_costs(self, city: str, state: str, area: str = "") -> Optional[Dict]:
-        """Get monthly costs for a city, using API for median rent when available"""
+        """Get monthly costs for a city, using API for median rent when available.
+
+        Returns dict with costs and '_data_source' key indicating where data came from:
+        - 'area': specific neighborhood/area data
+        - 'city': city-level data from database
+        - 'estimated': national averages (unknown city)
+        - 'api_rent': rent was fetched from API
+        """
+        data_source = 'city'
+        api_rent_used = False
+
         # Check for area-specific costs first
         if area and area != "(City Average)" and city in CITY_AREA_COSTS:
             if area in CITY_AREA_COSTS[city]:
-                return CITY_AREA_COSTS[city][area]
+                result = CITY_AREA_COSTS[city][area].copy()
+                result['_data_source'] = 'area'
+                return result
 
         # Get base costs from hardcoded data
         base_costs = None
@@ -1002,15 +1047,26 @@ class CostOfLivingTab:
                         base_costs = data.copy()
                         break
 
-        # Use national average as fallback
+        # Use state average as fallback for unknown cities
         if not base_costs:
-            base_costs = NATIONAL_AVG_COSTS.copy()
+            base_costs = self._get_state_average_costs(state)
+            data_source = 'estimated'
+            self.logger.info(f"Using state averages for unknown city: {city}, {state}")
 
         # Try to fetch median rent from API based on selected bedroom count
         bedrooms = self.bedrooms_var.get() if hasattr(self, 'bedrooms_var') else "1"
         api_rent = self._fetch_rent_from_api(city, state, bedrooms)
         if api_rent:
             base_costs["rent"] = api_rent
+            api_rent_used = True
+
+        # Add data source info
+        if api_rent_used and data_source == 'estimated':
+            base_costs['_data_source'] = 'estimated_with_api_rent'
+        elif api_rent_used:
+            base_costs['_data_source'] = 'city_with_api_rent'
+        else:
+            base_costs['_data_source'] = data_source
 
         return base_costs
 
@@ -1073,7 +1129,22 @@ class CostOfLivingTab:
                          compare_city, compare_state, compare_area, compare_city_costs, compare_salary, compare_taxes,
                          equivalent_salary):
         """Display comparison results"""
-        self._status_label.config(text="Comparison complete!", foreground="#3fb950")
+        # Check data sources for both cities
+        current_source = current_city_costs.get('_data_source', 'city')
+        compare_source = compare_city_costs.get('_data_source', 'city')
+
+        # Build status message based on data sources
+        status_parts = []
+        if 'estimated' in current_source:
+            status_parts.append(f"{current_city}: state avg")
+        if 'estimated' in compare_source:
+            status_parts.append(f"{compare_city}: state avg")
+
+        if status_parts:
+            status_msg = "Comparison complete! (" + ", ".join(status_parts) + ")"
+            self._status_label.config(text=status_msg, foreground="#ffd93d")
+        else:
+            self._status_label.config(text="Comparison complete!", foreground="#3fb950")
 
         # Build display names (city or area if specified)
         current_display = current_area if current_area and current_area != "(City Average)" else current_city
@@ -1089,7 +1160,7 @@ class CostOfLivingTab:
             user_val = user_expenses.get(key, 0)
             current_total += user_val if user_val > 0 else current_city_costs.get(key, 0)
 
-        compare_total = sum(compare_city_costs.values())
+        compare_total = sum(compare_city_costs.get(k, 0) for k in expense_keys)
         cost_diff = compare_total - current_total
         cost_pct = ((compare_total / current_total) - 1) * 100 if current_total > 0 else 0
 

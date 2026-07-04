@@ -913,6 +913,7 @@ class StockDiscoveryTab:
         self.loading_progress = 0
         self.loading_total = 0
         self.preload_complete = False
+        self._refresh_cancelled = False
 
         # Selected stock
         self.selected_symbol = None
@@ -1026,6 +1027,15 @@ class StockDiscoveryTab:
 
         self.progress_bar = ttk.Progressbar(self.loading_frame, mode='determinate', length=200)
         self.progress_bar.pack(side='left', padx=(10, 0), fill='x', expand=True)
+
+        # Cancel button (hidden initially, shown during refresh)
+        self._cancel_btn = tb.Button(
+            self.loading_frame, text="Cancel",
+            command=self._on_cancel_refresh,
+            bootstyle="danger-outline"
+        )
+        self._cancel_btn.pack(side='right', padx=(10, 0))
+        self._cancel_btn.pack_forget()  # Hide initially
 
         # Hide loading indicator initially
         self.loading_frame.pack_forget()
@@ -1280,13 +1290,51 @@ class StockDiscoveryTab:
         self._populate_stock_list()
 
     def _on_list_period_change(self):
-        """Handle period filter change - refresh change column and chart"""
+        """Handle period filter change - refresh change column and chart in background"""
         self.logger.debug(f"List period changed to {self.list_period_var.get()}")
-        # Refresh the stock list with the new period - data is already in memory
-        self._refresh_stock_list_change()
-        # Also update the chart if a stock is selected
-        if self.selected_symbol and not self.industry_view_mode:
-            self._update_chart()
+
+        # Show loading indicator
+        self._show_loading("Updating period...")
+
+        def _update_in_background():
+            """Run period update calculations in background thread"""
+            try:
+                period = self.list_period_var.get()
+
+                # Collect all updates first (calculations in background)
+                updates = []
+                for item_id in self.stock_list.get_children():
+                    symbol = self.stock_list.set(item_id, 'symbol')
+                    change = self._get_cached_performance(symbol, period)
+                    updates.append((item_id, change))
+
+                # Apply updates on main thread
+                def _apply_updates():
+                    for item_id, change in updates:
+                        if change is not None:
+                            change_str = f"{change:+.1f}%"
+                            tag = 'gain' if change >= 0 else 'loss'
+                            self.stock_list.set(item_id, 'change', change_str)
+                            self.stock_list.item(item_id, tags=(tag,))
+                        else:
+                            self.stock_list.set(item_id, 'change', '')
+
+                    # Also update the chart if a stock is selected
+                    if self.selected_symbol and not self.industry_view_mode:
+                        self._update_chart()
+
+                    # Hide loading indicator
+                    self._hide_loading()
+
+                self._safe_after(_apply_updates)
+
+            except Exception as e:
+                self.logger.error(f"Error updating period: {e}")
+                self._safe_after(self._hide_loading)
+
+        # Run in background thread
+        thread = threading.Thread(target=_update_in_background, daemon=True)
+        thread.start()
 
     def _reset_filters(self):
         """Reset filters to default"""
@@ -1442,10 +1490,18 @@ class StockDiscoveryTab:
             self.logger.info("API queries disabled (offline mode)")
             return
 
+        self._refresh_cancelled = False
         self._refresh_btn.config(state='disabled')
+        self._cancel_btn.pack(side='right', padx=(10, 0))  # Show cancel button
         self.logger.info("Starting stock data refresh")
         self._show_loading("Fetching stock list...")
         threading.Thread(target=self._preload_all_data, daemon=True).start()
+
+    def _on_cancel_refresh(self):
+        """Handle cancel button click - stop the refresh operation"""
+        self._refresh_cancelled = True
+        self.logger.info("Refresh cancelled by user")
+        self.loading_label.config(text="Cancelling...")
 
     def _update_last_refresh_label(self):
         """Update the last refresh label with timestamp from profile"""
@@ -1518,18 +1574,29 @@ class StockDiscoveryTab:
 
         for idx, stock_info in enumerate(to_fetch, 1):
             symbol = stock_info[0]
-            if is_shutting_down():
+
+            # Check for cancellation or shutdown
+            if is_shutting_down() or self._refresh_cancelled:
+                if self._refresh_cancelled:
+                    self._safe_after(lambda i=idx, t=total:
+                        self.loading_label.config(text=f"Cancelled at {i}/{t}"))
                 return
 
-            # Update progress display
-            if idx % 10 == 0 or idx == total:  # Update every 10 stocks to reduce UI overhead
-                remaining = total - idx
-                self._safe_after(lambda i=idx, t=total, r=remaining:
-                    self.loading_label.config(text=f"Fetching fundamentals... {i}/{t} ({r} remaining)"))
+            # Update progress display with percentage
+            if idx % 5 == 0 or idx == total or idx == 1:
+                pct = int((idx / total) * 100)
+                self._safe_after(lambda i=idx, t=total, p=pct, s=symbol:
+                    self._update_refresh_progress(i, t, p, s))
 
             self._fetch_live_info(symbol)
 
-        self._safe_after(lambda: self.loading_label.config(text=f"Fetched {total} stocks"))
+        if not self._refresh_cancelled:
+            self._safe_after(lambda: self.loading_label.config(text=f"Fetched {total} stocks"))
+
+    def _update_refresh_progress(self, current: int, total: int, pct: int, symbol: str):
+        """Update progress display during refresh"""
+        self.loading_label.config(text=f"Fetching {symbol}... {current}/{total} ({pct}%)")
+        self.progress_bar['value'] = pct
 
     def _load_market_caps_from_cache(self):
         """Load cached market caps into self._market_caps.
@@ -1586,9 +1653,18 @@ class StockDiscoveryTab:
         self._hide_loading()
         self._refresh_stock_list_change()
 
-        # Save last refresh timestamp and update label
-        self.data_manager.save_user_profile({'stock_discovery_last_refresh': datetime.now().isoformat()})
-        self._update_last_refresh_label()
+        # Hide cancel button
+        try:
+            self._cancel_btn.pack_forget()
+        except Exception:
+            pass
+
+        # Save last refresh timestamp and update label (only if not cancelled)
+        if not self._refresh_cancelled:
+            self.data_manager.save_user_profile({'stock_discovery_last_refresh': datetime.now().isoformat()})
+            self._update_last_refresh_label()
+        else:
+            self.loading_label.config(text="Refresh cancelled")
 
         # Re-enable refresh button
         self._refresh_btn.config(state='normal')
@@ -1615,6 +1691,12 @@ class StockDiscoveryTab:
         """Hide loading indicator"""
         self.is_loading = False
         self.loading_frame.pack_forget()
+        # Ensure cancel button is hidden and refresh button is re-enabled
+        try:
+            self._cancel_btn.pack_forget()
+            self._refresh_btn.config(state='normal')
+        except Exception:
+            pass
 
     # ============================================================
     # INDUSTRY CHART METHODS

@@ -28,6 +28,10 @@ Database/
 Config/
 Logs/
 
+# API keys (sensitive - do not commit)
+src/api_keys.py
+api_keys.py
+
 # Temporary files
 *.tmp
 *.bak

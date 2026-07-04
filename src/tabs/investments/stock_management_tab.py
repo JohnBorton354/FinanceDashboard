@@ -60,25 +60,25 @@ class StockManagementTab:
     def _create_layout(self):
         """Create the tab layout"""
         # Main container with padding
-        main_frame = ttk.Frame(self.frame, padding=10)
-        main_frame.pack(fill='both', expand=True)
+        self.main_frame = ttk.Frame(self.frame, padding=10)
+        self.main_frame.pack(fill='both', expand=True)
 
         # Top section - Portfolio management
-        self._create_portfolio_section(main_frame)
+        self._create_portfolio_section(self.main_frame)
         self._yield_to_event_loop()
 
         # Separator
-        ttk.Separator(main_frame, orient='horizontal').pack(fill='x', pady=10)
+        ttk.Separator(self.main_frame, orient='horizontal').pack(fill='x', pady=10)
 
         # Middle section - Add new holding form
-        self._create_add_form(main_frame)
+        self._create_add_form(self.main_frame)
         self._yield_to_event_loop()
 
         # Separator
-        ttk.Separator(main_frame, orient='horizontal').pack(fill='x', pady=10)
+        ttk.Separator(self.main_frame, orient='horizontal').pack(fill='x', pady=10)
 
-        # Bottom section - Holdings table
-        self._create_holdings_table(main_frame)
+        # Bottom section - Holdings table / Portfolio details (switchable)
+        self._create_holdings_section(self.main_frame)
         self._yield_to_event_loop()
 
     def _create_portfolio_section(self, parent):
@@ -234,12 +234,13 @@ class StockManagementTab:
                 cash_label.bind('<Button-1>', lambda e, pid=portfolio_id: self._select_portfolio(pid))
 
     def _select_portfolio(self, portfolio_id):
-        """Select a portfolio to filter holdings"""
+        """Select a portfolio to filter holdings and show detail section"""
         self.logger.debug(f"Portfolio selected: id={portfolio_id}")
         self.selected_portfolio_id = portfolio_id
         self._update_portfolio_cards()
         self._update_portfolio_combo()
         self._update_holdings_table()
+        self._update_portfolio_detail()
 
     def _create_portfolio_dialog(self):
         """Show dialog to create a new portfolio"""
@@ -408,32 +409,44 @@ class StockManagementTab:
         dialog.grab_set()
 
     def _create_add_form(self, parent):
-        """Create form to add new stock holding"""
-        form_frame = ttk.LabelFrame(parent, text="Add New Stock Holding", padding=10)
+        """Create combined form to add new holdings or transactions"""
+        form_frame = ttk.LabelFrame(parent, text="Add Stock / Transaction", padding=10)
         form_frame.pack(fill='x', pady=(0, 5))
 
         # Form fields in a grid
         fields_frame = ttk.Frame(form_frame)
         fields_frame.pack(fill='x')
 
-        # Row 1: Symbol, Shares, Purchase Price
-        ttk.Label(fields_frame, text="Symbol:").grid(row=0, column=0, padx=5, pady=5, sticky='e')
+        # Row 1: Type, Symbol, Shares, Price
+        ttk.Label(fields_frame, text="Type:").grid(row=0, column=0, padx=5, pady=5, sticky='e')
+        self.tx_type_var = tk.StringVar(value="BUY")
+        self.tx_type_combo = ttk.Combobox(fields_frame, textvariable=self.tx_type_var,
+                                          values=['BUY', 'SELL'], state='readonly', width=6)
+        self.tx_type_combo.grid(row=0, column=1, padx=5, pady=5, sticky='w')
+
+        ttk.Label(fields_frame, text="Symbol:").grid(row=0, column=2, padx=5, pady=5, sticky='e')
         self.symbol_var = tk.StringVar()
         self.symbol_entry = ttk.Entry(fields_frame, textvariable=self.symbol_var, width=10)
-        self.symbol_entry.grid(row=0, column=1, padx=5, pady=5, sticky='w')
+        self.symbol_entry.grid(row=0, column=3, padx=5, pady=5, sticky='w')
+        self.symbol_entry.bind('<FocusOut>', self._on_add_form_symbol_changed)
 
-        ttk.Label(fields_frame, text="Shares:").grid(row=0, column=2, padx=5, pady=5, sticky='e')
+        ttk.Label(fields_frame, text="Shares:").grid(row=0, column=4, padx=5, pady=5, sticky='e')
         self.shares_var = tk.StringVar()
-        self.shares_entry = ttk.Entry(fields_frame, textvariable=self.shares_var, width=12)
-        self.shares_entry.grid(row=0, column=3, padx=5, pady=5, sticky='w')
+        self.shares_entry = ttk.Entry(fields_frame, textvariable=self.shares_var, width=10)
+        self.shares_entry.grid(row=0, column=5, padx=5, pady=5, sticky='w')
 
-        ttk.Label(fields_frame, text="Purchase Price:").grid(row=0, column=4, padx=5, pady=5, sticky='e')
+        ttk.Label(fields_frame, text="Price:").grid(row=0, column=6, padx=5, pady=5, sticky='e')
         self.price_var = tk.StringVar()
-        self.price_entry = ttk.Entry(fields_frame, textvariable=self.price_var, width=12)
-        self.price_entry.grid(row=0, column=5, padx=5, pady=5, sticky='w')
+        self.price_entry = ttk.Entry(fields_frame, textvariable=self.price_var, width=10)
+        self.price_entry.grid(row=0, column=7, padx=5, pady=5, sticky='w')
 
-        # Row 2: Purchase Date, Portfolio, Notes
-        ttk.Label(fields_frame, text="Purchase Date:").grid(row=1, column=0, padx=5, pady=5, sticky='e')
+        # Lookup button to get current price
+        lookup_btn = tb.Button(fields_frame, text="Lookup", command=self._lookup_price,
+                               bootstyle="info-outline", width=7)
+        lookup_btn.grid(row=0, column=8, padx=5, pady=5)
+
+        # Row 2: Date, Portfolio, Notes, Add button
+        ttk.Label(fields_frame, text="Date:").grid(row=1, column=0, padx=5, pady=5, sticky='e')
         self.date_entry = DateEntry(fields_frame, width=12, dateformat='%Y-%m-%d')
         self.date_entry.grid(row=1, column=1, padx=5, pady=5, sticky='w')
         self.date_entry.bind('<<DateEntrySelected>>', self._on_add_form_date_changed)
@@ -447,18 +460,13 @@ class StockManagementTab:
 
         ttk.Label(fields_frame, text="Notes:").grid(row=1, column=4, padx=5, pady=5, sticky='e')
         self.notes_var = tk.StringVar()
-        self.notes_entry = ttk.Entry(fields_frame, textvariable=self.notes_var, width=20)
-        self.notes_entry.grid(row=1, column=5, padx=5, pady=5, sticky='w')
+        self.notes_entry = ttk.Entry(fields_frame, textvariable=self.notes_var, width=18)
+        self.notes_entry.grid(row=1, column=5, columnspan=2, padx=5, pady=5, sticky='w')
 
         # Add button
-        add_btn = tb.Button(fields_frame, text="Add Holding", command=self._add_holding,
-                            bootstyle="success")
-        add_btn.grid(row=1, column=6, padx=5, pady=5)
-
-        # Lookup button to get current price
-        lookup_btn = tb.Button(fields_frame, text="Lookup Price", command=self._lookup_price,
-                               bootstyle="info")
-        lookup_btn.grid(row=0, column=6, padx=5, pady=5)
+        add_btn = tb.Button(fields_frame, text="Add", command=self._add_holding,
+                            bootstyle="success", width=7)
+        add_btn.grid(row=1, column=8, padx=5, pady=5)
 
     def _update_portfolio_combo(self):
         """Update the portfolio dropdown with current portfolios"""
@@ -476,16 +484,18 @@ class StockManagementTab:
                     return
         self.portfolio_var.set("(None)")
 
-    def _create_holdings_table(self, parent):
-        """Create table showing all holdings"""
+    def _create_holdings_section(self, parent):
+        """Create holdings section that switches between table view and portfolio detail view"""
+        # Main container frame
         self.table_frame = ttk.LabelFrame(parent, text="Your Stock Holdings", padding=10)
         self.table_frame.pack(fill='both', expand=True)
 
-        # Treeview with scrollbar
-        columns = ('symbol', 'name', 'shares', 'purchase_price', 'current_price', 'total_value', 'gain_loss', 'portfolio', 'purchase_date')
-        self.tree = ttk.Treeview(self.table_frame, columns=columns, show='headings', height=12)
+        # ========== Regular Holdings Table View ==========
+        self.holdings_table_frame = ttk.Frame(self.table_frame)
 
-        # Define column headings
+        columns = ('symbol', 'name', 'shares', 'purchase_price', 'current_price', 'total_value', 'gain_loss', 'portfolio', 'purchase_date')
+        self.tree = ttk.Treeview(self.holdings_table_frame, columns=columns, show='headings', height=12)
+
         self.tree.heading('symbol', text='Symbol')
         self.tree.heading('name', text='Name')
         self.tree.heading('shares', text='Shares')
@@ -496,7 +506,6 @@ class StockManagementTab:
         self.tree.heading('portfolio', text='Portfolio')
         self.tree.heading('purchase_date', text='Purchase Date')
 
-        # Column widths
         self.tree.column('symbol', width=70, anchor='center')
         self.tree.column('name', width=150, anchor='w')
         self.tree.column('shares', width=70, anchor='e')
@@ -507,24 +516,116 @@ class StockManagementTab:
         self.tree.column('portfolio', width=100, anchor='center')
         self.tree.column('purchase_date', width=90, anchor='center')
 
-        # Scrollbar
-        scrollbar = ttk.Scrollbar(self.table_frame, orient='vertical', command=self.tree.yview)
+        scrollbar = ttk.Scrollbar(self.holdings_table_frame, orient='vertical', command=self.tree.yview)
         self.tree.configure(yscrollcommand=scrollbar.set)
-
-        # Pack
         self.tree.pack(side='left', fill='both', expand=True)
         scrollbar.pack(side='right', fill='y')
 
-        # Configure tags for gain/loss coloring
         self.tree.tag_configure('gain', foreground='#6bcf7f')
         self.tree.tag_configure('loss', foreground='#ff6b6b')
         self.tree.tag_configure('neutral', foreground='wheat')
 
-        # Right-click context menu
         self._create_holdings_context_menu()
         self.tree.bind('<Button-3>', self._on_holding_right_click)
 
-        # Button frame
+        # ========== Portfolio Detail View ==========
+        self.portfolio_detail_frame = ttk.Frame(self.table_frame)
+
+        # Summary row
+        self.detail_summary_frame = ttk.Frame(self.portfolio_detail_frame)
+        self.detail_summary_frame.pack(fill='x', pady=(0, 10))
+
+        self.detail_value_label = ttk.Label(self.detail_summary_frame, text="", font=('Segoe UI', 10, 'bold'))
+        self.detail_cost_label = ttk.Label(self.detail_summary_frame, text="", font=('Segoe UI', 10, 'bold'))
+        self.detail_gain_label = ttk.Label(self.detail_summary_frame, text="", font=('Segoe UI', 10, 'bold'))
+        self.detail_cash_label = ttk.Label(self.detail_summary_frame, text="", font=('Segoe UI', 10, 'bold'))
+
+        ttk.Label(self.detail_summary_frame, text="Total Value:", font=('Segoe UI', 10)).pack(side='left', padx=(0, 5))
+        self.detail_value_label.pack(side='left', padx=(0, 20))
+        ttk.Label(self.detail_summary_frame, text="Cost Basis:", font=('Segoe UI', 10)).pack(side='left', padx=(0, 5))
+        self.detail_cost_label.pack(side='left', padx=(0, 20))
+        ttk.Label(self.detail_summary_frame, text="Gain/Loss:", font=('Segoe UI', 10)).pack(side='left', padx=(0, 5))
+        self.detail_gain_label.pack(side='left', padx=(0, 20))
+        ttk.Label(self.detail_summary_frame, text="Cash:", font=('Segoe UI', 10)).pack(side='left', padx=(0, 5))
+        self.detail_cash_label.pack(side='left')
+
+        # Paned window for holdings and transactions
+        self.detail_paned = ttk.PanedWindow(self.portfolio_detail_frame, orient='horizontal')
+        self.detail_paned.pack(fill='both', expand=True, pady=(0, 10))
+
+        # LEFT: Holdings in this portfolio
+        holdings_container = ttk.LabelFrame(self.detail_paned, text="Holdings", padding=5)
+        self.detail_paned.add(holdings_container, weight=1)
+
+        self.detail_holdings_tree = ttk.Treeview(holdings_container, columns=(
+            'symbol', 'name', 'shares', 'avg_cost', 'current', 'value', 'gain_loss'
+        ), show='headings', height=8)
+
+        for col, text, width, anchor in [
+            ('symbol', 'Symbol', 60, 'w'),
+            ('name', 'Name', 100, 'w'),
+            ('shares', 'Shares', 60, 'e'),
+            ('avg_cost', 'Avg Cost', 70, 'e'),
+            ('current', 'Current', 70, 'e'),
+            ('value', 'Value', 80, 'e'),
+            ('gain_loss', 'Gain/Loss', 100, 'e')
+        ]:
+            self.detail_holdings_tree.heading(col, text=text)
+            self.detail_holdings_tree.column(col, width=width, anchor=anchor)
+
+        self.detail_holdings_tree.tag_configure('gain', foreground='#3fb950')
+        self.detail_holdings_tree.tag_configure('loss', foreground='#f85149')
+
+        detail_holdings_scroll = ttk.Scrollbar(holdings_container, orient='vertical',
+                                                command=self.detail_holdings_tree.yview)
+        self.detail_holdings_tree.configure(yscrollcommand=detail_holdings_scroll.set)
+        self.detail_holdings_tree.pack(side='left', fill='both', expand=True)
+        detail_holdings_scroll.pack(side='right', fill='y')
+
+        self.detail_holdings_tree.bind('<<TreeviewSelect>>', self._on_detail_holding_select)
+        self.detail_holdings_tree.bind('<Button-3>', self._on_detail_holding_right_click)
+
+        # RIGHT: Transaction history
+        self.detail_trans_container = ttk.LabelFrame(self.detail_paned, text="Transaction History", padding=5)
+        self.detail_paned.add(self.detail_trans_container, weight=1)
+
+        self.detail_trans_tree = ttk.Treeview(self.detail_trans_container, columns=(
+            'date', 'type', 'shares', 'price', 'total', 'notes'
+        ), show='headings', height=8)
+
+        for col, text, width, anchor in [
+            ('date', 'Date', 85, 'w'),
+            ('type', 'Type', 45, 'center'),
+            ('shares', 'Shares', 60, 'e'),
+            ('price', 'Price', 70, 'e'),
+            ('total', 'Total', 80, 'e'),
+            ('notes', 'Notes', 100, 'w')
+        ]:
+            self.detail_trans_tree.heading(col, text=text)
+            self.detail_trans_tree.column(col, width=width, anchor=anchor)
+
+        self.detail_trans_tree.tag_configure('buy', foreground='#3fb950')
+        self.detail_trans_tree.tag_configure('sell', foreground='#f85149')
+
+        detail_trans_scroll = ttk.Scrollbar(self.detail_trans_container, orient='vertical',
+                                             command=self.detail_trans_tree.yview)
+        self.detail_trans_tree.configure(yscrollcommand=detail_trans_scroll.set)
+        self.detail_trans_tree.pack(side='left', fill='both', expand=True)
+        detail_trans_scroll.pack(side='right', fill='y')
+
+        self.detail_cost_basis_label = ttk.Label(self.detail_trans_container,
+                                                  text="Select a stock to view transactions",
+                                                  font=('Segoe UI', 9), foreground='#8b949e')
+        self.detail_cost_basis_label.pack(anchor='w', pady=(5, 0))
+
+        # Store holdings data for reference
+        self._detail_holdings_data = []
+        self._detail_holdings_df = None
+
+        # Show table view by default
+        self.holdings_table_frame.pack(fill='both', expand=True)
+
+        # ========== Button frame (shared by both views) ==========
         btn_frame = ttk.Frame(parent)
         btn_frame.pack(fill='x', pady=(10, 0))
 
@@ -648,6 +749,11 @@ class StockManagementTab:
             self.logger.debug(f"Historical price for {symbol} on {date_str}: ${price:.2f}")
             self.price_var.set(f"{price:.2f}")
 
+    def _on_add_form_symbol_changed(self, event=None):
+        """Auto-populate price when symbol changes (if date is already set)."""
+        # Reuse the date change handler - it checks both symbol and date
+        self._on_add_form_date_changed(event)
+
     def _lookup_price(self):
         """Look up price for entered symbol, using purchase date history when available."""
         symbol = self.symbol_var.get().strip().upper()
@@ -686,7 +792,8 @@ class StockManagementTab:
             show_error(self.frame, f"Error looking up {symbol}: {str(e)}")
 
     def _add_holding(self):
-        """Add a new stock holding"""
+        """Add a new stock holding or record a transaction"""
+        tx_type = self.tx_type_var.get() if hasattr(self, 'tx_type_var') else 'BUY'
         symbol = self.symbol_var.get().strip().upper()
         shares_str = self.shares_var.get().strip()
         price_str = self.price_var.get().strip()
@@ -708,60 +815,153 @@ class StockManagementTab:
             return
 
         try:
-            purchase_price = float(price_str) if price_str else 0
+            price = float(price_str) if price_str else 0
         except ValueError:
-            show_warning(self.frame, "Invalid purchase price.")
+            show_warning(self.frame, "Invalid price.")
             return
 
         # Get date
-        purchase_date = self.date_entry.entry.get()
+        tx_date = self.date_entry.entry.get()
 
         # Get portfolio
         portfolio_name = self.portfolio_var.get()
         portfolio_id = self._portfolio_map.get(portfolio_name) if hasattr(self, '_portfolio_map') else None
 
-        self.logger.info(f"Adding holding: {shares}x {symbol} @ ${purchase_price:.2f} on {purchase_date}, portfolio_id={portfolio_id}")
+        if tx_type == 'SELL':
+            # SELL: Find existing holding and sell from it
+            holdings_df = self.data_manager.get_stock_holdings_df(portfolio_id)
+            matching = holdings_df[holdings_df['symbol'] == symbol]
 
-        # Add to database
-        result = self.data_manager.add_stock_holding(
-            symbol=symbol,
-            shares=shares,
-            purchase_price=purchase_price,
-            purchase_date=purchase_date,
-            notes=notes,
-            portfolio_id=portfolio_id
-        )
+            if matching.empty:
+                show_warning(self.frame, f"You don't own any {symbol}" +
+                           (f" in {portfolio_name}" if portfolio_name != "(None)" else "") + ".")
+                return
 
-        if result:
-            self.logger.info(f"Holding added successfully: {shares}x {symbol}")
-            # Clear form
-            self.symbol_var.set("")
-            self.shares_var.set("")
-            self.price_var.set("")
-            self.notes_var.set("")
+            holding = matching.iloc[0]
+            if shares > holding['shares']:
+                show_warning(self.frame, f"You only have {holding['shares']:.4f} shares of {symbol}.")
+                return
 
-            # Refresh display
+            # Sell the shares
+            success = self.data_manager.sell_stock_holding(
+                holding_id=int(holding['id']),
+                shares_to_sell=shares,
+                price_per_share=price,
+                sell_date=tx_date
+            )
+
+            if success:
+                self.logger.info(f"Sold {shares}x {symbol} @ ${price:.2f}")
+                self._clear_add_form()
+                self.update_display()
+                self.refresh_callback()
+                proceeds = shares * price
+                show_info(self.frame, f"Sold {shares} shares of {symbol} for ${proceeds:,.2f}")
+            else:
+                show_error(self.frame, "Failed to record sale.")
+        else:
+            # BUY: Add new holding or update existing
+            # Check for existing holding in the same portfolio
+            holdings_df = self.data_manager.get_stock_holdings_df(portfolio_id)
+            matching = holdings_df[holdings_df['symbol'] == symbol]
+
+            if not matching.empty:
+                # Update existing holding with averaged cost
+                existing = matching.iloc[0]
+                new_shares = existing['shares'] + shares
+                new_cost = ((existing['shares'] * existing['purchase_price']) + (shares * price)) / new_shares
+
+                self.data_manager.update_stock_holding(
+                    holding_id=int(existing['id']),
+                    symbol=symbol,
+                    shares=new_shares,
+                    purchase_price=new_cost,
+                    purchase_date=tx_date,
+                    notes=notes or existing.get('notes')
+                )
+                # Record the transaction
+                self.data_manager.add_stock_transaction(
+                    holding_id=int(existing['id']),
+                    symbol=symbol,
+                    transaction_type='BUY',
+                    shares=shares,
+                    price_per_share=price,
+                    transaction_date=tx_date,
+                    portfolio_id=portfolio_id,
+                    notes=notes
+                )
+                self.logger.info(f"Added {shares}x {symbol} @ ${price:.2f} to existing holding")
+            else:
+                # Create new holding
+                holding_id = self.data_manager.add_stock_holding(
+                    symbol=symbol,
+                    shares=shares,
+                    purchase_price=price,
+                    purchase_date=tx_date,
+                    notes=notes,
+                    portfolio_id=portfolio_id
+                )
+                if holding_id:
+                    # Record the transaction
+                    self.data_manager.add_stock_transaction(
+                        holding_id=holding_id,
+                        symbol=symbol,
+                        transaction_type='BUY',
+                        shares=shares,
+                        price_per_share=price,
+                        transaction_date=tx_date,
+                        portfolio_id=portfolio_id,
+                        notes=notes
+                    )
+                    self.logger.info(f"Created new holding: {shares}x {symbol} @ ${price:.2f}")
+
+            self._clear_add_form()
             self.update_display()
             self.refresh_callback()
-            show_info(self.frame, f"Added {shares} shares of {symbol}.")
-        else:
-            self.logger.error(f"Failed to add holding: {shares}x {symbol}")
-            show_error(self.frame, "Failed to add stock holding.")
+            show_info(self.frame, f"Bought {shares} shares of {symbol} at ${price:.2f}")
+
+    def _clear_add_form(self):
+        """Clear the add holding form"""
+        self.symbol_var.set("")
+        self.shares_var.set("")
+        self.price_var.set("")
+        self.notes_var.set("")
+
+    def _get_selected_holding(self):
+        """Get the selected holding from either the regular tree or detail view"""
+        # Check if we're in portfolio detail view
+        if self.selected_portfolio_id is not None and self.selected_portfolio_id != -1:
+            # Try detail holdings tree
+            selection = self.detail_holdings_tree.selection()
+            if selection:
+                item_id = selection[0]
+                holding_id = int(item_id.replace('dh_', ''))
+                return self.data_manager.get_stock_holding(holding_id)
+
+        # Otherwise try regular tree
+        selection = self.tree.selection()
+        if selection:
+            item_id = selection[0]
+            holding_id = int(item_id.replace('holding_', ''))
+            return self.data_manager.get_stock_holding(holding_id)
+
+        return None
+
+    def _on_detail_holding_right_click(self, event):
+        """Handle right-click on detail holdings tree"""
+        item = self.detail_holdings_tree.identify_row(event.y)
+        if item:
+            self.detail_holdings_tree.selection_set(item)
+            try:
+                self.holdings_menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                self.holdings_menu.grab_release()
 
     def _edit_selected(self):
         """Edit the selected holding"""
-        selection = self.tree.selection()
-        if not selection:
-            show_warning(self.frame, "Please select a holding to edit.")
-            return
-
-        item_id = selection[0]
-        # Extract holding ID from the item iid (format: holding_123)
-        holding_id = int(item_id.replace('holding_', ''))
-        holding = self.data_manager.get_stock_holding(holding_id)
-
+        holding = self._get_selected_holding()
         if not holding:
-            show_error(self.frame, "Could not find holding data.")
+            show_warning(self.frame, "Please select a holding to edit.")
             return
 
         self._show_edit_dialog(holding)
@@ -855,14 +1055,9 @@ class StockManagementTab:
 
     def _sell_selected(self):
         """Sell shares from the selected holding"""
-        selection = self.tree.selection()
-        if not selection:
-            show_warning(self.frame, "Please select a holding to sell.")
-            return
-        holding_id = int(selection[0].replace('holding_', ''))
-        holding = self.data_manager.get_stock_holding(holding_id)
+        holding = self._get_selected_holding()
         if not holding:
-            show_error(self.frame, "Could not find holding data.")
+            show_warning(self.frame, "Please select a holding to sell.")
             return
         self._show_sell_dialog(holding)
 
@@ -962,14 +1157,13 @@ class StockManagementTab:
 
     def _delete_selected(self):
         """Delete the selected holding"""
-        selection = self.tree.selection()
-        if not selection:
+        holding = self._get_selected_holding()
+        if not holding:
             show_warning(self.frame, "Please select a holding to delete.")
             return
 
-        item_id = selection[0]
-        holding_id = int(item_id.replace('holding_', ''))
-        symbol = self.tree.set(item_id, 'symbol')
+        symbol = holding['symbol']
+        holding_id = holding['id']
 
         if ask_yes_no(self.frame, f"Delete holding for {symbol}?",
                      "This action cannot be undone."):
@@ -1084,3 +1278,179 @@ class StockManagementTab:
                 portfolio_name,
                 purchase_date or ''
             ), tags=(tag,))
+
+    def _on_detail_holding_select(self, event):
+        """Show transaction history for selected holding in detail section"""
+        selection = self.detail_holdings_tree.selection()
+        if not selection:
+            return
+
+        # Clear transaction tree
+        for item in self.detail_trans_tree.get_children():
+            self.detail_trans_tree.delete(item)
+
+        holding_id = int(selection[0].replace('dh_', ''))
+        holding = next((h for h in self._detail_holdings_data if h['id'] == holding_id), None)
+        if not holding:
+            return
+
+        symbol = holding['symbol']
+        portfolio_id = self.selected_portfolio_id
+        self.detail_trans_container.config(text=f"Transaction History - {symbol}")
+
+        # Get transactions for this symbol in this portfolio
+        transactions_df = self.data_manager.get_stock_transactions(
+            symbol=symbol, portfolio_id=portfolio_id)
+
+        if transactions_df.empty:
+            # No explicit transactions - show the original purchase as a BUY
+            purchase_date = 'N/A'
+            if self._detail_holdings_df is not None and holding_id in self._detail_holdings_df['id'].values:
+                row = self._detail_holdings_df[self._detail_holdings_df['id'] == holding_id].iloc[0]
+                purchase_date = row.get('purchase_date', 'N/A')
+            self.detail_trans_tree.insert('', 'end', values=(
+                purchase_date,
+                'BUY',
+                f"{holding['shares']:,.4f}".rstrip('0').rstrip('.'),
+                f"${holding['avg_cost']:,.2f}",
+                f"${holding['cost_basis']:,.2f}",
+                '(Initial purchase)'
+            ), tags=('buy',))
+        else:
+            for _, tx in transactions_df.iterrows():
+                tx_type = str(tx.get('transaction_type', 'BUY')).upper()
+                shares = tx['shares']
+                price = tx['price_per_share']
+                total = shares * price
+                tag = 'buy' if tx_type == 'BUY' else 'sell'
+                self.detail_trans_tree.insert('', 'end', values=(
+                    tx.get('transaction_date', ''),
+                    tx_type,
+                    f"{shares:,.4f}".rstrip('0').rstrip('.'),
+                    f"${price:,.2f}",
+                    f"${total:,.2f}",
+                    tx.get('notes', '') or ''
+                ), tags=(tag,))
+
+        # Calculate cost basis summary
+        total_bought = 0.0
+        total_bought_cost = 0.0
+        total_sold = 0.0
+        total_sold_proceeds = 0.0
+
+        if not transactions_df.empty:
+            for _, tx in transactions_df.iterrows():
+                tx_type = str(tx.get('transaction_type', 'BUY')).upper()
+                if tx_type == 'BUY':
+                    total_bought += tx['shares']
+                    total_bought_cost += tx['shares'] * tx['price_per_share']
+                else:
+                    total_sold += tx['shares']
+                    total_sold_proceeds += tx['shares'] * tx['price_per_share']
+        else:
+            total_bought = holding['shares']
+            total_bought_cost = holding['cost_basis']
+
+        current_shares = holding['shares']
+        current_value = holding['value']
+        avg_cost = total_bought_cost / total_bought if total_bought > 0 else 0
+        unrealized_gain = current_value - (current_shares * avg_cost)
+        realized_gain = total_sold_proceeds - (total_sold * avg_cost) if total_sold > 0 else 0
+
+        summary_text = (f"Cost Basis: ${total_bought_cost:,.2f} | "
+                       f"Avg Cost: ${avg_cost:,.2f} | "
+                       f"Unrealized: ${unrealized_gain:+,.2f}")
+        if total_sold > 0:
+            summary_text += f" | Realized: ${realized_gain:+,.2f}"
+
+        self.detail_cost_basis_label.configure(text=summary_text)
+
+    def _update_portfolio_detail(self):
+        """Update the holdings section - show table or portfolio detail view"""
+        portfolio_id = self.selected_portfolio_id
+
+        # Show regular table for "All Holdings" or "Unassigned"
+        if portfolio_id is None or portfolio_id == -1:
+            self.portfolio_detail_frame.pack_forget()
+            self.holdings_table_frame.pack(fill='both', expand=True)
+            return
+
+        portfolio = self.data_manager.get_portfolio(portfolio_id)
+        if not portfolio:
+            self.portfolio_detail_frame.pack_forget()
+            self.holdings_table_frame.pack(fill='both', expand=True)
+            return
+
+        # Show portfolio detail view
+        self.holdings_table_frame.pack_forget()
+        self.portfolio_detail_frame.pack(fill='both', expand=True)
+        self.table_frame.config(text=f"Portfolio: {portfolio['name']}")
+
+        # Get holdings and calculate totals
+        holdings_df = self.data_manager.get_portfolio_holdings(portfolio_id)
+        self._detail_holdings_df = holdings_df
+        total_value = 0.0
+        total_cost_basis = 0.0
+
+        self._detail_holdings_data = []
+        from tabs import get_stock_data
+        symbol_to_name = {s[0]: s[1] for s in get_stock_data()}
+
+        for _, row in holdings_df.iterrows():
+            symbol = row['symbol']
+            shares = row['shares']
+            purchase_price = row['purchase_price']
+            current_price = self._get_current_price(symbol)
+            value = shares * current_price
+            cost = shares * purchase_price
+            total_value += value
+            total_cost_basis += cost
+            self._detail_holdings_data.append({
+                'id': row['id'],
+                'symbol': symbol,
+                'name': symbol_to_name.get(symbol, ''),
+                'shares': shares,
+                'avg_cost': purchase_price,
+                'current_price': current_price,
+                'value': value,
+                'cost_basis': cost,
+                'gain_loss': value - cost,
+                'gain_loss_pct': ((value - cost) / cost * 100) if cost > 0 else 0
+            })
+
+        cash_balance = self.data_manager.get_portfolio_cash(portfolio_id)
+        total_gain = total_value - total_cost_basis
+        total_gain_pct = (total_gain / total_cost_basis * 100) if total_cost_basis > 0 else 0
+
+        # Update summary labels
+        self.detail_value_label.config(text=f"${total_value:,.2f}")
+        self.detail_cost_label.config(text=f"${total_cost_basis:,.2f}")
+        self.detail_gain_label.config(text=f"${total_gain:+,.2f} ({total_gain_pct:+.1f}%)")
+        self.detail_gain_label.config(foreground='#3fb950' if total_gain >= 0 else '#f85149')
+        self.detail_cash_label.config(text=f"${cash_balance:,.2f}")
+
+        # Update holdings tree
+        for item in self.detail_holdings_tree.get_children():
+            self.detail_holdings_tree.delete(item)
+
+        for h in self._detail_holdings_data:
+            tag = 'gain' if h['gain_loss'] >= 0 else 'loss'
+            gain_str = f"${h['gain_loss']:+,.2f} ({h['gain_loss_pct']:+.1f}%)"
+            self.detail_holdings_tree.insert('', 'end', iid=f"dh_{h['id']}", values=(
+                h['symbol'],
+                h['name'],
+                f"{h['shares']:,.4f}".rstrip('0').rstrip('.'),
+                f"${h['avg_cost']:,.2f}",
+                f"${h['current_price']:,.2f}",
+                f"${h['value']:,.2f}",
+                gain_str
+            ), tags=(tag,))
+
+        # Update symbol combo for add form
+        self.detail_symbol_combo['values'] = [h['symbol'] for h in self._detail_holdings_data] + ['[New Symbol]']
+
+        # Clear transaction tree and reset label
+        for item in self.detail_trans_tree.get_children():
+            self.detail_trans_tree.delete(item)
+        self.detail_trans_container.config(text="Transaction History")
+        self.detail_cost_basis_label.config(text="Select a stock to view transactions")

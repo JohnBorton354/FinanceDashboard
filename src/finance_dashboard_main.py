@@ -107,12 +107,22 @@ class AppLauncher:
             time.sleep(0.5)
 
             # Step 4: Pre-load assets and budgets
-            self._update_progress(60, "Loading assets...")
+            self._update_progress(40, "Loading assets...")
             self._load_assets_budgets()
-            time.sleep(0.5)
+            time.sleep(0.3)
 
-            # Step 9: Build dashboard UI on the main thread
-            self._update_progress(85, "Building interface...")
+            # Step 5: Pre-load stock data from cache
+            self._update_progress(50, "Loading stock data...")
+            self._load_stock_cache()
+            time.sleep(0.3)
+
+            # Step 6: Pre-load crypto data from cache
+            self._update_progress(65, "Loading crypto data...")
+            self._load_crypto_cache()
+            time.sleep(0.3)
+
+            # Step 7: Build dashboard UI on the main thread
+            self._update_progress(80, "Building interface...")
             dashboard_ready = threading.Event()
 
             def _build_dashboard():
@@ -216,6 +226,26 @@ class AppLauncher:
             _ = self.data_manager.get_investments_df()
             _ = self.data_manager.get_budgets()
             logger.info("Assets and budgets loaded to memory")
+
+    def _load_stock_cache(self):
+        """Pre-load stock data from cache/database"""
+        try:
+            from tabs.investments.stock_discovery_tab import load_stock_data_from_cache
+            stocks = load_stock_data_from_cache()
+            logger.info(f"Stock data loaded: {len(stocks)} securities")
+        except Exception as e:
+            logger.warning(f"Could not pre-load stock data: {e}")
+
+    def _load_crypto_cache(self):
+        """Pre-load crypto data from cache"""
+        try:
+            from crypto_cache import get_cache
+            cache = get_cache()
+            coins = cache.get_stale_coin_list() or []
+            market_caps = cache.get_bulk_market_caps()
+            logger.info(f"Crypto data loaded: {len(coins)} coins, {len(market_caps)} market caps")
+        except Exception as e:
+            logger.warning(f"Could not pre-load crypto data: {e}")
 
     def _create_dashboard_on_main(self):
         """Create dashboard on main thread."""

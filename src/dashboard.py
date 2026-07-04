@@ -639,6 +639,12 @@ class FinanceDashboard:
             self.logger.error(f"Error refreshing stock_management_tab: {e}")
 
         try:
+            if self.stock_summary_tab:
+                self.stock_summary_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing stock_summary_tab: {e}")
+
+        try:
             self.forecast_tab.refresh_data()
         except Exception as e:
             self.logger.error(f"Error refreshing forecast_tab: {e}")
@@ -727,6 +733,12 @@ class FinanceDashboard:
             self.stock_management_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing stock_management_tab: {e}")
+
+        try:
+            if self.stock_summary_tab:
+                self.stock_summary_tab.update_display()
+        except Exception as e:
+            self.logger.error(f"Error refreshing stock_summary_tab: {e}")
 
         try:
             self.forecast_tab.refresh_data()

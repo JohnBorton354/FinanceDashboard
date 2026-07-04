@@ -183,8 +183,31 @@ class CryptoDiscoveryTab:
         # Create UI
         self._create_layout()
 
+        # Load cached data to populate the list initially
+        self._load_from_cache()
+
         # Mark preload as complete (no auto-preloading)
         self.preload_complete = True
+
+    def _load_from_cache(self):
+        """Load crypto data from cache to populate the list initially"""
+        cache = get_cache()
+
+        # Load cached coin list
+        cached_coins = cache.get_stale_coin_list()
+        if cached_coins:
+            self._all_coins = cached_coins
+            for coin in cached_coins:
+                coin_id = coin.get('id')
+                if coin_id:
+                    self.coin_cache[coin_id] = coin
+                    mcap = coin.get('market_cap', 0)
+                    if mcap:
+                        self._market_caps[coin_id] = float(mcap)
+
+            # Populate the list
+            self._populate_crypto_list()
+            self.logger.info(f"Loaded {len(cached_coins)} coins from cache on init")
 
     def _yield_to_event_loop(self):
         """Yield to the event loop to keep loading screen responsive"""
