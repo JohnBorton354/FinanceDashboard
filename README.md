@@ -94,6 +94,159 @@ python -m PyInstaller FinanceDashboard_macos.spec
 
 The application uses SQLite for local data storage. Database files are stored in the `Database/` directory.
 
+### Entity Relationship Diagram
+
+```
+┌─────────────────────────────────────────────────────────────────────────────────────────┐
+│                              TRANSACTION MANAGEMENT                                      │
+├─────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                         │
+│  ┌──────────────────────┐         ┌──────────────────────┐                              │
+│  │   transaction_types  │         │     transactions     │                              │
+│  ├──────────────────────┤         ├──────────────────────┤                              │
+│  │ PK id                │◄────────┤ FK transaction_type_id│                              │
+│  │    description       │         │ PK id                │                              │
+│  │    type              │         │    date              │                              │
+│  │    category          │         │    amount            │                              │
+│  │    subcategory       │         │    notes             │                              │
+│  └──────────────────────┘         └──────────────────────┘                              │
+│                                                                                         │
+│  ┌──────────────────────┐         ┌──────────────────────┐                              │
+│  │      budgets         │         │  custom_categories   │                              │
+│  ├──────────────────────┤         ├──────────────────────┤                              │
+│  │ PK id                │         │ PK id                │                              │
+│  │    category          │         │    transaction_type  │                              │
+│  │    amount            │         │    category          │                              │
+│  │    period_type       │         │    subcategory       │                              │
+│  └──────────────────────┘         └──────────────────────┘                              │
+│                                                                                         │
+└─────────────────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────────────────┐
+│                              INVESTMENT MANAGEMENT                                       │
+├─────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                         │
+│                              ┌──────────────────────┐                                   │
+│                              │     portfolios       │                                   │
+│                              ├──────────────────────┤                                   │
+│                              │ PK id                │                                   │
+│                              │    name              │                                   │
+│                              │    description       │                                   │
+│                              │    cash_balance      │                                   │
+│                              │    count_in_networth │                                   │
+│                              └──────────┬───────────┘                                   │
+│                     ┌───────────────────┼───────────────────┐                           │
+│                     │                   │                   │                           │
+│                     ▼                   ▼                   ▼                           │
+│  ┌──────────────────────┐  ┌──────────────────────┐  ┌──────────────────────┐          │
+│  │   stock_holdings     │  │  stock_transactions  │  │   crypto_holdings    │          │
+│  ├──────────────────────┤  ├──────────────────────┤  ├──────────────────────┤          │
+│  │ PK id                │  │ PK id                │  │ PK id                │          │
+│  │    symbol            │  │    symbol            │  │    coin_id           │          │
+│  │    shares            │  │    transaction_type  │  │    symbol            │          │
+│  │    purchase_price    │  │    shares            │  │    amount            │          │
+│  │    purchase_date     │  │    price_per_share   │  │    purchase_price    │          │
+│  │ FK portfolio_id ─────┼──┤ FK portfolio_id ─────┼──┤ FK portfolio_id ─────┼──────────┤
+│  │    notes             │  │ FK holding_id        │  │    notes             │          │
+│  └──────────────────────┘  └──────────────────────┘  └──────────────────────┘          │
+│                                                                                         │
+└─────────────────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────────────────┐
+│                              MARKET DATA CACHE                                           │
+├─────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                         │
+│  ┌──────────────────────┐                    ┌──────────────────────┐                   │
+│  │     stock_cache      │                    │     crypto_cache     │                   │
+│  ├──────────────────────┤                    ├──────────────────────┤                   │
+│  │ PK id                │                    │ PK id                │                   │
+│  │    symbol (UNIQUE)   │                    │    coin_id (UNIQUE)  │                   │
+│  │    name              │                    │    symbol            │                   │
+│  │    sector            │                    │    name              │                   │
+│  │    industry          │                    └──────────┬───────────┘                   │
+│  └──────────┬───────────┘                               │                               │
+│             │                                           │                               │
+│     ┌───────┴───────┬───────────────┐           ┌───────┴───────┬───────────────┐       │
+│     │               │               │           │               │               │       │
+│     ▼               ▼               ▼           ▼               ▼               ▼       │
+│  ┌────────────┐ ┌────────────┐ ┌────────────┐ ┌────────────┐ ┌────────────┐ ┌────────┐ │
+│  │stock_price │ │stock_market│ │stock_daily │ │crypto_price│ │crypto_mkt  │ │crypto  │ │
+│  │_history    │ │_cap_history│ │_metrics    │ │_history    │ │_cap_history│ │_daily  │ │
+│  ├────────────┤ ├────────────┤ ├────────────┤ ├────────────┤ ├────────────┤ │_metrics│ │
+│  │PK id       │ │PK id       │ │PK id       │ │PK id       │ │PK id       │ ├────────┤ │
+│  │FK stock_id │ │FK stock_id │ │FK stock_id │ │FK crypto_id│ │FK crypto_id│ │PK id   │ │
+│  │   date     │ │   date     │ │   date     │ │   date     │ │   date     │ │FK cryp │ │
+│  │   close    │ │   mkt_cap  │ │   pe_ratio │ │   close    │ │   mkt_cap  │ │   date │ │
+│  │   open     │ └────────────┘ │   sma_50   │ │   volume   │ └────────────┘ │   rsi  │ │
+│  │   high/low │                │   rsi_14   │ └────────────┘                └────────┘ │
+│  │   volume   │                │   etc...   │                                          │
+│  └────────────┘                └────────────┘                                          │
+│                                                                                         │
+│  ┌──────────────────────┐                                                               │
+│  │   stock_securities   │  (Standalone - S&P 500, ETF listings)                         │
+│  ├──────────────────────┤                                                               │
+│  │ PK id                │                                                               │
+│  │    symbol            │                                                               │
+│  │    name              │                                                               │
+│  │    sector            │                                                               │
+│  │    is_sp500          │                                                               │
+│  │    list_name         │                                                               │
+│  └──────────────────────┘                                                               │
+│                                                                                         │
+└─────────────────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────────────────┐
+│                              ASSETS & LIABILITIES                                        │
+├─────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                         │
+│  ┌──────────────────────┐  ┌──────────────────────┐  ┌──────────────────────┐          │
+│  │   savings_accounts   │  │       loans          │  │     possessions      │          │
+│  ├──────────────────────┤  ├──────────────────────┤  ├──────────────────────┤          │
+│  │ PK id                │  │ PK id                │  │ PK id                │          │
+│  │    name              │  │    name              │  │    name              │          │
+│  │    bank              │  │    type              │  │    category          │          │
+│  │    balance           │  │    original_amount   │  │    purchase_price    │          │
+│  │    interest_rate     │  │    remaining_balance │  │    current_value     │          │
+│  │    account_type      │  │    interest_rate     │  │    purchase_date     │          │
+│  └──────────────────────┘  │    monthly_payment   │  └──────────────────────┘          │
+│                            └──────────────────────┘                                     │
+│                                                                                         │
+└─────────────────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────────────────────┐
+│                              USER SETTINGS & CONFIGURATION                               │
+├─────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                         │
+│  ┌──────────────────────┐  ┌──────────────────────┐  ┌──────────────────────┐          │
+│  │    user_profile      │  │  hidden_categories   │  │      tax_data        │          │
+│  ├──────────────────────┤  ├──────────────────────┤  ├──────────────────────┤          │
+│  │ PK id                │  │ PK id                │  │ PK id                │          │
+│  │    key (UNIQUE)      │  │    transaction_type  │  │    year (UNIQUE)     │          │
+│  │    value             │  │    category          │  │    salary            │          │
+│  └──────────────────────┘  │    subcategory       │  │    filing_status     │          │
+│                            └──────────────────────┘  │    state             │          │
+│                                                      │    deductions...     │          │
+│                                                      └──────────────────────┘          │
+│                                                                                         │
+└─────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Foreign Key Relationships
+
+| Child Table | Foreign Key | References | Description |
+|-------------|-------------|------------|-------------|
+| `transactions` | `transaction_type_id` | `transaction_types(id)` | Links each transaction to its category/type |
+| `stock_holdings` | `portfolio_id` | `portfolios(id)` | Groups stock positions into portfolios |
+| `stock_transactions` | `portfolio_id` | `portfolios(id)` | Associates buy/sell transactions with portfolios |
+| `stock_transactions` | `holding_id` | `stock_holdings(id)` | Links transaction to specific holding |
+| `crypto_holdings` | `portfolio_id` | `portfolios(id)` | Groups crypto positions into portfolios |
+| `stock_price_history` | `stock_id` | `stock_cache(id)` | Links price data to stock registry |
+| `stock_market_cap_history` | `stock_id` | `stock_cache(id)` | Links market cap data to stock registry |
+| `stock_daily_metrics` | `stock_id` | `stock_cache(id)` | Links metrics/indicators to stock registry |
+| `crypto_price_history` | `crypto_id` | `crypto_cache(id)` | Links price data to crypto registry |
+| `crypto_market_cap_history` | `crypto_id` | `crypto_cache(id)` | Links market cap data to crypto registry |
+| `crypto_daily_metrics` | `crypto_id` | `crypto_cache(id)` | Links metrics to crypto registry |
+
 ### Core Tables
 
 #### transactions
