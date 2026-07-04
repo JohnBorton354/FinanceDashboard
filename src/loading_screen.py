@@ -51,6 +51,7 @@ class LoadingScreen:
         self.root = root
         self.on_complete = on_complete
         self._animation_running = True
+        self._particles_running = True  # Separate flag - particles continue after complete()
         self._building_mode = False
         self._status_text = "Initializing"
         self._spinner_angle = 0
@@ -73,15 +74,16 @@ class LoadingScreen:
         # Create the loading screen as a Toplevel overlay
         self._create_screen()
 
-        # Initialize particles and orbs
-        self._init_particles()
+        # Initialize orbs (use relative positioning)
         self._init_orbs()
 
-        # Start animations
+        # Start animations - particles initialized after window is mapped
         self._animate_spinner()
-        self._animate_particles()
         self._animate_logo()
         self._animate_dots()
+
+        # Defer particle initialization until window is displayed
+        self.frame.after(100, self._start_particles)
 
     def _create_screen(self):
         """Create the loading screen UI as a standalone window"""
@@ -222,13 +224,26 @@ class LoadingScreen:
         )
         self._version_label.pack(pady=(10, 0))
 
+    def _start_particles(self):
+        """Initialize and start particle animation after window is displayed"""
+        self._init_particles()
+        self._animate_particles()
+
     def _init_particles(self):
-        """Initialize floating particles"""
+        """Initialize floating particles based on current window size"""
         self._particles = []
+        # Get current canvas dimensions, fallback to defaults
+        width = self._bg_canvas.winfo_width() if self._bg_canvas else 1280
+        height = self._bg_canvas.winfo_height() if self._bg_canvas else 960
+        if width < 100:
+            width = 1280
+        if height < 100:
+            height = 960
+
         for _ in range(25):
             self._particles.append({
-                'x': random.randint(0, 1280),
-                'y': random.randint(0, 960),
+                'x': random.randint(0, width),
+                'y': random.randint(0, height),
                 'size': random.randint(2, 5),
                 'speed': random.uniform(0.3, 1.2),
                 'opacity': random.uniform(0.1, 0.4),
@@ -238,6 +253,27 @@ class LoadingScreen:
                     self.COLORS['accent_cyan']
                 ])
             })
+
+    def _adjust_particles_to_window(self):
+        """Adjust particle positions to fill entire window on resize"""
+        if not self._bg_canvas or not self._particles:
+            return
+
+        width = self._bg_canvas.winfo_width() or 1280
+        height = self._bg_canvas.winfo_height() or 960
+
+        # Redistribute all particles evenly across the new window size
+        for p in self._particles:
+            # If particle is outside bounds, respawn randomly in full area
+            if p['x'] > width or p['y'] > height:
+                p['x'] = random.randint(0, width)
+                p['y'] = random.randint(0, height)
+            else:
+                # Scale existing particles to spread across new area
+                # This helps fill expanded regions
+                if random.random() < 0.3:  # 30% chance to redistribute
+                    p['x'] = random.randint(0, width)
+                    p['y'] = random.randint(0, height)
 
     def _init_orbs(self):
         """Initialize glowing background orbs"""
@@ -359,17 +395,22 @@ class LoadingScreen:
             )
 
     def _animate_particles(self):
-        """Animate floating particles"""
-        if not self._animation_running:
+        """Animate floating particles - continues even after loading complete"""
+        if not self._particles_running:
             return
 
+        width = self._bg_canvas.winfo_width() or 1280
         height = self._bg_canvas.winfo_height() or 960
 
         for p in self._particles:
             p['y'] -= p['speed']
+            # Respawn at bottom when particle goes off top
             if p['y'] < -10:
                 p['y'] = height + 10
-                p['x'] = random.randint(0, self._bg_canvas.winfo_width() or 1280)
+                p['x'] = random.randint(0, width)
+            # Handle particles outside x-bounds after resize
+            if p['x'] > width:
+                p['x'] = random.randint(0, width)
 
         self._draw_particles()
 
@@ -523,9 +564,11 @@ class LoadingScreen:
         return f'#{r:02x}{g:02x}{b:02x}'
 
     def _on_resize(self, event):
-        """Handle window resize - redraw gradient"""
+        """Handle window resize - redraw gradient and adjust particles"""
         if event.widget == self.frame:
             self._draw_gradient_background()
+            # Adjust particles to fit within new window bounds
+            self._adjust_particles_to_window()
 
     def _on_close(self):
         """Handle close button click - close the whole app"""
@@ -670,6 +713,13 @@ class LoadingScreen:
         # Stop all animations
         self._animation_running = False
         self._loading_complete = True  # Prevents dots animation from overwriting status
+
+        # Wait for background animation thread to stop (if running from set_building_state)
+        if self._building_mode:
+            import time
+            time.sleep(0.05)  # Give thread time to exit its loop
+            self._building_mode = False
+
         self.ensure_on_top()
 
         # Update progress to 100%
@@ -731,6 +781,13 @@ class LoadingScreen:
                 width=5,
                 capstyle='round'
             )
+
+        # Force render the checkmark immediately
+        try:
+            if self.frame and self.frame.winfo_exists():
+                self.frame.update_idletasks()
+        except Exception:
+            pass
 
         # Update status
         if self._status_label:
@@ -839,6 +896,7 @@ class LoadingScreen:
     def _transition_out(self):
         """Remove loading screen and reveal dashboard."""
         self._animation_running = False
+        self._particles_running = False  # Stop particles when transitioning out
         self._lift_timer_active = False
 
         try:
@@ -879,6 +937,7 @@ class LoadingScreen:
     def destroy(self):
         """Clean up the loading screen."""
         self._animation_running = False
+        self._particles_running = False
         self._lift_timer_active = False
         try:
             self.root.deiconify()
