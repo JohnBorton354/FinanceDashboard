@@ -669,11 +669,6 @@ class FinanceDashboard:
         except Exception as e:
             self.logger.error(f"Error refreshing categories_tab: {e}")
 
-        # try:
-        #     self.visualization_tab.update_all_visualizations()
-        # except Exception as e:
-        #     self.logger.error(f"Error refreshing visualization_tab: {e}")
-
     def refresh_all_tabs(self, cache_only=False):
         """Refresh all tabs with updated data.
 
@@ -688,87 +683,104 @@ class FinanceDashboard:
         # Update tab titles with user's name
         self._update_tab_titles_with_name()
 
+        # Helper to yield to event loop (keeps loading screen animations running)
+        def _yield():
+            try:
+                self.root.update()
+            except Exception:
+                pass
+
         # Refresh each tab individually to prevent one failure from stopping others
+        # Call _yield() between tabs to keep loading screen animations smooth
         try:
             self.input_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing input_tab: {e}")
+        _yield()
 
         try:
             self.budget_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing budget_tab: {e}")
+        _yield()
 
         try:
             self.spending_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing spending_tab: {e}")
+        _yield()
 
         try:
             self.home_tab.update_dashboard()
         except Exception as e:
             self.logger.error(f"Error refreshing home_tab: {e}")
+        _yield()
 
         try:
             self.savings_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing savings_tab: {e}")
+        _yield()
 
         try:
             self.loans_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing loans_tab: {e}")
+        _yield()
 
         try:
             self.stock_discovery_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing stock_discovery_tab: {e}")
+        _yield()
 
         try:
             self.stock_holdings_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing stock_holdings_tab: {e}")
+        _yield()
 
         try:
             self.stock_management_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing stock_management_tab: {e}")
+        _yield()
 
         try:
             if self.stock_summary_tab:
                 self.stock_summary_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing stock_summary_tab: {e}")
+        _yield()
 
         try:
             self.forecast_tab.refresh_data()
         except Exception as e:
             self.logger.error(f"Error refreshing forecast_tab: {e}")
+        _yield()
 
         try:
             self.taxes_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing taxes_tab: {e}")
+        _yield()
 
         try:
             self.cost_of_living_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing cost_of_living_tab: {e}")
+        _yield()
 
         try:
             self.profile_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing profile_tab: {e}")
+        _yield()
 
         try:
             self.categories_tab.update_display()
         except Exception as e:
             self.logger.error(f"Error refreshing categories_tab: {e}")
-
-        try:
-            self.visualization_tab.update_all_visualizations()
-        except Exception as e:
-            self.logger.error(f"Error refreshing visualization_tab: {e}")
 
         # Clear cache_only flag after refresh completes
         self._cache_only_mode = False

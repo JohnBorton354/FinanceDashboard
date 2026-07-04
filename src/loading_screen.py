@@ -846,19 +846,35 @@ class LoadingScreen:
         except Exception:
             current_geometry = self._window_geometry
 
+        # Apply geometry to main window before showing
         try:
             self.root.geometry(current_geometry)
+        except Exception:
+            pass
+
+        # Force a full render of the main window while still hidden
+        # This ensures all widgets are properly styled before becoming visible
+        try:
+            self.root.update_idletasks()
+        except Exception:
+            pass
+
+        # Destroy loading screen
+        if self.frame and self.frame.winfo_exists():
+            self.frame.destroy()
+
+        # Show the main window (already fully rendered)
+        try:
             self.root.deiconify()
+            self.root.update()  # Process any pending redraws
             self.root.lift()
             self.root.focus_force()
         except Exception:
             pass
 
+        # Run the completion callback after window is visible
         if self.on_complete:
             self.on_complete()
-
-        if self.frame and self.frame.winfo_exists():
-            self.frame.destroy()
 
     def destroy(self):
         """Clean up the loading screen."""

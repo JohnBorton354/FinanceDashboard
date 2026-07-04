@@ -354,7 +354,7 @@ class StockSummaryTab:
             self._finalize_market_analysis(stock_changes, stock_info, sector_stocks, sp500_stocks, keep_loading=False)
 
     def _start_analysis(self):
-        """Start background analysis."""
+        """Start background analysis with API calls to fetch missing data."""
         if self.is_loading:
             return
         self.is_loading = True
@@ -362,6 +362,55 @@ class StockSummaryTab:
         self.refresh_btn.config(state='disabled')
         period = self.period_var.get()
         threading.Thread(target=self._analyze_market_worker, args=(period,), daemon=True).start()
+
+    def _load_cached_data(self):
+        """Load data from cache only - no API calls.
+
+        Called during initial display to show whatever data is already cached.
+        Use Refresh button to fetch missing data from API.
+        """
+        if self.is_loading:
+            return
+        self.is_loading = True
+        self.loading_label.config(text="Loading cached data...")
+        period = self.period_var.get()
+        threading.Thread(target=self._load_cached_data_worker, args=(period,), daemon=True).start()
+
+    def _load_cached_data_worker(self, period):
+        """Background thread: load and display cached data only (no API calls)."""
+        try:
+            from tabs import get_stock_data
+            stock_data = get_stock_data()
+            sp500_stocks = [s for s in stock_data if s[4] and s[3] == 'Stock']
+
+            sector_stocks = {}
+            for symbol, name, sector, stype, is_sp500 in sp500_stocks:
+                sector_stocks.setdefault(sector, []).append((symbol, name))
+
+            all_symbols = [s[0] for s in sp500_stocks]
+            cache = get_cache()
+
+            # Build analysis from cached data only
+            stock_changes, stock_info = self._build_analysis_from_cache(all_symbols, period, cache)
+
+            if stock_changes:
+                self._safe_after(
+                    lambda sc=stock_changes, si=stock_info:
+                    self._finalize_market_analysis(sc, si, sector_stocks, sp500_stocks, keep_loading=False)
+                )
+            else:
+                # No cached data available - show empty state
+                self._safe_after(self._show_no_data_state)
+
+        except Exception as e:
+            self.logger.error(f"Cached data load failed: {e}", exc_info=True)
+            self._safe_after(self._analysis_failed)
+
+    def _show_no_data_state(self):
+        """Show message when no cached data is available."""
+        self.is_loading = False
+        self.loading_label.config(text="No cached data. Click Refresh to fetch market data.")
+        self.refresh_btn.config(state='normal')
 
     def _safe_after(self, func):
         if self.frame:
@@ -884,9 +933,12 @@ class StockSummaryTab:
             ), tags=(tag,))
 
     def update_display(self):
-        """Refresh display - called when tab is shown"""
+        """Refresh display - called when tab is shown.
+
+        Only loads cached data - use Refresh button to fetch live data from API.
+        """
         self.logger.debug("Entered")
         self._ensure_ui_created()
-        # Refresh if data is stale (not loaded)
+        # Load cached data only (no API calls)
         if not self.data_loaded and not self.is_loading:
-            self._start_analysis()
+            self._load_cached_data()

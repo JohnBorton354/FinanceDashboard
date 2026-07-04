@@ -137,19 +137,19 @@ class AppLauncher:
             dashboard_ready.wait(timeout=60)
             time.sleep(0.2)
 
-            # Step 10: Light refresh - just update tab titles and basic UI
-            # Heavy chart refresh is deferred to after launch for smoother loading
-            self._update_progress(95, "Finalizing...")
+            # Step 10: Full refresh - populate all tabs with cached data
+            # This runs during loading so the dashboard is ready when user clicks Launch
+            self._update_progress(90, "Populating dashboard...")
             refresh_ready = threading.Event()
 
-            def _light_refresh():
+            def _full_refresh():
                 if self.dashboard:
-                    # Only update tab titles - charts load lazily when tabs are viewed
-                    self.dashboard._update_tab_titles_with_name()
+                    # Refresh all tabs with cached data (no API calls)
+                    self.dashboard.refresh_all_tabs(cache_only=True)
                 refresh_ready.set()
 
-            self._schedule_on_main(_light_refresh)
-            refresh_ready.wait(timeout=30)
+            self._schedule_on_main(_full_refresh)
+            refresh_ready.wait(timeout=60)
             time.sleep(0.1)
 
             self._update_progress(100, "Ready to launch!")
@@ -276,20 +276,9 @@ class AppLauncher:
         logger.info("Loading complete, waiting for user to click Launch")
 
     def _on_launch_clicked(self):
-        """Called when user clicks Launch — loading frame is destroyed, dashboard revealed."""
-        logger.info("Launch clicked — refreshing tabs with cached data")
-
-        # Refresh all tabs with cached data before showing dashboard
-        # This ensures charts are populated when the user sees the dashboard
-        if self.dashboard:
-            try:
-                # Update display on all tabs using cached data only (no API calls)
-                self.dashboard.refresh_all_tabs(cache_only=True)
-                logger.info("Tabs refreshed with cached data")
-            except Exception as e:
-                logger.error(f"Error refreshing tabs: {e}")
-
-        # Focus the window
+        """Called when user clicks Launch — dashboard already populated, just focus window."""
+        logger.info("Launch clicked — dashboard ready")
+        # Dashboard was already populated during loading, just focus the window
         self.root.focus_force()
 
 
