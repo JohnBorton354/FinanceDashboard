@@ -135,21 +135,25 @@ class AppLauncher:
             )
             self._schedule_on_main(_build_dashboard)
             dashboard_ready.wait(timeout=60)
-            time.sleep(0.2)
+            time.sleep(0.1)
 
-            # Step 10: Full refresh - populate all tabs with cached data
-            # This runs during loading so the dashboard is ready when user clicks Launch
+            # Step 10: Populate tabs asynchronously - uses after() chaining
+            # to keep loading screen animations running
             self._update_progress(90, "Populating dashboard...")
             refresh_ready = threading.Event()
 
-            def _full_refresh():
+            def _start_async_refresh():
                 if self.dashboard:
-                    # Refresh all tabs with cached data (no API calls)
-                    self.dashboard.refresh_all_tabs(cache_only=True)
-                refresh_ready.set()
+                    # Use async refresh with callback to signal completion
+                    self.dashboard.refresh_all_tabs_async(
+                        cache_only=True,
+                        on_complete=lambda: refresh_ready.set()
+                    )
+                else:
+                    refresh_ready.set()
 
-            self._schedule_on_main(_full_refresh)
-            refresh_ready.wait(timeout=60)
+            self._schedule_on_main(_start_async_refresh)
+            refresh_ready.wait(timeout=120)  # Longer timeout for async
             time.sleep(0.1)
 
             self._update_progress(100, "Ready to launch!")

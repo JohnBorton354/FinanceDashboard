@@ -53,6 +53,7 @@ class LoadingScreen:
         self._animation_running = True
         self._particles_running = True  # Separate flag - particles continue after complete()
         self._building_mode = False
+        self._pending_spinner_draw = False  # Prevents duplicate spinner draws from thread
         self._status_text = "Initializing"
         self._spinner_angle = 0
         self._spinner_canvas = None
@@ -651,21 +652,33 @@ class LoadingScreen:
         self._animation_running = False
         self._animation_running = True
         self._building_mode = True
+        self._pending_spinner_draw = False
 
         t = threading.Thread(target=self._animate_in_thread, daemon=True)
         t.start()
 
     def _animate_in_thread(self):
-        """Background thread: update spinner angle and redraw directly."""
+        """Background thread: update spinner angle and schedule drawing on main thread."""
         import time
         while self._animation_running:
             try:
                 self._spinner_angle = (self._spinner_angle - 8) % 360
-                if self._spinner_canvas and self._spinner_canvas.winfo_exists():
-                    self._draw_spinner()
+                # Schedule drawing on main thread (thread-safe)
+                if not self._pending_spinner_draw and self.frame and self.frame.winfo_exists():
+                    self._pending_spinner_draw = True
+                    self.frame.after(0, self._draw_spinner_safe)
             except Exception:
                 pass
             time.sleep(0.033)
+
+    def _draw_spinner_safe(self):
+        """Thread-safe spinner drawing - called from main thread via after()."""
+        self._pending_spinner_draw = False
+        if self._animation_running and self._spinner_canvas:
+            try:
+                self._draw_spinner()
+            except Exception:
+                pass
 
     def _periodic_lift(self):
         """Periodically lift the loading screen to stay on top during dashboard building."""
@@ -710,14 +723,17 @@ class LoadingScreen:
 
     def complete(self):
         """Signal that loading is complete and show Launch button"""
+        import time
+
         # Stop all animations
         self._animation_running = False
         self._loading_complete = True  # Prevents dots animation from overwriting status
 
         # Wait for background animation thread to stop (if running from set_building_state)
+        # Use longer delay and multiple sleeps to ensure thread has exited
         if self._building_mode:
-            import time
-            time.sleep(0.05)  # Give thread time to exit its loop
+            for _ in range(3):  # Wait up to ~150ms for thread to stop
+                time.sleep(0.05)
             self._building_mode = False
 
         self.ensure_on_top()
@@ -726,9 +742,14 @@ class LoadingScreen:
         self._progress = 100
         self._draw_progress_bar()
 
-        # Draw success state spinner
+        # Clear spinner canvas completely before drawing checkmark
         if self._spinner_canvas:
             self._spinner_canvas.delete("all")
+            # Force canvas update before drawing new content
+            try:
+                self._spinner_canvas.update_idletasks()
+            except Exception:
+                pass
             canvas_size = 80
             center = canvas_size // 2
             radius = 32
@@ -899,32 +920,29 @@ class LoadingScreen:
         self._particles_running = False  # Stop particles when transitioning out
         self._lift_timer_active = False
 
+        # Get current geometry including position (format: WIDTHxHEIGHT+X+Y)
         try:
             current_geometry = self.frame.geometry()
         except Exception:
             current_geometry = self._window_geometry
 
-        # Apply geometry to main window before showing
-        try:
-            self.root.geometry(current_geometry)
-        except Exception:
-            pass
-
-        # Force a full render of the main window while still hidden
-        # This ensures all widgets are properly styled before becoming visible
-        try:
-            self.root.update_idletasks()
-        except Exception:
-            pass
-
-        # Destroy loading screen
+        # Destroy loading screen first
         if self.frame and self.frame.winfo_exists():
             self.frame.destroy()
 
-        # Show the main window (already fully rendered)
+        # Apply geometry to main window (must be done before deiconify on Windows)
+        try:
+            self.root.geometry(current_geometry)
+            self.root.update_idletasks()  # Process geometry change
+        except Exception:
+            pass
+
+        # Show the main window
         try:
             self.root.deiconify()
-            self.root.update()  # Process any pending redraws
+            # Re-apply geometry after deiconify to ensure position is correct on Windows
+            self.root.geometry(current_geometry)
+            self.root.update()  # Process geometry and pending redraws
             self.root.lift()
             self.root.focus_force()
         except Exception:

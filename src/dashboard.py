@@ -785,3 +785,66 @@ class FinanceDashboard:
         # Clear cache_only flag after refresh completes
         self._cache_only_mode = False
 
+    def refresh_all_tabs_async(self, cache_only=False, on_complete=None):
+        """Refresh all tabs asynchronously using after() chaining.
+
+        This allows the event loop to process other events (like animations)
+        between each tab refresh, keeping the UI responsive.
+
+        Args:
+            cache_only: If True, stock tabs will only use cached data (no API calls)
+            on_complete: Optional callback to call when all tabs are refreshed
+        """
+        self.logger.debug(f"Entered async refresh, cache_only={cache_only}")
+
+        # Store cache_only flag for stock tabs to check
+        self._cache_only_mode = cache_only
+
+        # Update tab titles with user's name
+        self._update_tab_titles_with_name()
+
+        # List of (tab, method_name) tuples to refresh
+        tabs_to_refresh = [
+            (self.input_tab, 'update_display'),
+            (self.budget_tab, 'update_display'),
+            (self.spending_tab, 'update_display'),
+            (self.home_tab, 'update_dashboard'),
+            (self.savings_tab, 'update_display'),
+            (self.loans_tab, 'update_display'),
+            (self.stock_discovery_tab, 'update_display'),
+            (self.stock_holdings_tab, 'update_display'),
+            (self.stock_management_tab, 'update_display'),
+            (self.stock_summary_tab, 'update_display'),
+            (self.forecast_tab, 'refresh_data'),
+            (self.taxes_tab, 'update_display'),
+            (self.cost_of_living_tab, 'update_display'),
+            (self.profile_tab, 'update_display'),
+            (self.categories_tab, 'update_display'),
+        ]
+
+        # Filter out None tabs
+        tabs_to_refresh = [(tab, method) for tab, method in tabs_to_refresh if tab is not None]
+
+        def refresh_next(index):
+            """Refresh the next tab in the list, then schedule the next one."""
+            if index >= len(tabs_to_refresh):
+                # All done
+                self._cache_only_mode = False
+                if on_complete:
+                    on_complete()
+                return
+
+            tab, method_name = tabs_to_refresh[index]
+            try:
+                method = getattr(tab, method_name, None)
+                if method:
+                    method()
+            except Exception as e:
+                self.logger.error(f"Error refreshing {tab.__class__.__name__}: {e}")
+
+            # Schedule next tab refresh after a brief delay to allow animations
+            self.root.after(10, lambda: refresh_next(index + 1))
+
+        # Start the chain
+        self.root.after(0, lambda: refresh_next(0))
+
