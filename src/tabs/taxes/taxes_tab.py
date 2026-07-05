@@ -461,12 +461,6 @@ class TaxesTab:
         # Tax data storage: {year: {salary, deductions, ...}}
         self.tax_entries: Dict[int, Dict] = {}
 
-        # Get data file path
-        self.data_file = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            'data', 'tax_data.json'
-        )
-
         # Create layout
         self._create_layout()
 
@@ -827,7 +821,7 @@ class TaxesTab:
             if not messagebox.askyesno("Confirm Delete", f"Are you sure you want to delete tax data for {year}?"):
                 return
             del self.tax_entries[year]
-            self._save_tax_data()
+            self.data_manager.delete_tax_entry(year)
             self._calculate_all_taxes()
         else:
             messagebox.showinfo("No Data", f"No saved data found for {year}.")
@@ -886,7 +880,7 @@ class TaxesTab:
         }
 
         self.tax_entries[year] = data
-        self._save_tax_data()
+        self._save_single_tax_entry(year)
         self._calculate_all_taxes()
 
     def _calculate_federal_tax(self, taxable_income: float, filing_status: str, year: int) -> float:
@@ -1278,22 +1272,25 @@ class TaxesTab:
             self.summary_labels[key].config(text="$0")
 
     def _save_tax_data(self):
-        """Save tax data to file"""
+        """Save all tax data to database"""
         try:
-            os.makedirs(os.path.dirname(self.data_file), exist_ok=True)
-            with open(self.data_file, 'w') as f:
-                json.dump(self.tax_entries, f, indent=2)
+            for year, data in self.tax_entries.items():
+                self.data_manager.save_tax_entry(year, data)
         except Exception as e:
             self.logger.error(f"Error saving tax data: {e}")
 
-    def _load_tax_data(self):
-        """Load tax data from file"""
+    def _save_single_tax_entry(self, year: int):
+        """Save a single tax entry to database"""
         try:
-            if os.path.exists(self.data_file):
-                with open(self.data_file, 'r') as f:
-                    data = json.load(f)
-                    # Convert string keys to integers
-                    self.tax_entries = {int(k): v for k, v in data.items()}
+            if year in self.tax_entries:
+                self.data_manager.save_tax_entry(year, self.tax_entries[year])
+        except Exception as e:
+            self.logger.error(f"Error saving tax entry for year {year}: {e}")
+
+    def _load_tax_data(self):
+        """Load tax data from database"""
+        try:
+            self.tax_entries = self.data_manager.get_all_tax_data()
         except Exception as e:
             self.logger.error(f"Error loading tax data: {e}")
             self.tax_entries = {}

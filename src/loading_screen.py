@@ -681,13 +681,16 @@ class LoadingScreen:
                 pass
 
     def _periodic_lift(self):
-        """Periodically lift the loading screen to stay on top during dashboard building."""
+        """Periodically lift the loading screen to stay on top during dashboard building.
+
+        Uses lift() only to stay above the dashboard window, but does NOT use focus_force()
+        which would steal focus from other applications the user is working in.
+        """
         if not self._lift_timer_active:
             return
         try:
             if self.frame and self.frame.winfo_exists():
                 self.frame.lift()
-                self.frame.focus_force()
                 self.frame.after(100, self._periodic_lift)
         except Exception:
             pass
@@ -713,11 +716,14 @@ class LoadingScreen:
             pass
 
     def ensure_on_top(self):
-        """Ensure the loading screen stays on top of other widgets."""
+        """Ensure the loading screen stays on top of dashboard widgets.
+
+        Uses lift() only to stay above the dashboard, avoiding focus_force()
+        which would steal focus from other applications.
+        """
         try:
             if self.frame and self.frame.winfo_exists():
                 self.frame.lift()
-                self.frame.focus_force()
         except Exception:
             pass
 

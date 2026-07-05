@@ -1,0 +1,740 @@
+"""
+Database Schema Definitions
+Centralized schema constants for all database tables, columns, types, and constraints.
+This file is used by DataManager to create and manage database tables.
+"""
+
+from dataclasses import dataclass, field
+from typing import List, Optional, Dict, Any
+from enum import Enum
+
+
+class ColumnType(Enum):
+    """SQLite column types"""
+    INTEGER = "INTEGER"
+    REAL = "REAL"
+    TEXT = "TEXT"
+    DATE = "DATE"
+    TIMESTAMP = "TIMESTAMP"
+
+
+@dataclass
+class Column:
+    """Defines a database column"""
+    name: str
+    type: ColumnType
+    nullable: bool = True
+    default: Any = None
+    primary_key: bool = False
+    autoincrement: bool = False
+    unique: bool = False
+    check: Optional[str] = None  # CHECK constraint expression
+
+    def to_sql(self) -> str:
+        """Generate SQL column definition"""
+        parts = [self.name, self.type.value]
+
+        if self.primary_key:
+            parts.append("PRIMARY KEY")
+            if self.autoincrement:
+                parts.append("AUTOINCREMENT")
+        else:
+            if not self.nullable:
+                parts.append("NOT NULL")
+            if self.unique:
+                parts.append("UNIQUE")
+
+        if self.default is not None:
+            if isinstance(self.default, str):
+                if self.default.upper() in ('CURRENT_TIMESTAMP',):
+                    parts.append(f"DEFAULT {self.default}")
+                else:
+                    parts.append(f"DEFAULT '{self.default}'")
+            else:
+                parts.append(f"DEFAULT {self.default}")
+
+        if self.check:
+            parts.append(f"CHECK({self.check})")
+
+        return " ".join(parts)
+
+
+@dataclass
+class ForeignKey:
+    """Defines a foreign key constraint"""
+    column: str
+    references_table: str
+    references_column: str = "id"
+    on_delete: Optional[str] = None  # CASCADE, RESTRICT, SET NULL, etc.
+
+    def to_sql(self) -> str:
+        sql = f"FOREIGN KEY ({self.column}) REFERENCES {self.references_table}({self.references_column})"
+        if self.on_delete:
+            sql += f" ON DELETE {self.on_delete}"
+        return sql
+
+
+@dataclass
+class Index:
+    """Defines a database index"""
+    name: str
+    table: str
+    columns: List[str]
+    unique: bool = False
+
+    def to_sql(self) -> str:
+        unique_str = "UNIQUE " if self.unique else ""
+        cols = ", ".join(self.columns)
+        return f"CREATE {unique_str}INDEX IF NOT EXISTS {self.name} ON {self.table}({cols})"
+
+
+@dataclass
+class UniqueConstraint:
+    """Defines a unique constraint on multiple columns"""
+    columns: List[str]
+
+    def to_sql(self) -> str:
+        return f"UNIQUE({', '.join(self.columns)})"
+
+
+@dataclass
+class Table:
+    """Defines a database table"""
+    name: str
+    columns: List[Column]
+    foreign_keys: List[ForeignKey] = field(default_factory=list)
+    unique_constraints: List[UniqueConstraint] = field(default_factory=list)
+
+    def to_sql(self) -> str:
+        """Generate CREATE TABLE SQL statement"""
+        parts = [f"CREATE TABLE IF NOT EXISTS {self.name} ("]
+
+        # Column definitions
+        col_defs = [col.to_sql() for col in self.columns]
+
+        # Foreign key constraints
+        fk_defs = [fk.to_sql() for fk in self.foreign_keys]
+
+        # Unique constraints
+        unique_defs = [uc.to_sql() for uc in self.unique_constraints]
+
+        all_defs = col_defs + fk_defs + unique_defs
+        parts.append(",\n    ".join(all_defs))
+        parts.append(")")
+
+        return "\n    ".join(parts)
+
+
+# =============================================================================
+# COMMON COLUMN DEFINITIONS (reusable)
+# =============================================================================
+
+def id_column() -> Column:
+    """Standard auto-increment primary key"""
+    return Column("id", ColumnType.INTEGER, primary_key=True, autoincrement=True)
+
+
+def created_at_column() -> Column:
+    """Standard created_at timestamp"""
+    return Column("created_at", ColumnType.TIMESTAMP, default="CURRENT_TIMESTAMP")
+
+
+def updated_at_column() -> Column:
+    """Standard updated_at timestamp"""
+    return Column("updated_at", ColumnType.TIMESTAMP, default="CURRENT_TIMESTAMP")
+
+
+def notes_column() -> Column:
+    """Standard notes text field"""
+    return Column("notes", ColumnType.TEXT)
+
+
+# =============================================================================
+# TABLE DEFINITIONS
+# =============================================================================
+
+# Transaction type check constraint
+TRANSACTION_TYPE_CHECK = "type IN ('Income', 'Expense', 'Contribution')"
+FREQUENCY_CHECK = "frequency IN ('weekly', 'biweekly', 'monthly', 'bimonthly', 'quarterly', 'semiannual', 'annual')"
+
+TABLES: Dict[str, Table] = {}
+
+# -----------------------------------------------------------------------------
+# TRANSACTION MANAGEMENT TABLES
+# -----------------------------------------------------------------------------
+
+TABLES["transaction_types"] = Table(
+    name="transaction_types",
+    columns=[
+        id_column(),
+        Column("description", ColumnType.TEXT, nullable=False, unique=True),
+        Column("type", ColumnType.TEXT, nullable=False, check=TRANSACTION_TYPE_CHECK),
+        Column("category", ColumnType.TEXT, nullable=False),
+        Column("subcategory", ColumnType.TEXT),
+        created_at_column(),
+        updated_at_column(),
+    ]
+)
+
+TABLES["transactions"] = Table(
+    name="transactions",
+    columns=[
+        id_column(),
+        Column("date", ColumnType.DATE, nullable=False),
+        Column("amount", ColumnType.REAL, nullable=False, check="amount >= 0"),
+        Column("transaction_type_id", ColumnType.INTEGER, nullable=False),
+        notes_column(),
+        Column("subscription_id", ColumnType.INTEGER),
+        created_at_column(),
+    ],
+    foreign_keys=[
+        ForeignKey("transaction_type_id", "transaction_types", on_delete="RESTRICT"),
+        ForeignKey("subscription_id", "subscriptions"),
+    ]
+)
+
+# -----------------------------------------------------------------------------
+# ASSET MANAGEMENT TABLES
+# -----------------------------------------------------------------------------
+
+TABLES["possessions"] = Table(
+    name="possessions",
+    columns=[
+        id_column(),
+        Column("name", ColumnType.TEXT, nullable=False),
+        Column("category", ColumnType.TEXT, nullable=False),
+        Column("purchase_date", ColumnType.DATE),
+        Column("purchase_price", ColumnType.REAL, default=0),
+        Column("current_value", ColumnType.REAL, default=0),
+        notes_column(),
+        created_at_column(),
+        updated_at_column(),
+    ]
+)
+
+TABLES["investments"] = Table(
+    name="investments",
+    columns=[
+        id_column(),
+        Column("name", ColumnType.TEXT, nullable=False),
+        Column("type", ColumnType.TEXT, nullable=False),
+        Column("initial_investment", ColumnType.REAL, default=0),
+        Column("current_value", ColumnType.REAL, default=0),
+        Column("return_rate", ColumnType.REAL, default=0),
+        notes_column(),
+        created_at_column(),
+        updated_at_column(),
+    ]
+)
+
+TABLES["savings_accounts"] = Table(
+    name="savings_accounts",
+    columns=[
+        id_column(),
+        Column("name", ColumnType.TEXT, nullable=False),
+        Column("bank", ColumnType.TEXT),
+        Column("balance", ColumnType.REAL, default=0),
+        Column("interest_rate", ColumnType.REAL, default=0),
+        Column("account_type", ColumnType.TEXT),
+        notes_column(),
+        created_at_column(),
+        updated_at_column(),
+    ]
+)
+
+TABLES["loans"] = Table(
+    name="loans",
+    columns=[
+        id_column(),
+        Column("name", ColumnType.TEXT, nullable=False),
+        Column("type", ColumnType.TEXT, nullable=False),
+        Column("original_amount", ColumnType.REAL, default=0),
+        Column("remaining_balance", ColumnType.REAL, default=0),
+        Column("interest_rate", ColumnType.REAL, default=0),
+        Column("monthly_payment", ColumnType.REAL, default=0),
+        notes_column(),
+        created_at_column(),
+        updated_at_column(),
+    ]
+)
+
+# -----------------------------------------------------------------------------
+# PORTFOLIO / STOCK HOLDINGS TABLES
+# -----------------------------------------------------------------------------
+
+TABLES["portfolios"] = Table(
+    name="portfolios",
+    columns=[
+        id_column(),
+        Column("name", ColumnType.TEXT, nullable=False, unique=True),
+        Column("description", ColumnType.TEXT),
+        Column("count_in_networth", ColumnType.INTEGER, default=1),
+        Column("cash_balance", ColumnType.REAL, default=0),
+        created_at_column(),
+        updated_at_column(),
+    ]
+)
+
+TABLES["stock_holdings"] = Table(
+    name="stock_holdings",
+    columns=[
+        id_column(),
+        Column("symbol", ColumnType.TEXT, nullable=False),
+        Column("shares", ColumnType.REAL, nullable=False, default=0),
+        Column("purchase_price", ColumnType.REAL, default=0),
+        Column("purchase_date", ColumnType.DATE),
+        notes_column(),
+        Column("portfolio_id", ColumnType.INTEGER),
+        created_at_column(),
+        updated_at_column(),
+    ],
+    foreign_keys=[
+        ForeignKey("portfolio_id", "portfolios"),
+    ]
+)
+
+TABLES["stock_transactions"] = Table(
+    name="stock_transactions",
+    columns=[
+        id_column(),
+        Column("holding_id", ColumnType.INTEGER),
+        Column("symbol", ColumnType.TEXT, nullable=False),
+        Column("transaction_type", ColumnType.TEXT, nullable=False),
+        Column("shares", ColumnType.REAL, nullable=False),
+        Column("price_per_share", ColumnType.REAL, default=0),
+        Column("transaction_date", ColumnType.DATE),
+        Column("portfolio_id", ColumnType.INTEGER),
+        notes_column(),
+        created_at_column(),
+    ],
+    foreign_keys=[
+        ForeignKey("portfolio_id", "portfolios"),
+    ]
+)
+
+TABLES["crypto_holdings"] = Table(
+    name="crypto_holdings",
+    columns=[
+        id_column(),
+        Column("coin_id", ColumnType.TEXT, nullable=False),
+        Column("symbol", ColumnType.TEXT, nullable=False),
+        Column("amount", ColumnType.REAL, nullable=False, default=0),
+        Column("purchase_price", ColumnType.REAL, default=0),
+        Column("purchase_date", ColumnType.DATE),
+        notes_column(),
+        Column("portfolio_id", ColumnType.INTEGER),
+        created_at_column(),
+        updated_at_column(),
+    ],
+    foreign_keys=[
+        ForeignKey("portfolio_id", "portfolios"),
+    ]
+)
+
+# -----------------------------------------------------------------------------
+# USER PROFILE AND SETTINGS TABLES
+# -----------------------------------------------------------------------------
+
+TABLES["user_profile"] = Table(
+    name="user_profile",
+    columns=[
+        id_column(),
+        Column("key", ColumnType.TEXT, nullable=False, unique=True),
+        Column("value", ColumnType.TEXT),
+        created_at_column(),
+        updated_at_column(),
+    ]
+)
+
+TABLES["custom_categories"] = Table(
+    name="custom_categories",
+    columns=[
+        id_column(),
+        Column("transaction_type", ColumnType.TEXT, nullable=False, check=TRANSACTION_TYPE_CHECK),
+        Column("category", ColumnType.TEXT, nullable=False),
+        Column("subcategory", ColumnType.TEXT),
+        Column("budget_period", ColumnType.TEXT, default="monthly", check="budget_period IN ('monthly', 'annual')"),
+        created_at_column(),
+    ],
+    unique_constraints=[
+        UniqueConstraint(["transaction_type", "category", "subcategory"]),
+    ]
+)
+
+TABLES["hidden_categories"] = Table(
+    name="hidden_categories",
+    columns=[
+        id_column(),
+        Column("transaction_type", ColumnType.TEXT, nullable=False, check=TRANSACTION_TYPE_CHECK),
+        Column("category", ColumnType.TEXT, nullable=False),
+        Column("subcategory", ColumnType.TEXT),
+        created_at_column(),
+    ],
+    unique_constraints=[
+        UniqueConstraint(["transaction_type", "category", "subcategory"]),
+    ]
+)
+
+TABLES["tax_data"] = Table(
+    name="tax_data",
+    columns=[
+        id_column(),
+        Column("year", ColumnType.INTEGER, nullable=False, unique=True),
+        Column("salary", ColumnType.REAL, default=0),
+        Column("bonus", ColumnType.REAL, default=0),
+        Column("other_income", ColumnType.REAL, default=0),
+        Column("filing_status", ColumnType.TEXT, default="Single"),
+        Column("state", ColumnType.TEXT, default=""),
+        Column("city", ColumnType.TEXT, default=""),
+        Column("dependents", ColumnType.INTEGER, default=0),
+        Column("retirement_contrib", ColumnType.REAL, default=0),
+        Column("hsa_contrib", ColumnType.REAL, default=0),
+        Column("ira_contrib", ColumnType.REAL, default=0),
+        Column("other_pretax", ColumnType.REAL, default=0),
+        Column("deduction_type", ColumnType.TEXT, default="standard"),
+        Column("mortgage_interest", ColumnType.REAL, default=0),
+        Column("salt", ColumnType.REAL, default=0),
+        Column("charitable", ColumnType.REAL, default=0),
+        Column("medical", ColumnType.REAL, default=0),
+        Column("other_itemized", ColumnType.REAL, default=0),
+        Column("other_credits", ColumnType.REAL, default=0),
+        created_at_column(),
+        updated_at_column(),
+    ]
+)
+
+# -----------------------------------------------------------------------------
+# SUBSCRIPTIONS / RECURRING BILLS TABLE
+# -----------------------------------------------------------------------------
+
+TABLES["subscriptions"] = Table(
+    name="subscriptions",
+    columns=[
+        id_column(),
+        Column("description", ColumnType.TEXT, nullable=False),
+        Column("amount", ColumnType.REAL, nullable=False, check="amount >= 0"),
+        Column("type", ColumnType.TEXT, nullable=False, check=TRANSACTION_TYPE_CHECK),
+        Column("category", ColumnType.TEXT, nullable=False),
+        Column("subcategory", ColumnType.TEXT),
+        Column("frequency", ColumnType.TEXT, nullable=False, check=FREQUENCY_CHECK),
+        Column("start_date", ColumnType.DATE, nullable=False),
+        Column("end_date", ColumnType.DATE),
+        Column("is_active", ColumnType.INTEGER, default=1),
+        Column("last_generated_date", ColumnType.DATE),
+        notes_column(),
+        created_at_column(),
+        updated_at_column(),
+    ]
+)
+
+# -----------------------------------------------------------------------------
+# STOCK CACHE TABLES
+# -----------------------------------------------------------------------------
+
+TABLES["stock_cache"] = Table(
+    name="stock_cache",
+    columns=[
+        id_column(),
+        Column("symbol", ColumnType.TEXT, nullable=False, unique=True),
+        Column("name", ColumnType.TEXT),
+        Column("sector", ColumnType.TEXT),
+        Column("industry", ColumnType.TEXT),
+        created_at_column(),
+        Column("closed_at", ColumnType.TIMESTAMP),
+    ]
+)
+
+TABLES["stock_price_history"] = Table(
+    name="stock_price_history",
+    columns=[
+        id_column(),
+        Column("stock_id", ColumnType.INTEGER, nullable=False),
+        Column("date", ColumnType.DATE, nullable=False),
+        Column("close_price", ColumnType.REAL, nullable=False),
+        Column("open_price", ColumnType.REAL),
+        Column("high_price", ColumnType.REAL),
+        Column("low_price", ColumnType.REAL),
+        Column("volume", ColumnType.INTEGER),
+    ],
+    foreign_keys=[
+        ForeignKey("stock_id", "stock_cache"),
+    ],
+    unique_constraints=[
+        UniqueConstraint(["stock_id", "date"]),
+    ]
+)
+
+TABLES["stock_market_cap_history"] = Table(
+    name="stock_market_cap_history",
+    columns=[
+        id_column(),
+        Column("stock_id", ColumnType.INTEGER, nullable=False),
+        Column("date", ColumnType.DATE, nullable=False),
+        Column("market_cap", ColumnType.REAL, nullable=False),
+    ],
+    foreign_keys=[
+        ForeignKey("stock_id", "stock_cache"),
+    ],
+    unique_constraints=[
+        UniqueConstraint(["stock_id", "date"]),
+    ]
+)
+
+TABLES["stock_daily_metrics"] = Table(
+    name="stock_daily_metrics",
+    columns=[
+        id_column(),
+        Column("stock_id", ColumnType.INTEGER, nullable=False),
+        Column("date", ColumnType.DATE, nullable=False),
+        Column("pe_ratio", ColumnType.REAL),
+        Column("pb_ratio", ColumnType.REAL),
+        Column("peg_ratio", ColumnType.REAL),
+        Column("forward_pe", ColumnType.REAL),
+        Column("dividend_yield", ColumnType.REAL),
+        Column("profit_margin", ColumnType.REAL),
+        Column("fifty_two_week_high", ColumnType.REAL),
+        Column("fifty_two_week_low", ColumnType.REAL),
+        Column("current_price", ColumnType.REAL),
+        Column("sma_50", ColumnType.REAL),
+        Column("sma_200", ColumnType.REAL),
+        Column("rsi_14", ColumnType.REAL),
+        Column("volume", ColumnType.INTEGER),
+        Column("avg_volume_10d", ColumnType.INTEGER),
+        Column("beta", ColumnType.REAL),
+    ],
+    foreign_keys=[
+        ForeignKey("stock_id", "stock_cache"),
+    ],
+    unique_constraints=[
+        UniqueConstraint(["stock_id", "date"]),
+    ]
+)
+
+TABLES["stock_securities"] = Table(
+    name="stock_securities",
+    columns=[
+        id_column(),
+        Column("symbol", ColumnType.TEXT, nullable=False),
+        Column("name", ColumnType.TEXT),
+        Column("sector", ColumnType.TEXT),
+        Column("security_type", ColumnType.TEXT, default="Stock"),
+        Column("is_sp500", ColumnType.INTEGER, default=0),
+        Column("list_name", ColumnType.TEXT, nullable=False),
+        created_at_column(),
+        updated_at_column(),
+    ],
+    unique_constraints=[
+        UniqueConstraint(["symbol", "list_name"]),
+    ]
+)
+
+# -----------------------------------------------------------------------------
+# CRYPTO CACHE TABLES
+# -----------------------------------------------------------------------------
+
+TABLES["crypto_cache"] = Table(
+    name="crypto_cache",
+    columns=[
+        id_column(),
+        Column("coin_id", ColumnType.TEXT, nullable=False, unique=True),
+        Column("symbol", ColumnType.TEXT, nullable=False),
+        Column("name", ColumnType.TEXT),
+        created_at_column(),
+        Column("closed_at", ColumnType.TIMESTAMP),
+    ]
+)
+
+TABLES["crypto_price_history"] = Table(
+    name="crypto_price_history",
+    columns=[
+        id_column(),
+        Column("crypto_id", ColumnType.INTEGER, nullable=False),
+        Column("date", ColumnType.DATE, nullable=False),
+        Column("close_price", ColumnType.REAL, nullable=False),
+        Column("volume", ColumnType.REAL),
+    ],
+    foreign_keys=[
+        ForeignKey("crypto_id", "crypto_cache"),
+    ],
+    unique_constraints=[
+        UniqueConstraint(["crypto_id", "date"]),
+    ]
+)
+
+TABLES["crypto_market_cap_history"] = Table(
+    name="crypto_market_cap_history",
+    columns=[
+        id_column(),
+        Column("crypto_id", ColumnType.INTEGER, nullable=False),
+        Column("date", ColumnType.DATE, nullable=False),
+        Column("market_cap", ColumnType.REAL, nullable=False),
+    ],
+    foreign_keys=[
+        ForeignKey("crypto_id", "crypto_cache"),
+    ],
+    unique_constraints=[
+        UniqueConstraint(["crypto_id", "date"]),
+    ]
+)
+
+TABLES["crypto_daily_metrics"] = Table(
+    name="crypto_daily_metrics",
+    columns=[
+        id_column(),
+        Column("crypto_id", ColumnType.INTEGER, nullable=False),
+        Column("date", ColumnType.DATE, nullable=False),
+        Column("circulating_supply", ColumnType.REAL),
+        Column("total_supply", ColumnType.REAL),
+        Column("max_supply", ColumnType.REAL),
+        Column("market_cap_rank", ColumnType.INTEGER),
+        Column("fully_diluted_valuation", ColumnType.REAL),
+        Column("ath", ColumnType.REAL),
+        Column("ath_change_percent", ColumnType.REAL),
+        Column("atl", ColumnType.REAL),
+        Column("atl_change_percent", ColumnType.REAL),
+        Column("price_change_24h_pct", ColumnType.REAL),
+        Column("price_change_7d_pct", ColumnType.REAL),
+        Column("price_change_30d_pct", ColumnType.REAL),
+        Column("sma_50", ColumnType.REAL),
+        Column("sma_200", ColumnType.REAL),
+        Column("rsi_14", ColumnType.REAL),
+        Column("volume_24h", ColumnType.REAL),
+    ],
+    foreign_keys=[
+        ForeignKey("crypto_id", "crypto_cache"),
+    ],
+    unique_constraints=[
+        UniqueConstraint(["crypto_id", "date"]),
+    ]
+)
+
+# =============================================================================
+# INDEX DEFINITIONS
+# =============================================================================
+
+INDEXES: List[Index] = [
+    # Transaction indexes
+    Index("idx_transactions_date", "transactions", ["date"]),
+    Index("idx_transactions_type_id", "transactions", ["transaction_type_id"]),
+    Index("idx_transaction_types_description", "transaction_types", ["description"]),
+    Index("idx_transaction_types_type_category", "transaction_types", ["type", "category"]),
+
+    # Stock cache indexes
+    Index("idx_stock_price_history_stock_date", "stock_price_history", ["stock_id", "date"]),
+    Index("idx_stock_daily_metrics_stock_date", "stock_daily_metrics", ["stock_id", "date"]),
+    Index("idx_stock_market_cap_history_stock_date", "stock_market_cap_history", ["stock_id", "date"]),
+
+    # Crypto cache indexes
+    Index("idx_crypto_price_history_crypto_date", "crypto_price_history", ["crypto_id", "date"]),
+    Index("idx_crypto_daily_metrics_crypto_date", "crypto_daily_metrics", ["crypto_id", "date"]),
+    Index("idx_crypto_market_cap_history_crypto_date", "crypto_market_cap_history", ["crypto_id", "date"]),
+]
+
+# =============================================================================
+# TABLE CREATION ORDER (respects foreign key dependencies)
+# =============================================================================
+
+# Tables must be created in this order to satisfy foreign key constraints
+TABLE_CREATION_ORDER: List[str] = [
+    # Independent tables (no foreign keys)
+    "transaction_types",
+    "possessions",
+    "investments",
+    "savings_accounts",
+    "loans",
+    "portfolios",
+    "user_profile",
+    "custom_categories",
+    "hidden_categories",
+    "tax_data",
+    "subscriptions",
+    "stock_cache",
+    "crypto_cache",
+    "stock_securities",
+
+    # Dependent tables (have foreign keys)
+    "transactions",
+    "stock_holdings",
+    "stock_transactions",
+    "crypto_holdings",
+    "stock_price_history",
+    "stock_market_cap_history",
+    "stock_daily_metrics",
+    "crypto_price_history",
+    "crypto_market_cap_history",
+    "crypto_daily_metrics",
+]
+
+# =============================================================================
+# MIGRATION DEFINITIONS
+# =============================================================================
+
+@dataclass
+class Migration:
+    """Defines a schema migration (adding columns to existing tables)"""
+    table: str
+    column: str
+    column_type: ColumnType
+    default: Any = None
+
+    def to_sql(self) -> str:
+        """Generate ALTER TABLE SQL statement"""
+        sql = f"ALTER TABLE {self.table} ADD COLUMN {self.column} {self.column_type.value}"
+        if self.default is not None:
+            if isinstance(self.default, str) and self.default.upper() not in ('CURRENT_TIMESTAMP',):
+                sql += f" DEFAULT '{self.default}'"
+            else:
+                sql += f" DEFAULT {self.default}"
+        return sql
+
+
+# Migrations for adding columns to existing tables
+MIGRATIONS: List[Migration] = [
+    Migration("portfolios", "count_in_networth", ColumnType.INTEGER, 1),
+    Migration("portfolios", "cash_balance", ColumnType.REAL, 0),
+    Migration("stock_holdings", "portfolio_id", ColumnType.INTEGER),
+    Migration("transactions", "subscription_id", ColumnType.INTEGER),
+    Migration("custom_categories", "budget_period", ColumnType.TEXT, "monthly"),
+    Migration("tax_data", "bonus", ColumnType.REAL, 0),
+    Migration("tax_data", "city", ColumnType.TEXT, ""),
+]
+
+
+# =============================================================================
+# HELPER FUNCTIONS
+# =============================================================================
+
+def get_table(name: str) -> Optional[Table]:
+    """Get a table definition by name"""
+    return TABLES.get(name)
+
+
+def get_all_tables() -> Dict[str, Table]:
+    """Get all table definitions"""
+    return TABLES
+
+
+def get_table_columns(name: str) -> List[str]:
+    """Get column names for a table"""
+    table = TABLES.get(name)
+    if table:
+        return [col.name for col in table.columns]
+    return []
+
+
+def get_create_table_sql(name: str) -> Optional[str]:
+    """Get CREATE TABLE SQL for a table"""
+    table = TABLES.get(name)
+    if table:
+        return table.to_sql()
+    return None
+
+
+def get_all_create_table_sql() -> List[str]:
+    """Get all CREATE TABLE SQL statements in correct order"""
+    return [TABLES[name].to_sql() for name in TABLE_CREATION_ORDER if name in TABLES]
+
+
+def get_all_create_index_sql() -> List[str]:
+    """Get all CREATE INDEX SQL statements"""
+    return [idx.to_sql() for idx in INDEXES]

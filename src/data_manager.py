@@ -21,6 +21,10 @@ from contextlib import contextmanager
 from Logger import *
 
 from constants import *
+from database_schema import (
+    TABLES, INDEXES, MIGRATIONS, TABLE_CREATION_ORDER,
+    get_all_create_table_sql, get_all_create_index_sql
+)
 
 # Valid date range options
 
@@ -90,213 +94,27 @@ class DataManager:
             conn.close()
     
     def init_database(self):
+        """Initialize database schema with all tables using centralized schema definitions"""
         self.logger.debug("Entered")
-        """Initialize database schema with all tables"""
         with self.get_connection() as conn:
             cursor = conn.cursor()
 
-            # ============================================================
-            # TRANSACTION MANAGEMENT TABLES
-            # ============================================================
+            # Create all tables from schema definitions (in correct order for FK constraints)
+            for sql in get_all_create_table_sql():
+                try:
+                    cursor.execute(sql)
+                except sqlite3.OperationalError as e:
+                    self.logger.debug(f"Table creation note: {e}")
 
-            # Create transaction_types table
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS transaction_types (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    description TEXT NOT NULL UNIQUE,
-                    type TEXT NOT NULL CHECK(type IN ('Income', 'Expense', 'Contribution')),
-                    category TEXT NOT NULL,
-                    subcategory TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-            ''')
+            # Create all indexes from schema definitions
+            for sql in get_all_create_index_sql():
+                try:
+                    cursor.execute(sql)
+                except sqlite3.OperationalError as e:
+                    self.logger.debug(f"Index creation note: {e}")
 
-            # Create transactions table
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS transactions (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    date DATE NOT NULL,
-                    amount REAL NOT NULL CHECK(amount >= 0),
-                    transaction_type_id INTEGER NOT NULL,
-                    notes TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    FOREIGN KEY (transaction_type_id) REFERENCES transaction_types(id) ON DELETE RESTRICT
-                )
-            ''')
-
-            # ============================================================
-            # ASSET MANAGEMENT TABLES
-            # ============================================================
-
-            # Create possessions table
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS possessions (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL,
-                    category TEXT NOT NULL,
-                    purchase_date DATE,
-                    purchase_price REAL DEFAULT 0,
-                    current_value REAL DEFAULT 0,
-                    notes TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-            ''')
-
-            # Create investments table
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS investments (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL,
-                    type TEXT NOT NULL,
-                    initial_investment REAL DEFAULT 0,
-                    current_value REAL DEFAULT 0,
-                    return_rate REAL DEFAULT 0,
-                    notes TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-            ''')
-
-            # Create savings_accounts table
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS savings_accounts (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL,
-                    bank TEXT,
-                    balance REAL DEFAULT 0,
-                    interest_rate REAL DEFAULT 0,
-                    account_type TEXT,
-                    notes TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-            ''')
-
-            # Create loans table
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS loans (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL,
-                    type TEXT NOT NULL,
-                    original_amount REAL DEFAULT 0,
-                    remaining_balance REAL DEFAULT 0,
-                    interest_rate REAL DEFAULT 0,
-                    monthly_payment REAL DEFAULT 0,
-                    notes TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-            ''')
-
-            # Create stock_holdings table for individual stock positions
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS stock_holdings (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    symbol TEXT NOT NULL,
-                    shares REAL NOT NULL DEFAULT 0,
-                    purchase_price REAL DEFAULT 0,
-                    purchase_date DATE,
-                    notes TEXT,
-                    portfolio_id INTEGER,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    FOREIGN KEY (portfolio_id) REFERENCES portfolios(id)
-                )
-            ''')
-
-            # Create portfolios table for grouping stock holdings
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS portfolios (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL UNIQUE,
-                    description TEXT,
-                    count_in_networth INTEGER DEFAULT 1,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-            ''')
-
-            # Add count_in_networth column to existing portfolios if missing
-            cursor.execute("PRAGMA table_info(portfolios)")
-            columns = [col[1] for col in cursor.fetchall()]
-            if 'count_in_networth' not in columns:
-                cursor.execute('ALTER TABLE portfolios ADD COLUMN count_in_networth INTEGER DEFAULT 1')
-
-            # Add portfolio_id column to existing stock_holdings if missing
-            cursor.execute("PRAGMA table_info(stock_holdings)")
-            columns = [col[1] for col in cursor.fetchall()]
-            if 'portfolio_id' not in columns:
-                cursor.execute('ALTER TABLE stock_holdings ADD COLUMN portfolio_id INTEGER')
-
-            # Create stock_transactions table for buy/sell history
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS stock_transactions (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    holding_id INTEGER,
-                    symbol TEXT NOT NULL,
-                    transaction_type TEXT NOT NULL,
-                    shares REAL NOT NULL,
-                    price_per_share REAL DEFAULT 0,
-                    transaction_date DATE,
-                    portfolio_id INTEGER,
-                    notes TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    FOREIGN KEY (portfolio_id) REFERENCES portfolios(id)
-                )
-            ''')
-
-            # Add cash_balance to portfolios if missing
-            cursor.execute("PRAGMA table_info(portfolios)")
-            columns = [col[1] for col in cursor.fetchall()]
-            if 'cash_balance' not in columns:
-                cursor.execute('ALTER TABLE portfolios ADD COLUMN cash_balance REAL DEFAULT 0')
-
-            # Create crypto_holdings table for cryptocurrency positions
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS crypto_holdings (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    coin_id TEXT NOT NULL,
-                    symbol TEXT NOT NULL,
-                    amount REAL NOT NULL DEFAULT 0,
-                    purchase_price REAL DEFAULT 0,
-                    purchase_date DATE,
-                    notes TEXT,
-                    portfolio_id INTEGER,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    FOREIGN KEY (portfolio_id) REFERENCES portfolios(id)
-                )
-            ''')
-
-            # ============================================================
-            # INDEXES FOR PERFORMANCE
-            # ============================================================
-
-            # Transaction indexes
-            cursor.execute('''
-                CREATE INDEX IF NOT EXISTS idx_transactions_date
-                ON transactions(date)
-            ''')
-
-            cursor.execute('''
-                CREATE INDEX IF NOT EXISTS idx_transactions_type_id
-                ON transactions(transaction_type_id)
-            ''')
-
-            cursor.execute('''
-                CREATE INDEX IF NOT EXISTS idx_transaction_types_description
-                ON transaction_types(description)
-            ''')
-
-            cursor.execute('''
-                CREATE INDEX IF NOT EXISTS idx_transaction_types_type_category
-                ON transaction_types(type, category)
-            ''')
-
-            # Populate default transaction types
-            #self._populate_default_transaction_types(conn)
+            # Apply migrations for existing databases (add columns if missing)
+            self._apply_schema_migrations(conn)
 
             # Add date columns to asset/liability tables if they don't exist
             self._add_date_columns_to_assets(conn)
@@ -304,285 +122,22 @@ class DataManager:
             # Add monthly_contribution columns for forecast planning
             self._add_monthly_contribution_columns(conn)
 
-            # ============================================================
-            # USER PROFILE AND CUSTOM CATEGORIES TABLES
-            # ============================================================
+    def _apply_schema_migrations(self, conn):
+        """Apply schema migrations to add missing columns to existing tables"""
+        cursor = conn.cursor()
 
-            # Create user_profile table for storing profile settings
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS user_profile (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    key TEXT NOT NULL UNIQUE,
-                    value TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-            ''')
-
-            # Create custom_categories table for user-defined categories
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS custom_categories (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    transaction_type TEXT NOT NULL CHECK(transaction_type IN ('Income', 'Expense', 'Contribution')),
-                    category TEXT NOT NULL,
-                    subcategory TEXT,
-                    budget_period TEXT DEFAULT 'monthly' CHECK(budget_period IN ('monthly', 'annual')),
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    UNIQUE(transaction_type, category, subcategory)
-                )
-            ''')
-
-            # Create hidden_categories table for tracking hidden default categories
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS hidden_categories (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    transaction_type TEXT NOT NULL CHECK(transaction_type IN ('Income', 'Expense', 'Contribution')),
-                    category TEXT NOT NULL,
-                    subcategory TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    UNIQUE(transaction_type, category, subcategory)
-                )
-            ''')
-
-            # Create tax_data table for yearly tax information
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS tax_data (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    year INTEGER NOT NULL UNIQUE,
-                    salary REAL DEFAULT 0,
-                    other_income REAL DEFAULT 0,
-                    filing_status TEXT DEFAULT 'Single',
-                    state TEXT DEFAULT '',
-                    dependents INTEGER DEFAULT 0,
-                    retirement_contrib REAL DEFAULT 0,
-                    hsa_contrib REAL DEFAULT 0,
-                    ira_contrib REAL DEFAULT 0,
-                    other_pretax REAL DEFAULT 0,
-                    deduction_type TEXT DEFAULT 'standard',
-                    mortgage_interest REAL DEFAULT 0,
-                    salt REAL DEFAULT 0,
-                    charitable REAL DEFAULT 0,
-                    medical REAL DEFAULT 0,
-                    other_itemized REAL DEFAULT 0,
-                    other_credits REAL DEFAULT 0,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-            ''')
-
-            # Add budget_period column if it doesn't exist (migration)
+        for migration in MIGRATIONS:
             try:
-                cursor.execute('ALTER TABLE custom_categories ADD COLUMN budget_period TEXT DEFAULT "monthly"')
-            except sqlite3.OperationalError:
-                pass  # Column already exists
+                # Check if column already exists
+                cursor.execute(f"PRAGMA table_info({migration.table})")
+                columns = [col[1] for col in cursor.fetchall()]
 
-            # ============================================================
-            # STOCK/CRYPTO CACHE TABLES
-            # ============================================================
-
-            # Stock cache - registry of tracked stocks
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS stock_cache (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    symbol TEXT UNIQUE NOT NULL,
-                    name TEXT,
-                    sector TEXT,
-                    industry TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    closed_at TIMESTAMP
-                )
-            ''')
-
-            # Stock price history
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS stock_price_history (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    stock_id INTEGER NOT NULL,
-                    date DATE NOT NULL,
-                    close_price REAL NOT NULL,
-                    open_price REAL,
-                    high_price REAL,
-                    low_price REAL,
-                    volume INTEGER,
-                    FOREIGN KEY (stock_id) REFERENCES stock_cache(id),
-                    UNIQUE(stock_id, date)
-                )
-            ''')
-
-            # Stock market cap history
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS stock_market_cap_history (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    stock_id INTEGER NOT NULL,
-                    date DATE NOT NULL,
-                    market_cap REAL NOT NULL,
-                    FOREIGN KEY (stock_id) REFERENCES stock_cache(id),
-                    UNIQUE(stock_id, date)
-                )
-            ''')
-
-            # Stock daily metrics for buy/sell signals
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS stock_daily_metrics (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    stock_id INTEGER NOT NULL,
-                    date DATE NOT NULL,
-                    pe_ratio REAL,
-                    pb_ratio REAL,
-                    peg_ratio REAL,
-                    forward_pe REAL,
-                    dividend_yield REAL,
-                    profit_margin REAL,
-                    fifty_two_week_high REAL,
-                    fifty_two_week_low REAL,
-                    current_price REAL,
-                    sma_50 REAL,
-                    sma_200 REAL,
-                    rsi_14 REAL,
-                    volume INTEGER,
-                    avg_volume_10d INTEGER,
-                    beta REAL,
-                    FOREIGN KEY (stock_id) REFERENCES stock_cache(id),
-                    UNIQUE(stock_id, date)
-                )
-            ''')
-
-            # Stock securities list - persisted index components (S&P 500, Russell, etc.)
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS stock_securities (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    symbol TEXT NOT NULL,
-                    name TEXT,
-                    sector TEXT,
-                    security_type TEXT DEFAULT 'Stock',
-                    is_sp500 INTEGER DEFAULT 0,
-                    list_name TEXT NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    UNIQUE(symbol, list_name)
-                )
-            ''')
-
-            # Crypto cache - registry of tracked cryptocurrencies
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS crypto_cache (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    coin_id TEXT UNIQUE NOT NULL,
-                    symbol TEXT NOT NULL,
-                    name TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    closed_at TIMESTAMP
-                )
-            ''')
-
-            # Crypto price history
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS crypto_price_history (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    crypto_id INTEGER NOT NULL,
-                    date DATE NOT NULL,
-                    close_price REAL NOT NULL,
-                    volume REAL,
-                    FOREIGN KEY (crypto_id) REFERENCES crypto_cache(id),
-                    UNIQUE(crypto_id, date)
-                )
-            ''')
-
-            # Crypto market cap history
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS crypto_market_cap_history (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    crypto_id INTEGER NOT NULL,
-                    date DATE NOT NULL,
-                    market_cap REAL NOT NULL,
-                    FOREIGN KEY (crypto_id) REFERENCES crypto_cache(id),
-                    UNIQUE(crypto_id, date)
-                )
-            ''')
-
-            # Crypto daily metrics for buy/sell signals
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS crypto_daily_metrics (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    crypto_id INTEGER NOT NULL,
-                    date DATE NOT NULL,
-                    circulating_supply REAL,
-                    total_supply REAL,
-                    max_supply REAL,
-                    market_cap_rank INTEGER,
-                    fully_diluted_valuation REAL,
-                    ath REAL,
-                    ath_change_percent REAL,
-                    atl REAL,
-                    atl_change_percent REAL,
-                    price_change_24h_pct REAL,
-                    price_change_7d_pct REAL,
-                    price_change_30d_pct REAL,
-                    sma_50 REAL,
-                    sma_200 REAL,
-                    rsi_14 REAL,
-                    volume_24h REAL,
-                    FOREIGN KEY (crypto_id) REFERENCES crypto_cache(id),
-                    UNIQUE(crypto_id, date)
-                )
-            ''')
-
-            # ============================================================
-            # SUBSCRIPTIONS / RECURRING BILLS TABLE
-            # ============================================================
-
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS subscriptions (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    description TEXT NOT NULL,
-                    amount REAL NOT NULL CHECK(amount >= 0),
-                    type TEXT NOT NULL CHECK(type IN ('Income', 'Expense', 'Contribution')),
-                    category TEXT NOT NULL,
-                    subcategory TEXT,
-                    frequency TEXT NOT NULL CHECK(frequency IN ('weekly', 'biweekly', 'monthly', 'bimonthly', 'quarterly', 'semiannual', 'annual')),
-                    start_date DATE NOT NULL,
-                    end_date DATE,
-                    is_active INTEGER DEFAULT 1,
-                    last_generated_date DATE,
-                    notes TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-            ''')
-
-            # Add subscription_id column to transactions table for tracking auto-generated transactions
-            try:
-                cursor.execute('ALTER TABLE transactions ADD COLUMN subscription_id INTEGER REFERENCES subscriptions(id)')
-                self.logger.info("Added subscription_id column to transactions table")
-            except sqlite3.OperationalError:
-                # Column already exists
-                pass
-
-            # Indexes for stock/crypto cache tables
-            cursor.execute('''
-                CREATE INDEX IF NOT EXISTS idx_stock_price_history_stock_date
-                ON stock_price_history(stock_id, date)
-            ''')
-            cursor.execute('''
-                CREATE INDEX IF NOT EXISTS idx_stock_daily_metrics_stock_date
-                ON stock_daily_metrics(stock_id, date)
-            ''')
-            cursor.execute('''
-                CREATE INDEX IF NOT EXISTS idx_stock_market_cap_history_stock_date
-                ON stock_market_cap_history(stock_id, date)
-            ''')
-            cursor.execute('''
-                CREATE INDEX IF NOT EXISTS idx_crypto_price_history_crypto_date
-                ON crypto_price_history(crypto_id, date)
-            ''')
-            cursor.execute('''
-                CREATE INDEX IF NOT EXISTS idx_crypto_daily_metrics_crypto_date
-                ON crypto_daily_metrics(crypto_id, date)
-            ''')
-            cursor.execute('''
-                CREATE INDEX IF NOT EXISTS idx_crypto_market_cap_history_crypto_date
-                ON crypto_market_cap_history(crypto_id, date)
-            ''')
+                if migration.column not in columns:
+                    cursor.execute(migration.to_sql())
+                    self.logger.info(f"Migration: Added {migration.column} to {migration.table}")
+            except sqlite3.OperationalError as e:
+                # Column already exists or table doesn't exist yet
+                self.logger.debug(f"Migration note for {migration.table}.{migration.column}: {e}")
 
     def _populate_default_transaction_types(self, conn):
         self.logger.debug("Entered")
@@ -4285,17 +3840,19 @@ class DataManager:
                 cursor = conn.cursor()
                 cursor.execute('''
                     INSERT OR REPLACE INTO tax_data (
-                        year, salary, other_income, filing_status, state, dependents,
+                        year, salary, bonus, other_income, filing_status, state, city, dependents,
                         retirement_contrib, hsa_contrib, ira_contrib, other_pretax,
                         deduction_type, mortgage_interest, salt, charitable, medical,
                         other_itemized, other_credits, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                 ''', (
                     year,
                     data.get('salary', 0),
+                    data.get('bonus', 0),
                     data.get('other_income', 0),
                     data.get('filing_status', 'Single'),
                     data.get('state', ''),
+                    data.get('city', ''),
                     data.get('dependents', 0),
                     data.get('retirement_contrib', 0),
                     data.get('hsa_contrib', 0),
