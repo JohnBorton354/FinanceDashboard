@@ -16,7 +16,7 @@ from data_manager import *
 
 from tabs import (
     InputTab, ImportTab, PortfolioDataTab, SettingsTab,
-    HomeTab, BudgetTab, ForecastTab, ProfileTab, CategoriesTab,
+    HomeTab, BudgetTab, ForecastTab, ProfileTab, CategoriesTab, SubscriptionsTab,
     SpendingTab, TaxesTab, CostOfLivingTab, StockDiscoveryTab, StockHoldingsTab,
     StockManagementTab, StockSummaryTab, CryptoDiscoveryTab,
     SavingsTab, LoansTab
@@ -302,6 +302,8 @@ class FinanceDashboard:
         self.spending_tab = SpendingTab(home_notebook, self.data_manager, self.refresh_all_tabs,
                                         skip_initial_refresh=self.skip_initial_refresh)
         yield_to_event_loop()
+        self.subscriptions_tab = SubscriptionsTab(home_notebook, self.data_manager, self.refresh_in_background)
+        yield_to_event_loop()
 
         # Savings section tabs
         savings_notebook = self.section_notebooks["Savings"]
@@ -374,10 +376,12 @@ class FinanceDashboard:
         self.settings_tab = SettingsTab(profile_notebook, self.data_manager, self.refresh_in_background, dashboard=self)
         yield_to_event_loop()
 
+        # Process due subscriptions on startup
+        self._process_startup_subscriptions()
 
         # Filter out None tabs (some may be disabled by settings)
         self.allTabs = [tab for tab in [
-            self.home_tab, self.budget_tab, self.spending_tab,
+            self.home_tab, self.budget_tab, self.spending_tab, self.subscriptions_tab,
             self.savings_tab, self.loans_tab,
             self.stock_summary_tab, self.stock_discovery_tab, self.stock_holdings_tab, self.stock_management_tab,
             self.crypto_discovery_tab,
@@ -388,6 +392,15 @@ class FinanceDashboard:
         # Bind tab change events to trigger lazy initialization for investment tabs
         investments_notebook = self.section_notebooks["Investments"]
         investments_notebook.bind("<<NotebookTabChanged>>", self._on_investment_tab_changed)
+
+    def _process_startup_subscriptions(self):
+        """Generate any due subscription transactions on startup"""
+        try:
+            generated = self.data_manager.process_all_due_subscriptions()
+            if generated:
+                self.logger.info(f"Generated {len(generated)} subscription transactions on startup")
+        except Exception as e:
+            self.logger.error(f"Error processing subscriptions on startup: {e}")
 
     def _on_investment_tab_changed(self, event):
         """Handle investment tab selection to trigger lazy initialization"""
@@ -842,8 +855,15 @@ class FinanceDashboard:
             except Exception as e:
                 self.logger.error(f"Error refreshing {tab.__class__.__name__}: {e}")
 
-            # Schedule next tab refresh after a brief delay to allow animations
-            self.root.after(10, lambda: refresh_next(index + 1))
+            # Process all pending events (including loading screen animations)
+            # This forces animation frames to render between each tab refresh
+            try:
+                self.root.update()
+            except Exception:
+                pass
+
+            # Schedule next tab with minimal delay since update() already processed events
+            self.root.after(1, lambda: refresh_next(index + 1))
 
         # Start the chain
         self.root.after(0, lambda: refresh_next(0))

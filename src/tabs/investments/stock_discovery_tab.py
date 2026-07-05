@@ -1011,12 +1011,24 @@ class StockDiscoveryTab:
         )
         self._last_refresh_label.pack(side='left')
 
+        # Refresh button with spinner
+        self._refresh_btn_frame = ttk.Frame(refresh_frame)
+        self._refresh_btn_frame.pack(side='right')
+
+        self._spinner_chars = ['◐', '◓', '◑', '◒']
+        self._spinner_index = 0
+        self._spinner_running = False
+        self._refresh_spinner = ttk.Label(self._refresh_btn_frame, text="◐", foreground='#58a6ff',
+                                          font=get_scaled_font('Segoe UI', FontSizes.MEDIUM))
+        self._refresh_spinner.pack(side='left', padx=(0, 5))
+        self._refresh_spinner.pack_forget()  # Hidden initially
+
         self._refresh_btn = tb.Button(
-            refresh_frame, text="Refresh Data",
+            self._refresh_btn_frame, text="Refresh Data",
             command=self._on_refresh_clicked,
             bootstyle="info-outline"
         )
-        self._refresh_btn.pack(side='right')
+        self._refresh_btn.pack(side='left')
 
         # Loading indicator
         self.loading_frame = ttk.Frame(parent)
@@ -1492,10 +1504,36 @@ class StockDiscoveryTab:
 
         self._refresh_cancelled = False
         self._refresh_btn.config(state='disabled')
+        self._show_spinner()
         self._cancel_btn.pack(side='right', padx=(10, 0))  # Show cancel button
         self.logger.info("Starting stock data refresh")
         self._show_loading("Fetching stock list...")
         threading.Thread(target=self._preload_all_data, daemon=True).start()
+
+    def _show_spinner(self):
+        """Show and start the spinner animation"""
+        self._spinner_running = True
+        self._refresh_spinner.pack(side='left', padx=(0, 5))
+        self._animate_spinner()
+
+    def _hide_spinner(self):
+        """Stop and hide the spinner animation"""
+        self._spinner_running = False
+        try:
+            self._refresh_spinner.pack_forget()
+        except Exception:
+            pass
+
+    def _animate_spinner(self):
+        """Animate the spinner character"""
+        if not self._spinner_running:
+            return
+        self._spinner_index = (self._spinner_index + 1) % len(self._spinner_chars)
+        try:
+            self._refresh_spinner.config(text=self._spinner_chars[self._spinner_index])
+            self.frame.after(100, self._animate_spinner)
+        except Exception:
+            pass
 
     def _on_cancel_refresh(self):
         """Handle cancel button click - stop the refresh operation"""
@@ -1691,9 +1729,10 @@ class StockDiscoveryTab:
         """Hide loading indicator"""
         self.is_loading = False
         self.loading_frame.pack_forget()
-        # Ensure cancel button is hidden and refresh button is re-enabled
+        # Ensure cancel button is hidden, spinner is hidden, and refresh button is re-enabled
         try:
             self._cancel_btn.pack_forget()
+            self._hide_spinner()
             self._refresh_btn.config(state='normal')
         except Exception:
             pass
@@ -2680,10 +2719,14 @@ class StockDiscoveryTab:
 
         # Calculate cutoff date based on period
         period_days = {
+            '1d': 1,
+            '2d': 2,
+            '5d': 5,
             '1mo': 30,
             '3mo': 90,
             '6mo': 180,
             '1y': 365,
+            '2y': 730,
             '5y': 1825,
         }
 

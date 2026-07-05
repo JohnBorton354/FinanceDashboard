@@ -6,7 +6,7 @@ Import tabs from this top-level package:
 """
 
 # Home section
-from tabs.home import HomeTab, BudgetTab, SpendingTab
+from tabs.home import HomeTab, BudgetTab, SpendingTab, SubscriptionsTab
 
 # Savings section
 from tabs.savings import SavingsTab
@@ -44,6 +44,7 @@ __all__ = [
     'HomeTab',
     'BudgetTab',
     'SpendingTab',
+    'SubscriptionsTab',
     # Savings
     'SavingsTab',
     # Loans

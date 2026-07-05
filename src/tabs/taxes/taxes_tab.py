@@ -372,6 +372,76 @@ STATE_TAX_RATES = {
 
 US_STATES = [""] + sorted([s for s in STATE_TAX_RATES.keys() if s])
 
+# City/Local income tax rates
+# Format: {state: {city: (flat_rate, brackets)}} - same format as state tax
+CITY_TAX_RATES = {
+    "New York": {
+        "": (0, []),
+        "New York City": (None, [
+            (12000, 0.03078),
+            (25000, 0.03762),
+            (50000, 0.03819),
+            (float('inf'), 0.03876)
+        ]),
+        "Yonkers": (0.01959375, []),  # 16.75% of state tax, simplified as ~1.96% flat
+    },
+    "Ohio": {
+        "": (0, []),
+        "Columbus": (0.025, []),
+        "Cleveland": (0.025, []),
+        "Cincinnati": (0.019, []),
+        "Toledo": (0.025, []),
+        "Akron": (0.025, []),
+        "Dayton": (0.025, []),
+    },
+    "Pennsylvania": {
+        "": (0, []),
+        "Philadelphia": (0.038, []),
+        "Pittsburgh": (0.03, []),
+        "Scranton": (0.034, []),
+        "Reading": (0.032, []),
+    },
+    "Michigan": {
+        "": (0, []),
+        "Detroit": (0.024, []),
+        "Grand Rapids": (0.015, []),
+        "Lansing": (0.01, []),
+        "Flint": (0.01, []),
+    },
+    "Maryland": {
+        "": (0, []),
+        "Baltimore City": (0.032, []),
+        # MD counties have local taxes but simplified here
+    },
+    "Indiana": {
+        "": (0, []),
+        # Indiana counties have local taxes, some examples
+        "Marion County": (0.0202, []),
+        "Lake County": (0.015, []),
+        "Allen County": (0.015, []),
+    },
+    "Kentucky": {
+        "": (0, []),
+        "Louisville": (0.0225, []),
+        "Lexington": (0.025, []),
+    },
+    "Alabama": {
+        "": (0, []),
+        "Birmingham": (0.01, []),
+    },
+    "Missouri": {
+        "": (0, []),
+        "Kansas City": (0.01, []),
+        "St. Louis": (0.01, []),
+    },
+}
+
+def get_cities_for_state(state: str) -> list:
+    """Get list of cities with local income tax for a given state."""
+    if state in CITY_TAX_RATES:
+        return [""] + sorted([c for c in CITY_TAX_RATES[state].keys() if c])
+    return [""]
+
 
 class TaxesTab:
     """Standalone tax calculator tab"""
@@ -458,10 +528,15 @@ class TaxesTab:
         ttk.Entry(income_frame, textvariable=self.salary_var, width=15).grid(row=0, column=1, sticky='w', padx=5, pady=3)
         ttk.Label(income_frame, text="$").grid(row=0, column=2, sticky='w')
 
-        ttk.Label(income_frame, text="Other Income:").grid(row=1, column=0, sticky='w', padx=5, pady=3)
+        ttk.Label(income_frame, text="Bonus Income:").grid(row=1, column=0, sticky='w', padx=5, pady=3)
+        self.bonus_var = tk.StringVar(value="0")
+        ttk.Entry(income_frame, textvariable=self.bonus_var, width=15).grid(row=1, column=1, sticky='w', padx=5, pady=3)
+        ttk.Label(income_frame, text="$ (taxed at supplemental rate)").grid(row=1, column=2, sticky='w')
+
+        ttk.Label(income_frame, text="Other Income:").grid(row=2, column=0, sticky='w', padx=5, pady=3)
         self.other_income_var = tk.StringVar(value="0")
-        ttk.Entry(income_frame, textvariable=self.other_income_var, width=15).grid(row=1, column=1, sticky='w', padx=5, pady=3)
-        ttk.Label(income_frame, text="$ (interest, dividends, etc.)").grid(row=1, column=2, sticky='w')
+        ttk.Entry(income_frame, textvariable=self.other_income_var, width=15).grid(row=2, column=1, sticky='w', padx=5, pady=3)
+        ttk.Label(income_frame, text="$ (interest, dividends, etc.)").grid(row=2, column=2, sticky='w')
 
         # Filing status and state
         status_frame = ttk.LabelFrame(main_container, text="Filing Information")
@@ -481,18 +556,30 @@ class TaxesTab:
 
         ttk.Label(status_frame, text="State:").grid(row=1, column=0, sticky='w', padx=5, pady=3)
         self.state_var = tk.StringVar(value="")
-        state_combo = ttk.Combobox(
+        self.state_combo = ttk.Combobox(
             status_frame,
             textvariable=self.state_var,
             values=US_STATES,
             state="readonly",
             width=25
         )
-        state_combo.grid(row=1, column=1, sticky='w', padx=5, pady=3)
+        self.state_combo.grid(row=1, column=1, sticky='w', padx=5, pady=3)
+        self.state_combo.bind("<<ComboboxSelected>>", self._on_state_changed)
 
-        ttk.Label(status_frame, text="Dependents (children under 17):").grid(row=2, column=0, sticky='w', padx=5, pady=3)
+        ttk.Label(status_frame, text="City/Locality:").grid(row=2, column=0, sticky='w', padx=5, pady=3)
+        self.city_var = tk.StringVar(value="")
+        self.city_combo = ttk.Combobox(
+            status_frame,
+            textvariable=self.city_var,
+            values=[""],
+            state="readonly",
+            width=25
+        )
+        self.city_combo.grid(row=2, column=1, sticky='w', padx=5, pady=3)
+
+        ttk.Label(status_frame, text="Dependents (children under 17):").grid(row=3, column=0, sticky='w', padx=5, pady=3)
         self.dependents_var = tk.StringVar(value="0")
-        ttk.Spinbox(status_frame, from_=0, to=10, textvariable=self.dependents_var, width=5).grid(row=2, column=1, sticky='w', padx=5, pady=3)
+        ttk.Spinbox(status_frame, from_=0, to=10, textvariable=self.dependents_var, width=5).grid(row=3, column=1, sticky='w', padx=5, pady=3)
 
         # Pre-tax deductions
         pretax_frame = ttk.LabelFrame(main_container, text="Pre-Tax Deductions (reduces taxable income)")
@@ -590,7 +677,7 @@ class TaxesTab:
         table_frame = ttk.LabelFrame(parent, text="Tax Breakdown by Year")
         table_frame.pack(fill="both", expand=True, padx=5, pady=5)
 
-        columns = ('year', 'gross_income', 'taxable_income', 'federal', 'state', 'fica', 'total_tax', 'effective_rate', 'take_home')
+        columns = ('year', 'gross_income', 'taxable_income', 'federal', 'state', 'city', 'fica', 'total_tax', 'effective_rate', 'take_home')
         self.tax_tree = ttk.Treeview(table_frame, columns=columns, show='headings', height=8)
 
         self.tax_tree.heading('year', text='Year')
@@ -598,20 +685,22 @@ class TaxesTab:
         self.tax_tree.heading('taxable_income', text='Taxable Income')
         self.tax_tree.heading('federal', text='Federal')
         self.tax_tree.heading('state', text='State')
+        self.tax_tree.heading('city', text='City')
         self.tax_tree.heading('fica', text='FICA')
         self.tax_tree.heading('total_tax', text='Total Tax')
         self.tax_tree.heading('effective_rate', text='Eff. Rate')
         self.tax_tree.heading('take_home', text='Take Home')
 
         self.tax_tree.column('year', width=60, anchor='center')
-        self.tax_tree.column('gross_income', width=100, anchor='e')
-        self.tax_tree.column('taxable_income', width=100, anchor='e')
-        self.tax_tree.column('federal', width=80, anchor='e')
-        self.tax_tree.column('state', width=70, anchor='e')
-        self.tax_tree.column('fica', width=70, anchor='e')
-        self.tax_tree.column('total_tax', width=80, anchor='e')
-        self.tax_tree.column('effective_rate', width=70, anchor='center')
-        self.tax_tree.column('take_home', width=100, anchor='e')
+        self.tax_tree.column('gross_income', width=95, anchor='e')
+        self.tax_tree.column('taxable_income', width=95, anchor='e')
+        self.tax_tree.column('federal', width=75, anchor='e')
+        self.tax_tree.column('state', width=65, anchor='e')
+        self.tax_tree.column('city', width=60, anchor='e')
+        self.tax_tree.column('fica', width=65, anchor='e')
+        self.tax_tree.column('total_tax', width=75, anchor='e')
+        self.tax_tree.column('effective_rate', width=65, anchor='center')
+        self.tax_tree.column('take_home', width=95, anchor='e')
 
         tree_scroll = ttk.Scrollbar(table_frame, orient="vertical", command=self.tax_tree.yview)
         self.tax_tree.configure(yscrollcommand=tree_scroll.set)
@@ -668,6 +757,13 @@ class TaxesTab:
             std = get_standard_deduction(year, filing)
             self.standard_label.config(text=f"Standard: ${std:,} ({filing}, {year})")
 
+    def _on_state_changed(self, event=None):
+        """Update city dropdown when state changes"""
+        state = self.state_var.get()
+        cities = get_cities_for_state(state)
+        self.city_combo['values'] = cities
+        self.city_var.set("")  # Clear city selection when state changes
+
     def _load_year_data(self, event=None):
         """Load saved data for the selected year in the tree, or the entered year"""
         # First check if there's a selection in the tree
@@ -688,9 +784,13 @@ class TaxesTab:
             # Update the year entry to show which year is being edited
             self.year_var.set(str(year))
             self.salary_var.set(str(data.get('salary', 0)))
+            self.bonus_var.set(str(data.get('bonus', 0)))
             self.other_income_var.set(str(data.get('other_income', 0)))
             self.filing_status_var.set(data.get('filing_status', 'Single'))
             self.state_var.set(data.get('state', ''))
+            # Update city options for the loaded state, then set city
+            self._on_state_changed()
+            self.city_var.set(data.get('city', ''))
             self.dependents_var.set(str(data.get('dependents', 0)))
             self.retirement_contrib_var.set(str(data.get('retirement_contrib', 0)))
             self.hsa_contrib_var.set(str(data.get('hsa_contrib', 0)))
@@ -735,7 +835,9 @@ class TaxesTab:
     def _clear_form(self):
         """Clear the input form"""
         self.salary_var.set("0")
+        self.bonus_var.set("0")
         self.other_income_var.set("0")
+        self.city_var.set("")
         self.dependents_var.set("0")
         self.retirement_contrib_var.set("0")
         self.hsa_contrib_var.set("0")
@@ -764,9 +866,11 @@ class TaxesTab:
         # Collect form data
         data = {
             'salary': self._get_float(self.salary_var),
+            'bonus': self._get_float(self.bonus_var),
             'other_income': self._get_float(self.other_income_var),
             'filing_status': self.filing_status_var.get(),
             'state': self.state_var.get(),
+            'city': self.city_var.get(),
             'dependents': int(self._get_float(self.dependents_var)),
             'retirement_contrib': self._get_float(self.retirement_contrib_var),
             'hsa_contrib': self._get_float(self.hsa_contrib_var),
@@ -825,6 +929,36 @@ class TaxesTab:
 
         return max(0, tax)
 
+    def _calculate_city_tax(self, taxable_income: float, state: str, city: str) -> float:
+        """Calculate city/local income tax"""
+        if not state or not city:
+            return 0
+
+        if state not in CITY_TAX_RATES:
+            return 0
+
+        city_rates = CITY_TAX_RATES[state]
+        if city not in city_rates:
+            return 0
+
+        flat_rate, brackets = city_rates[city]
+
+        if flat_rate is not None:
+            return taxable_income * flat_rate
+
+        tax = 0
+        prev_bracket = 0
+
+        for bracket_limit, rate in brackets:
+            if taxable_income <= bracket_limit:
+                tax += (taxable_income - prev_bracket) * rate
+                break
+            else:
+                tax += (bracket_limit - prev_bracket) * rate
+                prev_bracket = bracket_limit
+
+        return max(0, tax)
+
     def _calculate_fica(self, gross_income: float, filing_status: str, year: int) -> tuple:
         """Calculate Social Security and Medicare taxes using year-specific wage base"""
         # Social Security (use year-specific wage base)
@@ -839,6 +973,22 @@ class TaxesTab:
             medicare += (gross_income - threshold) * MEDICARE_ADDITIONAL_RATE
 
         return social_security, medicare
+
+    def _calculate_bonus_federal_tax(self, bonus: float) -> float:
+        """Calculate federal tax on bonus using supplemental wage tax rates.
+
+        IRS supplemental wage tax rates:
+        - 22% for supplemental wages up to $1,000,000
+        - 37% for supplemental wages over $1,000,000
+        """
+        if bonus <= 0:
+            return 0
+
+        if bonus <= 1000000:
+            return bonus * 0.22
+        else:
+            # 22% on first $1M, 37% on excess
+            return (1000000 * 0.22) + ((bonus - 1000000) * 0.37)
 
     def _calculate_child_tax_credit(self, agi: float, dependents: int, filing_status: str, year: int) -> float:
         """Calculate Child Tax Credit using year-specific amount"""
@@ -858,9 +1008,13 @@ class TaxesTab:
 
     def _calculate_taxes_for_year(self, data: dict, year: int) -> dict:
         """Calculate all taxes for a year's data using year-specific tax brackets and deductions"""
-        gross_income = data['salary'] + data['other_income']
+        salary = data['salary']
+        bonus = data.get('bonus', 0)
+        other_income = data['other_income']
+        gross_income = salary + bonus + other_income
         filing_status = data['filing_status']
         state = data['state']
+        city = data.get('city', '')
         dependents = data['dependents']
 
         # Pre-tax deductions (reduces gross for AGI calculation)
@@ -889,12 +1043,28 @@ class TaxesTab:
             # Use year-specific standard deduction
             deduction = get_standard_deduction(year, filing_status)
 
-        # Taxable income
-        taxable_income = max(0, agi - deduction)
+        # Taxable income (excluding bonus for bracket calculation)
+        regular_taxable_income = max(0, agi - bonus - deduction)
 
-        # Calculate taxes using year-specific brackets and rates
-        federal_tax = self._calculate_federal_tax(taxable_income, filing_status, year)
-        state_tax = self._calculate_state_tax(taxable_income, state)
+        # Total taxable income (for state tax and reporting)
+        total_taxable_income = max(0, agi - deduction)
+
+        # Calculate federal taxes
+        # Regular income taxed using brackets
+        federal_tax_regular = self._calculate_federal_tax(regular_taxable_income, filing_status, year)
+
+        # Bonus taxed at federal supplemental wage rate (22% up to $1M, 37% above)
+        federal_tax_bonus = self._calculate_bonus_federal_tax(bonus)
+
+        federal_tax = federal_tax_regular + federal_tax_bonus
+
+        # State tax on total taxable income (most states tax bonuses at regular rates)
+        state_tax = self._calculate_state_tax(total_taxable_income, state)
+
+        # City/local tax on total taxable income
+        city_tax = self._calculate_city_tax(total_taxable_income, state, city)
+
+        # FICA applies to all earned income including bonus
         social_security, medicare = self._calculate_fica(gross_income, filing_status, year)
         fica = social_security + medicare
 
@@ -906,7 +1076,7 @@ class TaxesTab:
         federal_tax_after_credits = max(0, federal_tax - total_credits)
 
         # Total tax
-        total_tax = federal_tax_after_credits + state_tax + fica
+        total_tax = federal_tax_after_credits + state_tax + city_tax + fica
 
         # Take home
         take_home = gross_income - total_tax - pretax_deductions
@@ -914,9 +1084,10 @@ class TaxesTab:
         return {
             'gross_income': gross_income,
             'agi': agi,
-            'taxable_income': taxable_income,
+            'taxable_income': total_taxable_income,
             'federal_tax': federal_tax_after_credits,
             'state_tax': state_tax,
+            'city_tax': city_tax,
             'social_security': social_security,
             'medicare': medicare,
             'fica': fica,
@@ -947,6 +1118,7 @@ class TaxesTab:
                 f"${result['taxable_income']:,.0f}",
                 f"${result['federal_tax']:,.0f}",
                 f"${result['state_tax']:,.0f}",
+                f"${result['city_tax']:,.0f}",
                 f"${result['fica']:,.0f}",
                 f"${result['total_tax']:,.0f}",
                 f"{result['effective_rate']:.1f}%",
@@ -1001,11 +1173,12 @@ class TaxesTab:
         tax_components = [
             result['federal_tax'],
             result['state_tax'],
+            result['city_tax'],
             result['social_security'],
             result['medicare']
         ]
-        tax_labels = ['Federal', 'State', 'Social Security', 'Medicare']
-        colors = ['#e63946', '#f4a261', '#2a9d8f', '#264653']
+        tax_labels = ['Federal', 'State', 'City', 'Social Security', 'Medicare']
+        colors = ['#e63946', '#f4a261', '#e9c46a', '#2a9d8f', '#264653']
 
         # Filter out zero values
         non_zero = [(l, v, c) for l, v, c in zip(tax_labels, tax_components, colors) if v > 0]
@@ -1055,6 +1228,10 @@ class TaxesTab:
             income_components.append(result['state_tax'])
             income_labels.append('State Tax')
             income_colors.append('#f4a261')
+        if result['city_tax'] > 0:
+            income_components.append(result['city_tax'])
+            income_labels.append('City Tax')
+            income_colors.append('#e9c46a')
         if result['social_security'] > 0:
             income_components.append(result['social_security'])
             income_labels.append('Soc. Security')
@@ -1140,7 +1317,7 @@ class TaxesTab:
         try:
             # Define CSV fields
             fields = [
-                'year', 'salary', 'other_income', 'filing_status', 'state', 'dependents',
+                'year', 'salary', 'bonus', 'other_income', 'filing_status', 'state', 'city', 'dependents',
                 'retirement_contrib', 'hsa_contrib', 'ira_contrib', 'other_pretax',
                 'deduction_type', 'mortgage_interest', 'salt', 'charitable', 'medical',
                 'other_itemized', 'other_credits'
@@ -1192,9 +1369,11 @@ class TaxesTab:
                         # Build data entry
                         data = {
                             'salary': float(row.get('salary', 0) or 0),
+                            'bonus': float(row.get('bonus', 0) or 0),
                             'other_income': float(row.get('other_income', 0) or 0),
                             'filing_status': row.get('filing_status', 'Single') or 'Single',
                             'state': row.get('state', '') or '',
+                            'city': row.get('city', '') or '',
                             'dependents': int(float(row.get('dependents', 0) or 0)),
                             'retirement_contrib': float(row.get('retirement_contrib', 0) or 0),
                             'hsa_contrib': float(row.get('hsa_contrib', 0) or 0),

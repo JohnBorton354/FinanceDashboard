@@ -493,28 +493,30 @@ class StockManagementTab:
         # ========== Regular Holdings Table View ==========
         self.holdings_table_frame = ttk.Frame(self.table_frame)
 
-        columns = ('symbol', 'name', 'shares', 'purchase_price', 'current_price', 'total_value', 'gain_loss', 'portfolio', 'purchase_date')
+        columns = ('symbol', 'name', 'shares', 'purchase_price', 'cost_basis', 'current_price', 'total_value', 'gain_loss', 'portfolio', 'purchase_date')
         self.tree = ttk.Treeview(self.holdings_table_frame, columns=columns, show='headings', height=12)
 
         self.tree.heading('symbol', text='Symbol')
         self.tree.heading('name', text='Name')
         self.tree.heading('shares', text='Shares')
         self.tree.heading('purchase_price', text='Avg Cost')
+        self.tree.heading('cost_basis', text='Cost Basis')
         self.tree.heading('current_price', text='Current Price')
         self.tree.heading('total_value', text='Total Value')
-        self.tree.heading('gain_loss', text='Gain/Loss')
+        self.tree.heading('gain_loss', text='Unrealized')
         self.tree.heading('portfolio', text='Portfolio')
         self.tree.heading('purchase_date', text='Purchase Date')
 
         self.tree.column('symbol', width=70, anchor='center')
-        self.tree.column('name', width=150, anchor='w')
-        self.tree.column('shares', width=70, anchor='e')
-        self.tree.column('purchase_price', width=90, anchor='e')
-        self.tree.column('current_price', width=90, anchor='e')
-        self.tree.column('total_value', width=90, anchor='e')
-        self.tree.column('gain_loss', width=110, anchor='e')
-        self.tree.column('portfolio', width=100, anchor='center')
-        self.tree.column('purchase_date', width=90, anchor='center')
+        self.tree.column('name', width=130, anchor='w')
+        self.tree.column('shares', width=65, anchor='e')
+        self.tree.column('purchase_price', width=80, anchor='e')
+        self.tree.column('cost_basis', width=85, anchor='e')
+        self.tree.column('current_price', width=80, anchor='e')
+        self.tree.column('total_value', width=85, anchor='e')
+        self.tree.column('gain_loss', width=105, anchor='e')
+        self.tree.column('portfolio', width=90, anchor='center')
+        self.tree.column('purchase_date', width=85, anchor='center')
 
         scrollbar = ttk.Scrollbar(self.holdings_table_frame, orient='vertical', command=self.tree.yview)
         self.tree.configure(yscrollcommand=scrollbar.set)
@@ -590,7 +592,7 @@ class StockManagementTab:
         self.detail_paned.add(self.detail_trans_container, weight=1)
 
         self.detail_trans_tree = ttk.Treeview(self.detail_trans_container, columns=(
-            'date', 'type', 'shares', 'price', 'total', 'notes'
+            'date', 'type', 'shares', 'price', 'total', 'cost_basis', 'avg_cost', 'unrealized', 'notes'
         ), show='headings', height=8)
 
         for col, text, width, anchor in [
@@ -599,6 +601,9 @@ class StockManagementTab:
             ('shares', 'Shares', 60, 'e'),
             ('price', 'Price', 70, 'e'),
             ('total', 'Total', 80, 'e'),
+            ('cost_basis', 'Cost Basis', 85, 'e'),
+            ('avg_cost', 'Avg Cost', 75, 'e'),
+            ('unrealized', 'Unrealized', 85, 'e'),
             ('notes', 'Notes', 100, 'w')
         ]:
             self.detail_trans_tree.heading(col, text=text)
@@ -612,11 +617,6 @@ class StockManagementTab:
         self.detail_trans_tree.configure(yscrollcommand=detail_trans_scroll.set)
         self.detail_trans_tree.pack(side='left', fill='both', expand=True)
         detail_trans_scroll.pack(side='right', fill='y')
-
-        self.detail_cost_basis_label = ttk.Label(self.detail_trans_container,
-                                                  text="Select a stock to view transactions",
-                                                  font=('Segoe UI', 9), foreground='#8b949e')
-        self.detail_cost_basis_label.pack(anchor='w', pady=(5, 0))
 
         # Store holdings data for reference
         self._detail_holdings_data = []
@@ -871,15 +871,18 @@ class StockManagementTab:
                 new_shares = existing['shares'] + shares
                 new_cost = ((existing['shares'] * existing['purchase_price']) + (shares * price)) / new_shares
 
+                # Keep original purchase date - the new transaction date is recorded separately
+                original_purchase_date = existing.get('purchase_date')
+
                 self.data_manager.update_stock_holding(
                     holding_id=int(existing['id']),
                     symbol=symbol,
                     shares=new_shares,
                     purchase_price=new_cost,
-                    purchase_date=tx_date,
+                    purchase_date=original_purchase_date,
                     notes=notes or existing.get('notes')
                 )
-                # Record the transaction
+                # Record the transaction with its own date
                 self.data_manager.add_stock_transaction(
                     holding_id=int(existing['id']),
                     symbol=symbol,
@@ -1272,6 +1275,7 @@ class StockManagementTab:
                 stock_name,
                 f"{shares:,.4f}".rstrip('0').rstrip('.'),
                 f"${purchase_price:,.2f}",
+                f"${cost_basis:,.2f}",
                 f"${current_price:,.2f}",
                 f"${total_value:,.2f}",
                 gain_loss_str,
@@ -1302,33 +1306,68 @@ class StockManagementTab:
         transactions_df = self.data_manager.get_stock_transactions(
             symbol=symbol, portfolio_id=portfolio_id)
 
+        # Get current price for unrealized calculation
+        current_price = holding.get('current_price', 0)
+
         if transactions_df.empty:
             # No explicit transactions - show the original purchase as a BUY
             purchase_date = 'N/A'
             if self._detail_holdings_df is not None and holding_id in self._detail_holdings_df['id'].values:
                 row = self._detail_holdings_df[self._detail_holdings_df['id'] == holding_id].iloc[0]
                 purchase_date = row.get('purchase_date', 'N/A')
+
+            cost_basis = holding['cost_basis']
+            avg_cost = holding['avg_cost']
+            unrealized = (holding['shares'] * current_price) - cost_basis if current_price > 0 else 0
+
             self.detail_trans_tree.insert('', 'end', values=(
                 purchase_date,
                 'BUY',
                 f"{holding['shares']:,.4f}".rstrip('0').rstrip('.'),
-                f"${holding['avg_cost']:,.2f}",
-                f"${holding['cost_basis']:,.2f}",
+                f"${avg_cost:,.2f}",
+                f"${cost_basis:,.2f}",
+                f"${cost_basis:,.2f}",
+                f"${avg_cost:,.2f}",
+                f"${unrealized:,.2f}",
                 '(Initial purchase)'
             ), tags=('buy',))
         else:
+            # Calculate running totals for each transaction
+            running_shares = 0.0
+            running_cost = 0.0
+
             for _, tx in transactions_df.iterrows():
                 tx_type = str(tx.get('transaction_type', 'BUY')).upper()
                 shares = tx['shares']
                 price = tx['price_per_share']
                 total = shares * price
                 tag = 'buy' if tx_type == 'BUY' else 'sell'
+
+                # Update running totals
+                if tx_type == 'BUY':
+                    running_shares += shares
+                    running_cost += total
+                else:  # SELL
+                    if running_shares > 0:
+                        # Reduce cost basis proportionally
+                        avg_at_sale = running_cost / running_shares
+                        running_cost -= shares * avg_at_sale
+                    running_shares -= shares
+
+                # Calculate current values after this transaction
+                cost_basis = running_cost
+                avg_cost = running_cost / running_shares if running_shares > 0 else 0
+                unrealized = (running_shares * current_price) - cost_basis if current_price > 0 and running_shares > 0 else 0
+
                 self.detail_trans_tree.insert('', 'end', values=(
                     tx.get('transaction_date', ''),
                     tx_type,
                     f"{shares:,.4f}".rstrip('0').rstrip('.'),
                     f"${price:,.2f}",
                     f"${total:,.2f}",
+                    f"${cost_basis:,.2f}",
+                    f"${avg_cost:,.2f}",
+                    f"${unrealized:,.2f}",
                     tx.get('notes', '') or ''
                 ), tags=(tag,))
 
@@ -1356,14 +1395,6 @@ class StockManagementTab:
         avg_cost = total_bought_cost / total_bought if total_bought > 0 else 0
         unrealized_gain = current_value - (current_shares * avg_cost)
         realized_gain = total_sold_proceeds - (total_sold * avg_cost) if total_sold > 0 else 0
-
-        summary_text = (f"Cost Basis: ${total_bought_cost:,.2f} | "
-                       f"Avg Cost: ${avg_cost:,.2f} | "
-                       f"Unrealized: ${unrealized_gain:+,.2f}")
-        if total_sold > 0:
-            summary_text += f" | Realized: ${realized_gain:+,.2f}"
-
-        self.detail_cost_basis_label.configure(text=summary_text)
 
     def _update_portfolio_detail(self):
         """Update the holdings section - show table or portfolio detail view"""
@@ -1453,4 +1484,3 @@ class StockManagementTab:
         for item in self.detail_trans_tree.get_children():
             self.detail_trans_tree.delete(item)
         self.detail_trans_container.config(text="Transaction History")
-        self.detail_cost_basis_label.config(text="Select a stock to view transactions")

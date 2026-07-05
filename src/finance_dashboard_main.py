@@ -188,13 +188,14 @@ class AppLauncher:
                         except Exception as e:
                             logger.exception("Error running on main thread", e)
                             self._init_error = e
-                    # Keep UI responsive after each queue item
-                    self.root.update_idletasks()
+                    # Process all events including after() callbacks
+                    # This is needed for async refresh chain and loading animations
+                    self.root.update()
                 except queue.Empty:
                     break
 
-            # Keep UI responsive during polling
-            self.root.update_idletasks()
+            # Process all events including after() callbacks for animations
+            self.root.update()
 
             # Check if initialization is complete
             if self._init_complete:
@@ -241,11 +242,18 @@ class AppLauncher:
             logger.warning(f"Could not pre-load stock data: {e}")
 
     def _load_crypto_cache(self):
-        """Pre-load crypto data from cache"""
+        """Pre-load crypto data from cache or API"""
         try:
-            from crypto_cache import get_cache
+            from crypto_cache import get_cache, fetch_top_cryptos
             cache = get_cache()
+
+            # First check if we have cached coin list in memory
             coins = cache.get_stale_coin_list() or []
+
+            # If no coins in memory cache, fetch from API (or return cached data)
+            if not coins:
+                coins = fetch_top_cryptos()
+
             market_caps = cache.get_bulk_market_caps()
             logger.info(f"Crypto data loaded: {len(coins)} coins, {len(market_caps)} market caps")
         except Exception as e:

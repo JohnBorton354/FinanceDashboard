@@ -124,3 +124,14 @@ MONTH_NAMES = {
 }
 
 ANNUAL_ONLY_CATEGORIES = ["Travel", "Healthcare", "Pet", "Education"]
+
+# Subscription/recurring bill frequencies
+SUBSCRIPTION_FREQUENCIES = [
+    ('Weekly', 'weekly'),
+    ('Biweekly', 'biweekly'),
+    ('Monthly', 'monthly'),
+    ('Every 2 Months', 'bimonthly'),
+    ('Quarterly', 'quarterly'),
+    ('Every 6 Months', 'semiannual'),
+    ('Annual', 'annual')
+]

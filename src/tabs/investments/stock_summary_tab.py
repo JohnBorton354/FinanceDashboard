@@ -65,8 +65,9 @@ class StockSummaryTab:
         # Create UI
         self._create_layout()
 
-        # Load data in background
-        self._start_analysis()
+        # Don't auto-refresh on startup - wait for user to click Refresh
+        # Show a message prompting user to click Refresh
+        self.loading_label.config(text="Click Refresh to load market data")
 
     def set_discovery_tab(self, discovery_tab):
         """Set reference to discovery tab for navigation"""
@@ -114,9 +115,21 @@ class StockSummaryTab:
         ttk.Label(row1, text="S&P 500 Market Summary",
                   font=get_scaled_font('Segoe UI', FontSizes.TITLE, 'bold')).pack(side='left')
 
-        self.refresh_btn = tb.Button(row1, text="Refresh", command=self._start_analysis,
+        # Refresh button with spinner
+        self._refresh_frame = ttk.Frame(row1)
+        self._refresh_frame.pack(side='right')
+
+        self._spinner_chars = ['◐', '◓', '◑', '◒']
+        self._spinner_index = 0
+        self._spinner_running = False
+        self._refresh_spinner = ttk.Label(self._refresh_frame, text="◐", foreground='#58a6ff',
+                                          font=get_scaled_font('Segoe UI', FontSizes.MEDIUM))
+        self._refresh_spinner.pack(side='left', padx=(0, 5))
+        self._refresh_spinner.pack_forget()  # Hidden initially
+
+        self.refresh_btn = tb.Button(self._refresh_frame, text="Refresh", command=self._start_analysis,
                                      bootstyle="info-outline")
-        self.refresh_btn.pack(side='right')
+        self.refresh_btn.pack(side='left')
 
         self.loading_label = ttk.Label(row1, text="", foreground='#ffd93d')
         self.loading_label.pack(side='right', padx=(0, 10))
@@ -360,8 +373,28 @@ class StockSummaryTab:
         self.is_loading = True
         self.loading_label.config(text="Loading market data...")
         self.refresh_btn.config(state='disabled')
+        self._show_spinner()
         period = self.period_var.get()
         threading.Thread(target=self._analyze_market_worker, args=(period,), daemon=True).start()
+
+    def _show_spinner(self):
+        """Show and start the spinner animation"""
+        self._spinner_running = True
+        self._refresh_spinner.pack(side='left', padx=(0, 5))
+        self._animate_spinner()
+
+    def _hide_spinner(self):
+        """Stop and hide the spinner animation"""
+        self._spinner_running = False
+        self._refresh_spinner.pack_forget()
+
+    def _animate_spinner(self):
+        """Animate the spinner character"""
+        if not self._spinner_running:
+            return
+        self._spinner_index = (self._spinner_index + 1) % len(self._spinner_chars)
+        self._refresh_spinner.config(text=self._spinner_chars[self._spinner_index])
+        self.frame.after(100, self._animate_spinner)
 
     def _load_cached_data(self):
         """Load data from cache only - no API calls.
@@ -373,6 +406,8 @@ class StockSummaryTab:
             return
         self.is_loading = True
         self.loading_label.config(text="Loading cached data...")
+        self.refresh_btn.config(state='disabled')
+        self._show_spinner()
         period = self.period_var.get()
         threading.Thread(target=self._load_cached_data_worker, args=(period,), daemon=True).start()
 
@@ -411,6 +446,7 @@ class StockSummaryTab:
         self.is_loading = False
         self.loading_label.config(text="No cached data. Click Refresh to fetch market data.")
         self.refresh_btn.config(state='normal')
+        self._hide_spinner()
 
     def _safe_after(self, func):
         if self.frame:
@@ -518,6 +554,7 @@ class StockSummaryTab:
         self.is_loading = False
         self.loading_label.config(text="")
         self.refresh_btn.config(state='normal')
+        self._hide_spinner()
 
     def _fetch_missing_fundamentals(self, symbols, cache):
         """Fetch fundamentals using batch download first, then ticker.info for ratios."""
@@ -594,6 +631,7 @@ class StockSummaryTab:
         self.is_loading = False
         self.loading_label.config(text="Analysis failed — try Refresh")
         self.refresh_btn.config(state='normal')
+        self._hide_spinner()
 
     def _finalize_market_analysis(self, stock_changes, stock_info, sector_stocks, sp500_stocks, keep_loading=False):
         """Compute sector metrics and opportunities, then update the display."""
@@ -784,6 +822,7 @@ class StockSummaryTab:
             self.is_loading = False
             self.loading_label.config(text="")
             self.refresh_btn.config(state='normal')
+            self._hide_spinner()
 
         self._update_sector_chart()
         self._update_sector_table()

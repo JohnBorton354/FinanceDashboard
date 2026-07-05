@@ -926,23 +926,30 @@ class LoadingScreen:
         except Exception:
             current_geometry = self._window_geometry
 
+        # Get window state (normal, zoomed/maximized, etc.)
+        try:
+            window_state = self.frame.state()
+        except Exception:
+            window_state = 'normal'
+
         # Destroy loading screen first
         if self.frame and self.frame.winfo_exists():
             self.frame.destroy()
 
-        # Apply geometry to main window (must be done before deiconify on Windows)
-        try:
-            self.root.geometry(current_geometry)
-            self.root.update_idletasks()  # Process geometry change
-        except Exception:
-            pass
-
-        # Show the main window
+        # Show the main window first, then apply geometry/state
         try:
             self.root.deiconify()
-            # Re-apply geometry after deiconify to ensure position is correct on Windows
-            self.root.geometry(current_geometry)
-            self.root.update()  # Process geometry and pending redraws
+
+            # Apply window state (maximized/fullscreen)
+            if window_state == 'zoomed':  # Maximized on Windows
+                self.root.state('zoomed')
+            elif window_state == 'fullscreen':
+                self.root.attributes('-fullscreen', True)
+            else:
+                # Normal state - apply geometry for position and size
+                self.root.geometry(current_geometry)
+
+            self.root.update()  # Process geometry and state changes
             self.root.lift()
             self.root.focus_force()
         except Exception:

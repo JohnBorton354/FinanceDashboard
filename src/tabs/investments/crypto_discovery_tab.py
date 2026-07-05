@@ -265,12 +265,24 @@ class CryptoDiscoveryTab:
         )
         self._last_refresh_label.pack(side='left')
 
+        # Refresh button with spinner
+        self._refresh_btn_frame = ttk.Frame(refresh_frame)
+        self._refresh_btn_frame.pack(side='right')
+
+        self._spinner_chars = ['◐', '◓', '◑', '◒']
+        self._spinner_index = 0
+        self._spinner_running = False
+        self._refresh_spinner = ttk.Label(self._refresh_btn_frame, text="◐", foreground='#58a6ff',
+                                          font=get_scaled_font('Segoe UI', FontSizes.MEDIUM))
+        self._refresh_spinner.pack(side='left', padx=(0, 5))
+        self._refresh_spinner.pack_forget()  # Hidden initially
+
         self._refresh_btn = tb.Button(
-            refresh_frame, text="Refresh Data",
+            self._refresh_btn_frame, text="Refresh Data",
             command=self._on_refresh_clicked,
             bootstyle="info-outline"
         )
-        self._refresh_btn.pack(side='right')
+        self._refresh_btn.pack(side='left')
 
         # Loading indicator
         self.loading_frame = ttk.Frame(parent)
@@ -551,9 +563,35 @@ class CryptoDiscoveryTab:
             return
 
         self._refresh_btn.config(state='disabled')
+        self._show_spinner()
         self.logger.info("Starting crypto data refresh")
         self._show_loading("Loading cryptocurrencies...")
         threading.Thread(target=self._preload_all_data, daemon=True).start()
+
+    def _show_spinner(self):
+        """Show and start the spinner animation"""
+        self._spinner_running = True
+        self._refresh_spinner.pack(side='left', padx=(0, 5))
+        self._animate_spinner()
+
+    def _hide_spinner(self):
+        """Stop and hide the spinner animation"""
+        self._spinner_running = False
+        try:
+            self._refresh_spinner.pack_forget()
+        except Exception:
+            pass
+
+    def _animate_spinner(self):
+        """Animate the spinner character"""
+        if not self._spinner_running:
+            return
+        self._spinner_index = (self._spinner_index + 1) % len(self._spinner_chars)
+        try:
+            self._refresh_spinner.config(text=self._spinner_chars[self._spinner_index])
+            self.frame.after(100, self._animate_spinner)
+        except Exception:
+            pass
 
     def _update_last_refresh_label(self):
         """Update the last refresh label with timestamp from profile"""
@@ -602,13 +640,21 @@ class CryptoDiscoveryTab:
             # Update if we got fresh data
             if coins and coins != stale_coins:
                 self._all_coins = coins
-                for coin in coins:
+                total_coins = len(coins)
+                for idx, coin in enumerate(coins):
                     coin_id = coin.get('id')
                     if coin_id:
                         self.coin_cache[coin_id] = coin
                         mcap = coin.get('market_cap', 0)
                         if mcap:
                             self._market_caps[coin_id] = float(mcap)
+                        # Save market data to database immediately
+                        cache.save_market_data(coin_id, coin)
+                    # Update progress every 10 coins
+                    if idx % 10 == 0:
+                        pct = 30 + int((idx / total_coins) * 60)  # 30-90%
+                        self._safe_after(lambda p=pct, c=idx, t=total_coins:
+                            self._update_loading_progress(p, 100, f"Saving {c}/{t} coins..."))
                 # Re-populate with fresh data
                 self._safe_after(self._populate_crypto_list)
 
@@ -668,6 +714,7 @@ class CryptoDiscoveryTab:
         self.is_loading = False
         self.progress_bar['value'] = 0
         self.loading_frame.pack_forget()
+        self._hide_spinner()
 
     # ------------------------------------------------------------------
     # List Population and Filtering

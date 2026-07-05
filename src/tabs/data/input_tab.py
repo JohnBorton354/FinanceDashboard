@@ -169,16 +169,16 @@ class InputTab:
 
         # Type filter
         ttk.Label(filter_frame, text="Type:").grid(row=1, column=0, sticky='w', pady=2)
-        type_filter_combo = ttk.Combobox(filter_frame, textvariable=self.filter_type_var,
+        self.filter_type_combo = ttk.Combobox(filter_frame, textvariable=self.filter_type_var,
                                          values=["", "Income", "Expense", "Contribution"], width=12)
-        type_filter_combo.grid(row=1, column=1, sticky='w', padx=5)
-        type_filter_combo.bind('<<ComboboxSelected>>', lambda e: self.apply_filters())
+        self.filter_type_combo.grid(row=1, column=1, sticky='w', padx=5)
+        self.filter_type_combo.bind('<<ComboboxSelected>>', self._on_filter_type_changed)
 
         # Category filter
         ttk.Label(filter_frame, text="Category:").grid(row=1, column=2, sticky='w', pady=2, padx=(10, 0))
         self.filter_category_combo = ttk.Combobox(filter_frame, textvariable=self.filter_category_var, width=12)
         self.filter_category_combo.grid(row=1, column=3, sticky='w', padx=5)
-        self.filter_category_combo.bind('<<ComboboxSelected>>', lambda e: self.apply_filters())
+        self.filter_category_combo.bind('<<ComboboxSelected>>', self._on_filter_category_changed)
         self.filter_category_combo.bind('<KeyRelease>', lambda e: self.apply_filters())
 
         # Subcategory filter
@@ -238,6 +238,60 @@ class InputTab:
             self.btn_cash_flow.config(relief=tk.RAISED, bg="#3d3d3d", fg="white")
             self.btn_net_worth_tx.config(relief=tk.SUNKEN, bg="#4a90d9", fg="white")
 
+    def _on_filter_type_changed(self, event=None):
+        """Handle filter type change - update category dropdown"""
+        self.logger.debug("Filter type changed")
+        filter_type = self.filter_type_var.get().strip()
+
+        if filter_type:
+            # Get categories for the selected type
+            categories = self.data_manager.get_all_categories(filter_type)
+            self.filter_category_combo['values'] = [""] + list(categories)
+        else:
+            # Show all categories from transaction data
+            all_transactions = self.data_manager.get_transactions_df()
+            categories = sorted(all_transactions['category'].dropna().unique().tolist())
+            self.filter_category_combo['values'] = [""] + categories
+
+        # Clear category and subcategory selections
+        self.filter_category_var.set("")
+        self.filter_subcategory_var.set("")
+        self._update_filter_subcategories()
+        self.apply_filters()
+
+    def _on_filter_category_changed(self, event=None):
+        """Handle filter category change - update subcategory dropdown"""
+        self.logger.debug("Filter category changed")
+        self._update_filter_subcategories()
+        self.apply_filters()
+
+    def _update_filter_subcategories(self):
+        """Update filter subcategory dropdown based on type and category"""
+        filter_type = self.filter_type_var.get().strip()
+        filter_category = self.filter_category_var.get().strip()
+
+        if filter_type and filter_category:
+            # Get subcategories for the selected type and category
+            subcategories = self.data_manager.get_all_subcategories(filter_type, filter_category)
+            self.filter_subcategory_combo['values'] = [""] + list(subcategories)
+        elif filter_category:
+            # Category selected but no type - get subcategories from all types for this category
+            all_subcats = set()
+            for tx_type in VALID_TRANSACTION_TYPES:
+                subcats = self.data_manager.get_all_subcategories(tx_type, filter_category)
+                all_subcats.update(subcats)
+            self.filter_subcategory_combo['values'] = [""] + sorted(list(all_subcats))
+        else:
+            # No category selected - show all subcategories from transaction data
+            all_transactions = self.data_manager.get_transactions_df()
+            subcategories = sorted(all_transactions['subcategory'].dropna().unique().tolist())
+            self.filter_subcategory_combo['values'] = [""] + subcategories
+
+        # Clear subcategory selection if it's no longer valid
+        current_subcat = self.filter_subcategory_var.get()
+        if current_subcat and current_subcat not in self.filter_subcategory_combo['values']:
+            self.filter_subcategory_var.set("")
+
     def clear_filters(self):
         self.logger.debug("Entered")
 
@@ -247,6 +301,8 @@ class InputTab:
         self.filter_category_var.set("")
         self.filter_subcategory_var.set("")
         self.filter_description_var.set("")
+        # Reset dropdown options to show all
+        self._on_filter_type_changed()
         self.apply_filters()
 
     def _set_filter_defaults(self):
@@ -774,7 +830,7 @@ class InputTab:
                         amount=amount,
                         is_new_value=asset_update_info['is_new_value']
                     )
-                self.clear_form()
+                # Don't clear form - user can use "Clear Form" button if needed
                 self.refresh_callback()
                 show_info(self.frame, "Success", "Transaction added successfully!")
             else:
@@ -1020,11 +1076,8 @@ class InputTab:
         filtered_count = 0
         filtered_sum = 0.0
 
-        # Update filter dropdowns with unique values
-        categories = sorted(all_transactions['category'].dropna().unique().tolist())
-        subcategories = sorted(all_transactions['subcategory'].dropna().unique().tolist())
-        self.filter_category_combo['values'] = [""] + categories
-        self.filter_subcategory_combo['values'] = [""] + subcategories
+        # Note: Filter dropdowns are now updated dynamically based on type/category selection
+        # in _on_filter_type_changed and _on_filter_category_changed methods
 
         # Add transactions (most recent first)
         for index, transaction in all_transactions.iterrows():
