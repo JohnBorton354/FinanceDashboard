@@ -337,7 +337,9 @@ class BudgetTab:
 
     def _calculate_period_budget_status(self, period, period_type, monthly_budget_dict, annual_budget_dict, df):
         self.logger.debug("Entered")
-        """Calculate overall budget status for a period"""
+        """Calculate overall budget status for a period using prorated logic for yearly"""
+        from datetime import datetime
+
         # Get dynamic annual-only categories (default + custom)
         annual_only_cats = self.data_manager.get_annual_only_categories()
 
@@ -389,22 +391,46 @@ class BudgetTab:
         total_budget = sum(b['amount'] for b in effective_budgets)
         total_spent = sum(spending.get(b['category'], 0) for b in effective_budgets)
 
-        # Check if any individual category is over budget
+        # For yearly, use prorated budget based on months elapsed
+        if period_type == 'yearly':
+            now = datetime.now()
+            year_str = period.split('-')[0] if '-' in period else period
+            # Only prorate for current year
+            if int(year_str) == now.year:
+                months_elapsed = now.month
+                prorated_budget = total_budget * (months_elapsed / 12)
+            else:
+                # For past years, compare against full budget
+                prorated_budget = total_budget
+        else:
+            prorated_budget = total_budget
+
+        # Check if any individual category is over its prorated budget
         any_category_over = False
         for budget in effective_budgets:
             category = budget['category']
             budget_amount = budget['amount']
             spent = spending.get(category, 0)
 
-            if budget_amount > 0 and spent > budget_amount:
+            # Prorate category budget for yearly current year
+            if period_type == 'yearly':
+                year_str = period.split('-')[0] if '-' in period else period
+                if int(year_str) == datetime.now().year:
+                    category_prorated = budget_amount * (datetime.now().month / 12)
+                else:
+                    category_prorated = budget_amount
+            else:
+                category_prorated = budget_amount
+
+            if category_prorated > 0 and spent > category_prorated:
                 any_category_over = True
                 break
 
-        # Determine status:
-        # Red (over_budget): Total spending exceeds total budget
-        # Yellow (warning): One or more categories over, but total is within budget
-        # Green (on_track): All categories within budget
-        if total_budget > 0 and total_spent > total_budget:
+        # Determine status based on prorated comparison:
+        # Red (over_budget): Total spending exceeds prorated budget
+        # Yellow (warning): One or more categories over prorated, but total is within
+        # Green (on_track): All categories within prorated budget
+        if prorated_budget > 0 and total_spent > prorated_budget:
             return 'over_budget'
         elif any_category_over:
             return 'warning'
@@ -700,6 +726,8 @@ class BudgetTab:
     def update_display(self):
         self.logger.debug("Entered")
         """Update the budget display"""
+        from datetime import datetime
+
         # Refresh period selector buttons to update colors based on new data/budgets
         self._update_period_selector()
 
@@ -786,6 +814,24 @@ class BudgetTab:
         # Calculate spending by category
         spending = df_expenses.groupby('category')['amount'].sum().to_dict()
 
+        # Calculate proration factor for yearly current year
+        prorate_factor = 1.0
+        is_current_year = False
+        if period_type == 'yearly':
+            now = datetime.now()
+            year_str = period.split('-')[0] if '-' in period else period
+            if int(year_str) == now.year:
+                is_current_year = True
+                prorate_factor = now.month / 12
+
+        # Update column header based on prorated view
+        if is_current_year:
+            self.budget_tree.heading('budget', text='Prorated / Annual')
+            self.budget_tree.column('budget', width=140, anchor='e')
+        else:
+            self.budget_tree.heading('budget', text='Budget')
+            self.budget_tree.column('budget', width=100, anchor='e')
+
         # Prepare data for visualization
         categories = []
         budget_amounts = []
@@ -797,46 +843,87 @@ class BudgetTab:
             category = budget['category']
             budget_amount = budget['amount']
             spent = spending.get(category, 0)
-            remaining = budget_amount - spent
-            percentage = (spent / budget_amount * 100) if budget_amount > 0 else 0
 
             # Skip annual-only categories in monthly table view
             if period_type == 'monthly' and category in annual_only_cats:
                 continue
 
-            # Determine status and tag
-            if percentage > 100:
-                status = "Over Budget"
-                tag = 'over_budget'
-            elif percentage > 80:
-                status = "Warning"
-                tag = 'warning'
+            # For yearly current year, use prorated budget for status
+            if period_type == 'yearly' and is_current_year:
+                prorated_budget = budget_amount * prorate_factor
+                remaining = prorated_budget - spent
+                percentage = (spent / prorated_budget * 100) if prorated_budget > 0 else 0
+
+                # Determine status based on prorated budget
+                if percentage > 100:
+                    status = "Over Pace"
+                    tag = 'over_budget'
+                elif percentage > 85:
+                    status = "Warning"
+                    tag = 'warning'
+                else:
+                    status = "On Track"
+                    tag = 'on_track'
+
+                # Show both prorated and full budget in display
+                self.budget_tree.insert('', 'end', values=(
+                    category,
+                    f"${prorated_budget:,.0f} / ${budget_amount:,.0f}",
+                    f"${spent:,.2f}",
+                    f"${remaining:,.2f}",
+                    f"{percentage:.1f}%",
+                    status
+                ), tags=(tag,))
+
+                # Store prorated budget for chart
+                categories.append(category)
+                budget_amounts.append(prorated_budget)
+                spent_amounts.append(spent)
+                percentages.append(min(percentage, 150))
             else:
-                status = "On Track"
-                tag = 'on_track'
+                remaining = budget_amount - spent
+                percentage = (spent / budget_amount * 100) if budget_amount > 0 else 0
 
-            self.budget_tree.insert('', 'end', values=(
-                category,
-                f"${budget_amount:,.2f}",
-                f"${spent:,.2f}",
-                f"${remaining:,.2f}",
-                f"{percentage:.1f}%",
-                status
-            ), tags=(tag,))
+                # Determine status and tag
+                if percentage > 100:
+                    status = "Over Budget"
+                    tag = 'over_budget'
+                elif percentage > 80:
+                    status = "Warning"
+                    tag = 'warning'
+                else:
+                    status = "On Track"
+                    tag = 'on_track'
 
-            # Store for chart - exclude annual-only categories in monthly view
-            if period_type == 'monthly' and category in annual_only_cats:
-                continue  # Skip annual-only categories in monthly chart
+                self.budget_tree.insert('', 'end', values=(
+                    category,
+                    f"${budget_amount:,.2f}",
+                    f"${spent:,.2f}",
+                    f"${remaining:,.2f}",
+                    f"{percentage:.1f}%",
+                    status
+                ), tags=(tag,))
 
-            categories.append(category)
-            budget_amounts.append(budget_amount)
-            spent_amounts.append(spent)
-            percentages.append(min(percentage, 150))  # Cap at 150% for display
+                # Store for chart - exclude annual-only categories in monthly view
+                if period_type == 'monthly' and category in annual_only_cats:
+                    continue
+
+                categories.append(category)
+                budget_amounts.append(budget_amount)
+                spent_amounts.append(spent)
+                percentages.append(min(percentage, 150))  # Cap at 150% for display
 
         # Calculate and update summary values
         total_budget = sum(budget_amounts)
         total_spent = sum(spent_amounts)
         total_remaining = total_budget - total_spent
+
+        # For yearly current year, also show full annual budget
+        if period_type == 'yearly' and is_current_year:
+            full_annual_budget = sum(b['amount'] for b in effective_budgets)
+            self.total_budget_label.configure(text=f"${total_budget:,.0f} / ${full_annual_budget:,.0f}")
+        else:
+            self.total_budget_label.configure(text=f"${total_budget:,.2f}")
 
         # Get income for the period
         df_income = df_filtered[df_filtered['type'] == 'Income']
@@ -846,7 +933,6 @@ class BudgetTab:
         budget_pct_income = (total_budget / period_income * 100) if period_income > 0 else 0
 
         # Update summary labels
-        self.total_budget_label.configure(text=f"${total_budget:,.2f}")
         self.total_spent_label.configure(text=f"${total_spent:,.2f}")
         self.total_remaining_label.configure(text=f"${total_remaining:,.2f}")
 
@@ -859,10 +945,11 @@ class BudgetTab:
         self.period_income_label.configure(text=f"${period_income:,.2f}")
         self.budget_pct_income_label.configure(text=f"{budget_pct_income:.1f}%")
 
-        # Update chart
-        self._update_chart(categories, budget_amounts, spent_amounts, percentages)
+        # Update chart - pass prorated info for title
+        self._update_chart(categories, budget_amounts, spent_amounts, percentages,
+                          is_prorated=(period_type == 'yearly' and is_current_year))
 
-    def _update_chart(self, categories, budgets, spent, percentages):
+    def _update_chart(self, categories, budgets, spent, percentages, is_prorated=False):
         self.logger.debug("Entered")
         """Update the budget visualization chart"""
         self.ax.clear()
@@ -904,7 +991,8 @@ class BudgetTab:
 
         period_type = self.period_type_var.get()
         period = self.period_var.get()
-        self.ax.set_title(f'{period_type} Budget vs Actual - {period}',
+        title_suffix = " (Prorated YTD)" if is_prorated else ""
+        self.ax.set_title(f'{period_type} Budget vs Actual - {period}{title_suffix}',
                          fontsize=13, fontweight='bold', color='wheat', pad=15)
 
         self.ax.set_xticks(x)

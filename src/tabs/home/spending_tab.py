@@ -73,6 +73,15 @@ class SpendingTab:
         )
         self.clear_btn.pack(side=tk.LEFT, padx=5)
 
+        # Overall average button
+        self.overall_avg_btn = ttk.Button(
+            ctrl_frame,
+            text="📊 Overall Average",
+            command=self._show_overall_average,
+            bootstyle="info-outline"
+        )
+        self.overall_avg_btn.pack(side=tk.LEFT, padx=5)
+
         # Selection indicator
         self.selection_label = ttk.Label(
             ctrl_frame,
@@ -143,6 +152,112 @@ class SpendingTab:
         self.selected_subcategories = set()
         self.selection_label.config(text="")
         self.update_display()
+
+    def _show_overall_average(self):
+        """Show overall rolling average of all expenses combined"""
+        self.selected_category = None
+        self.selected_subcategories = set()
+        self.selection_label.config(text="Showing: All Expenses Combined")
+
+        df = self._get_filtered_data()
+        self.current_df = df
+
+        # Update pie charts normally
+        self._update_category_chart(df)
+        self._update_subcategory_chart(df)
+
+        # Plot overall trend in the trend chart
+        self._plot_overall_trend(df)
+
+        self.canvas.draw()
+
+    def _plot_overall_trend(self, df):
+        """Plot overall spending trend for all expenses combined"""
+        self.ax_trend.clear()
+        self.ax_trend.set_facecolor("#1e1e1e")
+
+        expenses = df[df["type"] == "Expense"]
+
+        if expenses.empty:
+            self.ax_trend.text(0.5, 0.5, "No expense data available",
+                              ha="center", va="center", fontsize=11, color='wheat')
+            return
+
+        expenses = expenses.sort_values('date').copy()
+
+        # Use fixed AVG_WINDOW-day rolling window
+        window_days = AVG_WINDOW
+
+        # Create date range from first expense to today
+        full_date_range = pd.date_range(
+            start=expenses['date'].min(),
+            end=pd.Timestamp.today().normalize(),
+            freq='D'
+        )
+
+        # Create daily sum and reindex to full date range
+        expenses_indexed = expenses.set_index('date')
+        daily_sum = expenses_indexed['amount'].resample('D').sum()
+        daily_sum = daily_sum.reindex(full_date_range, fill_value=0)
+        rolling_avg = daily_sum.rolling(window=window_days, min_periods=1, center=True).mean()
+        # Convert daily average to monthly average (multiply by AVG_WINDOW)
+        monthly_avg = rolling_avg * AVG_WINDOW
+
+        # Calculate true monthly average for horizontal line
+        total_spending = daily_sum.sum()
+        num_days = len(daily_sum)
+        avg_monthly = (total_spending / num_days) * AVG_WINDOW if num_days > 0 else 0
+
+        # Plot the trend line with gradient fill
+        self.ax_trend.fill_between(
+            monthly_avg.index,
+            monthly_avg,
+            alpha=0.3,
+            color='#FF6B6B'
+        )
+        self.ax_trend.plot(
+            monthly_avg.index,
+            monthly_avg,
+            linewidth=2.5,
+            color='#FF6B6B',
+            alpha=0.9,
+            label=f'Rolling {window_days}-Day Avg'
+        )
+
+        # Add horizontal line for overall average
+        if avg_monthly > 0:
+            self.ax_trend.axhline(
+                y=avg_monthly,
+                color='#FFD700',
+                linestyle='--',
+                linewidth=2,
+                alpha=0.8,
+                label=f'Avg: ${avg_monthly:,.0f}/mo'
+            )
+            # Add text label on the right side
+            self.ax_trend.text(
+                1.02,
+                avg_monthly,
+                f'${avg_monthly:,.0f}/mo',
+                color='#FFD700',
+                fontsize=10,
+                fontweight='bold',
+                va='center',
+                transform=self.ax_trend.get_yaxis_transform()
+            )
+
+        # Add total spending annotation
+        self.ax_trend.text(
+            0.02, 0.98,
+            f'Total: ${total_spending:,.0f}',
+            transform=self.ax_trend.transAxes,
+            fontsize=11,
+            fontweight='bold',
+            color='#a8dadc',
+            va='top'
+        )
+
+        self._style_trend_chart(f"Overall Spending Trend (Rolling {window_days}-Day Avg) - All Categories")
 
     def update_display(self):
         """Update all charts"""

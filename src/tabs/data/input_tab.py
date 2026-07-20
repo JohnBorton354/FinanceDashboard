@@ -830,8 +830,13 @@ class InputTab:
                         amount=amount,
                         is_new_value=asset_update_info['is_new_value']
                     )
-                # Don't clear form - user can use "Clear Form" button if needed
-                self.refresh_callback()
+
+                # Add transaction to tree directly instead of full refresh
+                self._add_transaction_to_tree(transaction)
+
+                # Refresh other tabs (Home, Budget, etc.) but not this one
+                self.refresh_other_tabs_callback()
+
                 show_info(self.frame, "Success", "Transaction added successfully!")
             else:
                 show_error(self.frame, "Error", "Failed to save transaction")
@@ -840,6 +845,167 @@ class InputTab:
             show_error(self.frame, "Error", f"Invalid input: {str(e)}")
         except Exception as e:
             show_error(self.frame, "Error", f"An error occurred: {str(e)}")
+
+    def _add_transaction_to_tree(self, transaction: dict):
+        """Add a single transaction to the tree without full reload.
+
+        If the transaction doesn't match current filters, it won't be shown.
+        If using default filters, extends filter bounds for new min/max values.
+        """
+        from datetime import datetime as dt
+
+        date_str = transaction['date']
+        type_str = transaction['type']
+        category_str = transaction['category']
+        subcategory_str = transaction['subcategory'] or ''
+        amount_val = transaction['amount']
+        description_str = transaction['description'] or ''
+
+        # Parse transaction date
+        try:
+            transaction_date = dt.strptime(date_str, '%Y-%m-%d').date()
+        except:
+            return
+
+        # Get current filter values
+        filter_date_start = self.filter_date_start.get_date()
+        filter_date_end = self.filter_date_end.get_date()
+        filter_type = self.filter_type_var.get().strip()
+        filter_category = self.filter_category_var.get().strip().lower()
+        filter_subcategory = self.filter_subcategory_var.get().strip().lower()
+        filter_amount_min = self.filter_amount_min_var.get().strip()
+        filter_amount_max = self.filter_amount_max_var.get().strip()
+        filter_description = self.filter_description_var.get().strip()
+
+        # Parse filter dates
+        date_start = None
+        date_end = None
+        if filter_date_start:
+            date_start = filter_date_start.date() if hasattr(filter_date_start, 'date') else filter_date_start
+        if filter_date_end:
+            date_end = filter_date_end.date() if hasattr(filter_date_end, 'date') else filter_date_end
+
+        # Parse filter amounts
+        amount_min = float(filter_amount_min) if filter_amount_min else None
+        amount_max = float(filter_amount_max) if filter_amount_max else None
+
+        # Check if we need to extend default filter bounds
+        filters_extended = False
+
+        # Extend date range if transaction is outside current bounds
+        if date_start and transaction_date < date_start:
+            self.filter_date_start.set_date(transaction_date)
+            date_start = transaction_date
+            filters_extended = True
+        if date_end and transaction_date > date_end:
+            self.filter_date_end.set_date(transaction_date)
+            date_end = transaction_date
+            filters_extended = True
+
+        # Extend amount range if transaction is outside current bounds
+        if amount_min is not None and amount_val < amount_min:
+            self.filter_amount_min_var.set(f"{amount_val:.2f}")
+            amount_min = amount_val
+            filters_extended = True
+        if amount_max is not None and amount_val > amount_max:
+            self.filter_amount_max_var.set(f"{amount_val:.2f}")
+            amount_max = amount_val
+            filters_extended = True
+
+        # Check if transaction passes current filters
+        tx_view = self.tx_view_var.get()
+        if tx_view == "Cash Flow" and type_str not in ['Income', 'Expense']:
+            return
+        elif tx_view == "Net Worth" and type_str != 'Contribution':
+            return
+
+        if filter_type and filter_type != type_str:
+            return
+        if filter_category and filter_category not in category_str.lower():
+            return
+        if filter_subcategory and filter_subcategory not in subcategory_str.lower():
+            return
+        if amount_min is not None and amount_val < amount_min:
+            return
+        if amount_max is not None and amount_val > amount_max:
+            return
+        if filter_description:
+            try:
+                pattern = re.compile(filter_description, re.IGNORECASE)
+                if not pattern.search(description_str):
+                    return
+            except re.error:
+                if filter_description.lower() not in description_str.lower():
+                    return
+
+        # Format for display
+        amount_str = f"${amount_val:.2f}"
+        tag = "Income"
+        if type_str == 'Expense':
+            amount_str = f"-{amount_str}"
+            tag = "Expense"
+        elif type_str == 'Contribution':
+            tag = "Contribution"
+
+        # Get the latest transaction ID from database
+        all_transactions = self.data_manager.get_transactions_df()
+        if len(all_transactions) > 0:
+            # Find the transaction we just added (most recent with matching data)
+            matching = all_transactions[
+                (all_transactions['date'].dt.strftime('%Y-%m-%d') == date_str) &
+                (all_transactions['amount'] == amount_val) &
+                (all_transactions['type'] == type_str)
+            ]
+            if len(matching) > 0:
+                tx_id = matching.iloc[-1]['id']  # Get the most recent match
+
+                # Insert at top of tree (most recent first)
+                self.transaction_tree.insert('', 0, iid=tx_id, values=(
+                    date_str,
+                    type_str,
+                    category_str,
+                    subcategory_str,
+                    amount_str,
+                    description_str
+                ), tags=(tag,))
+
+                # Update count labels
+                current_total = self.total_count_var.get()
+                if 'Total:' in current_total:
+                    try:
+                        total_num = int(current_total.split(':')[1].strip()) + 1
+                        self.total_count_var.set(f"Total: {total_num}")
+                    except:
+                        pass
+
+                current_filtered = self.filtered_count_var.get()
+                if 'Showing:' in current_filtered:
+                    try:
+                        filtered_num = int(current_filtered.split(':')[1].strip()) + 1
+                        self.filtered_count_var.set(f"Showing: {filtered_num}")
+                    except:
+                        pass
+
+                # Update sum
+                current_sum = self.filtered_sum_var.get()
+                if 'Sum:' in current_sum:
+                    try:
+                        sum_str = current_sum.split(':')[1].strip().replace('$', '').replace(',', '')
+                        current_sum_val = float(sum_str)
+                        if type_str == 'Expense':
+                            current_sum_val -= amount_val
+                        else:
+                            current_sum_val += amount_val
+                        if current_sum_val >= 0:
+                            self.filtered_sum_var.set(f"Sum: ${current_sum_val:,.2f}")
+                        else:
+                            self.filtered_sum_var.set(f"Sum: -${abs(current_sum_val):,.2f}")
+                    except:
+                        pass
+
+                # Scroll to show the new transaction
+                self.transaction_tree.see(tx_id)
+                self.transaction_tree.selection_set(tx_id)
 
     def _show_asset_match_dialog(self, matched_asset: dict, amount: float) -> dict:
         """Show dialog when transaction matches an asset, asking how to apply the amount."""
@@ -928,6 +1094,7 @@ class InputTab:
             try:
                 deleted_count = 0
                 failed_count = 0
+                deleted_amounts = []  # Track amounts for sum update
 
                 for transaction_id in selected:
                     # Get transaction details before deleting (for reversing asset updates)
@@ -943,11 +1110,22 @@ class InputTab:
                                     asset_id=matched_asset['asset_id'],
                                     amount=transaction['amount']
                                 )
+
+                        # Track deleted amount for sum update
+                        if transaction:
+                            deleted_amounts.append((transaction['type'], transaction['amount']))
+
+                        # Remove from tree directly
+                        self.transaction_tree.delete(transaction_id)
                         deleted_count += 1
                     else:
                         failed_count += 1
 
-                self.refresh_callback()
+                # Update counts and sum
+                self._update_counts_after_delete(deleted_count, deleted_amounts)
+
+                # Refresh other tabs (Home, Budget, etc.) but not this one
+                self.refresh_other_tabs_callback()
 
                 if failed_count == 0:
                     show_info(self.frame, "Success", f"{deleted_count} transaction(s) deleted successfully!")
@@ -957,6 +1135,47 @@ class InputTab:
 
             except Exception as e:
                 show_error(self.frame, "Error", f"Error deleting transactions: {str(e)}")
+
+    def _update_counts_after_delete(self, deleted_count: int, deleted_amounts: list):
+        """Update count and sum labels after deleting transactions."""
+        # Update total count
+        current_total = self.total_count_var.get()
+        if 'Total:' in current_total:
+            try:
+                total_num = int(current_total.split(':')[1].strip()) - deleted_count
+                self.total_count_var.set(f"Total: {total_num}")
+            except:
+                pass
+
+        # Update filtered count
+        current_filtered = self.filtered_count_var.get()
+        if 'Showing:' in current_filtered:
+            try:
+                filtered_num = int(current_filtered.split(':')[1].strip()) - deleted_count
+                self.filtered_count_var.set(f"Showing: {filtered_num}")
+            except:
+                pass
+
+        # Update sum
+        current_sum = self.filtered_sum_var.get()
+        if 'Sum:' in current_sum:
+            try:
+                sum_str = current_sum.split(':')[1].strip().replace('$', '').replace(',', '')
+                current_sum_val = float(sum_str)
+
+                # Reverse the effect of deleted transactions
+                for tx_type, amount in deleted_amounts:
+                    if tx_type == 'Expense':
+                        current_sum_val += amount  # Was subtracted, so add back
+                    else:
+                        current_sum_val -= amount  # Was added, so subtract
+
+                if current_sum_val >= 0:
+                    self.filtered_sum_var.set(f"Sum: ${current_sum_val:,.2f}")
+                else:
+                    self.filtered_sum_var.set(f"Sum: -${abs(current_sum_val):,.2f}")
+            except:
+                pass
 
     def clone_transaction(self):
         """Clone the selected transaction with today's date"""
@@ -990,7 +1209,20 @@ class InputTab:
                 transaction['category'],
                 transaction['subcategory']
             ):
-                self.refresh_callback()
+                # Add to tree directly instead of full refresh
+                cloned_transaction = {
+                    'date': today,
+                    'type': transaction['type'],
+                    'category': transaction['category'],
+                    'subcategory': transaction['subcategory'],
+                    'amount': transaction['amount'],
+                    'description': transaction['description']
+                }
+                self._add_transaction_to_tree(cloned_transaction)
+
+                # Refresh other tabs (Home, Budget, etc.) but not this one
+                self.refresh_other_tabs_callback()
+
                 show_info(self.frame, "Success", "Transaction cloned successfully!")
             else:
                 show_error(self.frame, "Error", "Failed to clone transaction")

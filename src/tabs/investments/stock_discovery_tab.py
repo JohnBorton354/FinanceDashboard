@@ -1143,7 +1143,17 @@ class StockDiscoveryTab:
         self.stock_list.bind('<<TreeviewSelect>>', self._on_stock_select)
 
     def _populate_from_cache_or_prompt(self):
-        """Populate stock list from cached data, or show refresh prompt if no cache."""
+        """Populate stock list from cached data, or show refresh prompt if no cache.
+
+        If _defer_population is True, this skips the heavy work and schedules it
+        to run after the loading screen is dismissed.
+        """
+        # Check if we should defer population (during loading screen)
+        if getattr(self, '_defer_population', False):
+            self._deferred_populate_pending = True
+            self.loading_label.config(text="Loading stock data...")
+            return
+
         # Load stock data from cache only (no network calls)
         cached_data = get_stock_data(cache_only=True)
 
@@ -1157,6 +1167,83 @@ class StockDiscoveryTab:
         else:
             # No cached data at all - show prompt to click Refresh
             self._show_refresh_prompt()
+
+    def set_deferred_mode(self, deferred: bool):
+        """Enable/disable deferred population mode.
+
+        When enabled, heavy operations are skipped during initial load and
+        run later via run_deferred_population().
+        """
+        self._defer_population = deferred
+        self._deferred_populate_pending = False
+
+    def run_deferred_population(self):
+        """Run any deferred population work in a background thread.
+
+        Called after the loading screen is dismissed to populate the stock list
+        without blocking the UI.
+        """
+        if not getattr(self, '_deferred_populate_pending', False):
+            return
+
+        self._deferred_populate_pending = False
+
+        def _populate_in_background():
+            """Prepare data in background thread"""
+            try:
+                # Get filtered stocks and calculate performance in background
+                cached_data = get_stock_data(cache_only=True)
+                if not cached_data:
+                    self.frame.after(0, self._show_refresh_prompt)
+                    return
+
+                stocks = self._get_filtered_stocks()
+                period = getattr(self, 'list_period_var', self.period_var).get()
+
+                # Pre-calculate all performance data in background
+                stock_data = []
+                for stock_info in stocks:
+                    if len(stock_info) >= 5:
+                        symbol, name, sector, stype, is_sp500 = stock_info[:5]
+                    else:
+                        symbol, name = stock_info[0], stock_info[1]
+
+                    mcap = self._market_caps.get(symbol, 0)
+                    cached_change = self._get_cached_performance(symbol, period)
+                    stock_data.append((symbol, name, mcap, cached_change))
+
+                # Schedule UI update on main thread
+                self.frame.after(0, lambda: self._populate_stock_list_from_data(stock_data))
+
+            except Exception as e:
+                self.logger.error(f"Error in deferred population: {e}")
+                self.frame.after(0, self._show_refresh_prompt)
+
+        # Run in background thread
+        import threading
+        thread = threading.Thread(target=_populate_in_background, daemon=True)
+        thread.start()
+
+    def _populate_stock_list_from_data(self, stock_data):
+        """Populate stock list from pre-calculated data (called on main thread)."""
+        for item in self.stock_list.get_children():
+            self.stock_list.delete(item)
+
+        for symbol, name, mcap, cached_change in stock_data:
+            mcap_str = _format_mcap(mcap)
+
+            if cached_change is not None:
+                change_str = f"{cached_change:+.1f}%"
+                tag = 'gain' if cached_change >= 0 else 'loss'
+                self.stock_list.insert('', 'end', iid=symbol,
+                                       values=(symbol, name, mcap_str, change_str), tags=(tag,))
+            else:
+                self.stock_list.insert('', 'end', iid=symbol,
+                                       values=(symbol, name, mcap_str, ''))
+
+        count = len(self.stock_list.get_children())
+        self.count_label.config(text=f"{count:,} securities")
+        self.loading_label.config(text="")
 
     def _show_refresh_prompt(self):
         """Show a prompt to click Refresh when no data is loaded"""
@@ -2978,3 +3065,12 @@ class StockDiscoveryTab:
         # Ensure UI is created (lazy initialization)
         self._ensure_ui_created()
         self._update_last_refresh_label()
+
+        # If not in deferred mode and stock list is empty (or only has prompt),
+        # populate it now - this handles the case where user clicks the tab
+        if not getattr(self, '_defer_population', False):
+            children = self.stock_list.get_children()
+            if not children or (len(children) == 1 and '_prompt' in children):
+                # Check if deferred population is pending/running
+                if not getattr(self, '_deferred_populate_pending', False):
+                    self._populate_from_cache_or_prompt()

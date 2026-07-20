@@ -97,9 +97,9 @@ class FontSizes:
 # Dimension constants (base sizes for 1920x1080)
 class Dimensions:
     """Base dimensions that will be scaled"""
-    SIDEBAR_WIDTH = 180
-    BUTTON_PADDING_X = 15
-    BUTTON_PADDING_Y = 12
+    SIDEBAR_WIDTH = 145
+    BUTTON_PADDING_X = 12
+    BUTTON_PADDING_Y = 10
     FRAME_PADDING = 10
     WIDGET_SPACING = 5
     TREEVIEW_ROW_HEIGHT = 28

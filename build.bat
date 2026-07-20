@@ -12,7 +12,7 @@ echo.
 REM Configuration
 set VENV_DIR=build_venv
 set REQUIREMENTS=requirements-build.txt
-set SPEC_FILE=src\FinanceDashboard.spec
+set SPEC_FILE=FinanceDashboard.spec
 
 REM Check if Python is available
 python --version >nul 2>&1

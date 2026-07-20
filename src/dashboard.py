@@ -5,6 +5,7 @@ Handles the primary application window and sidebar navigation with sectioned tab
 
 import tkinter as tk
 from tkinter import ttk
+import ttkbootstrap as tb
 import matplotlib.pyplot as plt
 import seaborn as sns
 import sys
@@ -209,7 +210,7 @@ class FinanceDashboard:
         """Create the main layout with sidebar and content area"""
         # Get scaled dimensions — sidebar has a floor of 190px so "Finance Dashboard"
         # label is never clipped on small/lower-DPI screens
-        sidebar_width = max(190, get_scaled_dimension(Dimensions.SIDEBAR_WIDTH))
+        sidebar_width = max(140, get_scaled_dimension(Dimensions.SIDEBAR_WIDTH))
         frame_padding = get_scaled_dimension(Dimensions.FRAME_PADDING)
         btn_width = max(14, int(16 * ScalingManager.get_scale_factor()))
 
@@ -223,15 +224,15 @@ class FinanceDashboard:
         self.sidebar.pack_propagate(False)  # Prevent sidebar from shrinking
 
         # Sidebar header
-        header_label = ttk.Label(self.sidebar, text="Finance Dashboard",
+        header_label = ttk.Label(self.sidebar, text="Finance",
                                 font=get_scaled_font("Segoe UI", FontSizes.XLARGE, "bold"),
-                                foreground="#a8dadc", wraplength=sidebar_width - 10,
+                                foreground="#a8dadc",
                                 justify='center')
-        header_label.pack(pady=(frame_padding, frame_padding * 2))
+        header_label.pack(pady=(frame_padding, frame_padding))
 
         # Section buttons
         self.section_buttons = {}
-        self.sections = ["Home", "Savings", "Loans", "Investments", "Profile", "Forecast", "Taxes", "Data"]
+        self.sections = ["Home", "Savings", "Loans", "Investments", "Profile", "Forecast", "Taxes", "Data", "Settings"]
 
         section_icons = {
             "Home": "🏠",
@@ -241,33 +242,34 @@ class FinanceDashboard:
             "Profile": "👤",
             "Forecast": "📈",
             "Taxes": "💰",
-            "Data": "📊"
+            "Data": "📊",
+            "Settings": "⚙️"
         }
 
         for section in self.sections:
             icon = section_icons.get(section, "")
-            btn = ttk.Button(
+            btn = tb.Button(
                 self.sidebar,
-                text=f"{icon}  {section}",
+                text=f"{icon} {section}",
                 command=lambda s=section: self._select_section(s),
-                style="Sidebar.TButton",
+                bootstyle="secondary",
                 width=btn_width
             )
-            btn.pack(fill='x', pady=2)
+            btn.pack(fill='x', pady=5, padx=4)
             self.section_buttons[section] = btn
 
         # Separator before bottom buttons
-        ttk.Separator(self.sidebar, orient='horizontal').pack(fill='x', pady=get_scaled_dimension(20))
+        ttk.Separator(self.sidebar, orient='horizontal').pack(fill='x', pady=get_scaled_dimension(15))
 
         # Tutorial button at bottom
-        tutorial_btn = ttk.Button(
+        tutorial_btn = tb.Button(
             self.sidebar,
-            text="📖  Tutorial",
+            text="📖 Tutorial",
             command=self._show_tutorial,
-            style="Sidebar.TButton",
+            bootstyle="secondary",
             width=btn_width
         )
-        tutorial_btn.pack(fill='x', pady=2)
+        tutorial_btn.pack(fill='x', pady=5, padx=4)
 
         # Right content area
         self.content_area = ttk.Frame(self.main_container)
@@ -373,7 +375,10 @@ class FinanceDashboard:
         yield_to_event_loop()
         self.categories_tab = CategoriesTab(profile_notebook, self.data_manager, self.refresh_in_background)
         yield_to_event_loop()
-        self.settings_tab = SettingsTab(profile_notebook, self.data_manager, self.refresh_in_background, dashboard=self)
+
+        # Settings section tabs (separate from Profile)
+        settings_notebook = self.section_notebooks["Settings"]
+        self.settings_tab = SettingsTab(settings_notebook, self.data_manager, self.refresh_in_background, dashboard=self)
         yield_to_event_loop()
 
         # Process due subscriptions on startup
@@ -438,12 +443,12 @@ class FinanceDashboard:
         # Show selected notebook
         self.section_notebooks[section].pack(fill='both', expand=True)
 
-        # Update button styles
+        # Update button styles - selected button gets primary color, others get secondary
         for name, btn in self.section_buttons.items():
             if name == section:
-                btn.configure(style="SidebarSelected.TButton")
+                btn.configure(bootstyle="info")
             else:
-                btn.configure(style="Sidebar.TButton")
+                btn.configure(bootstyle="secondary")
 
         # Store current section
         self.current_section = section
@@ -813,6 +818,11 @@ class FinanceDashboard:
         # Store cache_only flag for stock tabs to check
         self._cache_only_mode = cache_only
 
+        # Enable deferred mode for stock discovery tab to avoid blocking loading screen
+        # The heavy stock list population will run after loading is complete
+        if self.stock_discovery_tab and hasattr(self.stock_discovery_tab, 'set_deferred_mode'):
+            self.stock_discovery_tab.set_deferred_mode(True)
+
         # Update tab titles with user's name
         self._update_tab_titles_with_name()
 
@@ -841,8 +851,13 @@ class FinanceDashboard:
         def refresh_next(index):
             """Refresh the next tab in the list, then schedule the next one."""
             if index >= len(tabs_to_refresh):
-                # All done
+                # All done - disable deferred mode and run deferred work
                 self._cache_only_mode = False
+                if self.stock_discovery_tab and hasattr(self.stock_discovery_tab, 'set_deferred_mode'):
+                    self.stock_discovery_tab.set_deferred_mode(False)
+                    # Run deferred population in background after loading screen closes
+                    if hasattr(self.stock_discovery_tab, 'run_deferred_population'):
+                        self.root.after(100, self.stock_discovery_tab.run_deferred_population)
                 if on_complete:
                     on_complete()
                 return

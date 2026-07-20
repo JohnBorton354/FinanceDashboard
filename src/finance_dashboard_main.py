@@ -56,8 +56,6 @@ def get_resource_path(relative_path):
 
 import threading
 import queue
-
-
 class AppLauncher:
     """Manages the application startup with loading screen.
 

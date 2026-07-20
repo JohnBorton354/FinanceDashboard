@@ -42,32 +42,71 @@ hidden_imports = [
     'dateutil',
     'openpyxl',
     'xlsxwriter',
+    'yfinance',
+    'requests',
     # Statistical analysis
     'statsmodels',
     'statsmodels.nonparametric',
     'statsmodels.nonparametric.smoothers_lowess',
     'patsy',  # Required by statsmodels
-    # Project modules
+    # Core project modules
     'dashboard',
     'data_manager',
-    'input_tab',
-    'import_tab',
-    'home_tab',
-    'analysis_tab',
-    'timeline_tab',
-    'visualization_tab',
-    'asset_tab',
-    'budget_tab',
-    'forecast_tab',
-    'profile_tab',
-    'spending_tab',
-    'categories_tab',
-    'taxes_tab',
+    'loading_screen',
+    'stock_cache',
+    'crypto_cache',
+    'scaling',
+    'init_file',
     'tutorial',
     'constants',
     'utils',
     'Logger',
+    # Tabs package
+    'tabs',
+    'tabs.home',
+    'tabs.home.home_tab',
+    'tabs.home.budget_tab',
+    'tabs.home.spending_tab',
+    'tabs.savings',
+    'tabs.savings.savings_tab',
+    'tabs.loans',
+    'tabs.loans.loans_tab',
+    'tabs.investments',
+    'tabs.investments.stock_summary_tab',
+    'tabs.investments.stock_discovery_tab',
+    'tabs.investments.stock_holdings_tab',
+    'tabs.investments.stock_management_tab',
+    'tabs.investments.crypto_discovery_tab',
+    'tabs.investments.portfolio_data_tab',
+    'tabs.profile',
+    'tabs.profile.profile_tab',
+    'tabs.profile.categories_tab',
+    'tabs.profile.settings_tab',
+    'tabs.forecast',
+    'tabs.forecast.forecast_tab',
+    'tabs.taxes',
+    'tabs.taxes.taxes_tab',
+    'tabs.data',
+    'tabs.data.input_tab',
+    'tabs.data.import_tab',
 ]
+
+# Collect all .py files from src directory (excluding __pycache__)
+import glob
+src_py_files = []
+for py_file in glob.glob(os.path.join(SRC_PATH, '*.py')):
+    src_py_files.append((py_file, '.'))
+
+# Collect tabs package
+tabs_files = []
+for root, dirs, files in os.walk(os.path.join(SRC_PATH, 'tabs')):
+    # Skip __pycache__ directories
+    dirs[:] = [d for d in dirs if d != '__pycache__']
+    for f in files:
+        if f.endswith('.py'):
+            full_path = os.path.join(root, f)
+            rel_path = os.path.relpath(root, SRC_PATH)
+            tabs_files.append((full_path, rel_path))
 
 a = Analysis(
     ['src\\finance_dashboard_main.py'],
@@ -76,7 +115,7 @@ a = Analysis(
     datas=[
         ('dashImage.ico', '.'),
         ('src\\dashImage.ico', '.'),
-    ] + ttkbootstrap_datas,
+    ] + ttkbootstrap_datas + src_py_files + tabs_files,
     hiddenimports=hidden_imports,
     hookspath=[],
     hooksconfig={},

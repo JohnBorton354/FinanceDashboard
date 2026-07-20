@@ -891,6 +891,8 @@ class HomeTab:
     def _update_period_status(self, df, period, period_type, monthly_budget_dict,
                               yearly_budget_dict, label, status_label, progress, details_label, label_text):
         """Update status labels for a specific period"""
+        from datetime import datetime
+
         # Annual-only categories (typically paid yearly)
         ANNUAL_ONLY_CATEGORIES = {'Insurance', 'Property Tax', 'HOA', 'Subscriptions'}
 
@@ -932,28 +934,77 @@ class HomeTab:
             df_expenses = df_filtered[df_filtered['type'] == 'Expense']
             total_spent = df_expenses['amount'].sum()
 
-        # Calculate percentage
-        percentage = (total_spent / total_budget) * 100 if total_budget > 0 else 0
+        if period_type == 'yearly':
+            # Prorated annual budget based on months elapsed
+            now = datetime.now()
+            months_elapsed = now.month
+            prorated_budget = total_budget * (months_elapsed / 12)
 
-        # Update progress bar (cap at 100 for display)
-        progress['value'] = min(percentage, 100)
+            # Calculate percentage against prorated budget
+            percentage = (total_spent / prorated_budget) * 100 if prorated_budget > 0 else 0
 
-        # Determine status and color
-        if percentage > 100:
-            status_text = "Over Budget"
-            color = "#ff4444"
-        elif percentage > 80:
-            status_text = "Warning"
-            color = "#ffaa00"
-        else:
-            status_text = "On Track"
-            color = "#44ff44"
+            # Update progress bar (cap at 100 for display)
+            progress['value'] = min(percentage, 100)
 
-        status_label.config(text=status_text, foreground=color)
-        details_label.config(
-            text=f"${total_spent:,.0f} / ${total_budget:,.0f} ({percentage:.0f}%)",
-            foreground="white"
-        )
+            # Calculate over/under amount against prorated
+            difference = total_spent - prorated_budget
+
+            # Determine status and color based on prorated comparison
+            if percentage > 100:
+                status_text = "Over Pace"
+                color = "#ff4444"
+            elif percentage > 85:
+                status_text = "Warning"
+                color = "#ffaa00"
+            else:
+                status_text = "On Track"
+                color = "#44ff44"
+
+            status_label.config(text=status_text, foreground=color)
+
+            # Show prorated info: spent vs prorated / total budget, and how much over/under
+            if difference > 0:
+                diff_text = f"+${difference:,.0f}"
+            else:
+                diff_text = f"-${abs(difference):,.0f}"
+
+            details_label.config(
+                text=f"${total_spent:,.0f} / ${prorated_budget:,.0f} of ${total_budget:,.0f} ({months_elapsed}/12 mo) [{diff_text}]",
+                foreground="white"
+            )
+        else:  # monthly
+            # Calculate percentage against full monthly budget
+            percentage = (total_spent / total_budget) * 100 if total_budget > 0 else 0
+
+            # Update progress bar (cap at 100 for display)
+            progress['value'] = min(percentage, 100)
+
+            # Calculate over/under amount
+            difference = total_spent - total_budget
+
+            # Determine status and color
+            if percentage > 100:
+                status_text = "Over Budget"
+                color = "#ff4444"
+            elif percentage > 80:
+                status_text = "Warning"
+                color = "#ffaa00"
+            else:
+                status_text = "On Track"
+                color = "#44ff44"
+
+            status_label.config(text=status_text, foreground=color)
+
+            # Show spent/budget and how much over/under
+            if difference > 0:
+                diff_text = f"+${difference:,.0f}"
+            else:
+                diff_text = f"-${abs(difference):,.0f}"
+
+            details_label.config(
+                text=f"${total_spent:,.0f} / ${total_budget:,.0f} ({percentage:.0f}%) [{diff_text}]",
+                foreground="white"
+            )
 
     def _get_date_entry_value(self, date_entry):
         """Safely get value from a DateEntry widget"""
