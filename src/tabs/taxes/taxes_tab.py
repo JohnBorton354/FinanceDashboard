@@ -464,6 +464,9 @@ class TaxesTab:
         # Create layout
         self._create_layout()
 
+        # Load profile defaults for filing status, state, dependents
+        self._load_profile_defaults()
+
         # Load saved data
         self._load_tax_data()
 
@@ -827,12 +830,11 @@ class TaxesTab:
             messagebox.showinfo("No Data", f"No saved data found for {year}.")
 
     def _clear_form(self):
-        """Clear the input form"""
+        """Clear the input form and load profile defaults"""
         self.salary_var.set("0")
         self.bonus_var.set("0")
         self.other_income_var.set("0")
         self.city_var.set("")
-        self.dependents_var.set("0")
         self.retirement_contrib_var.set("0")
         self.hsa_contrib_var.set("0")
         self.ira_contrib_var.set("0")
@@ -844,7 +846,40 @@ class TaxesTab:
         self.medical_var.set("0")
         self.other_itemized_var.set("0")
         self.other_credits_var.set("0")
+
+        # Load defaults from profile
+        try:
+            profile = self.data_manager.get_user_profile()
+            if profile:
+                self.filing_status_var.set(profile.get('filing_status', 'Single'))
+                self.state_var.set(profile.get('state', ''))
+                self.dependents_var.set(profile.get('num_dependents', '0'))
+            else:
+                self.filing_status_var.set("Single")
+                self.dependents_var.set("0")
+        except Exception:
+            self.filing_status_var.set("Single")
+            self.dependents_var.set("0")
+
         self._toggle_deduction_fields()
+
+    def _load_profile_defaults(self):
+        """Load default values from user profile for filing status, state, dependents"""
+        try:
+            profile = self.data_manager.get_user_profile()
+            if profile:
+                filing = profile.get('filing_status', '')
+                if filing:
+                    self.filing_status_var.set(filing)
+                state = profile.get('state', '')
+                if state:
+                    self.state_var.set(state)
+                    self._on_state_changed(None)  # Update city dropdown
+                dependents = profile.get('num_dependents', '0')
+                self.dependents_var.set(dependents)
+                self._toggle_deduction_fields()
+        except Exception as e:
+            self.logger.error(f"Error loading profile defaults: {e}")
 
     def _get_float(self, var: tk.StringVar, default: float = 0) -> float:
         """Safely get float from StringVar"""

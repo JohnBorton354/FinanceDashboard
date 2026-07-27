@@ -454,6 +454,13 @@ class HomeTab:
     def _create_layout(self):
         self.logger.debug("Entered")
 
+        # Top bar with Show Tutorial button
+        if self.tutorial_callback:
+            top_bar = ttk.Frame(self.frame)
+            top_bar.pack(fill="x", padx=10, pady=(5, 0))
+            ttk.Button(top_bar, text="Show Tutorial",
+                      command=self.tutorial_callback).pack(side="right")
+
         # Charts + KPIs frame
         main_frame = ttk.Frame(self.frame)
         main_frame.pack(fill="both", expand=True, padx=10, pady=5)
@@ -631,13 +638,50 @@ class HomeTab:
                                           wraplength=get_scaled_dimension(380), justify="left")
         self.month_risk_label.pack(fill="x", anchor="w")
 
-        # Bottom bar with Show Tutorial button (right-aligned)
-        bottom_bar = ttk.Frame(main_frame)
-        bottom_bar.pack(fill="x", pady=(10, 0))
+        # Emergency Fund section
+        emergency_frame = ttk.LabelFrame(main_frame, text="Emergency Fund", padding=10)
+        emergency_frame.pack(fill="x", pady=(10, 0))
 
-        if self.tutorial_callback:
-            ttk.Button(bottom_bar, text="Show Tutorial",
-                      command=self.tutorial_callback).pack(side="right")
+        emergency_content = ttk.Frame(emergency_frame)
+        emergency_content.pack(fill="x")
+
+        # Left side: progress info
+        left_emergency = ttk.Frame(emergency_content)
+        left_emergency.pack(side="left", expand=True, fill="x")
+
+        self.emergency_fund_label = ttk.Label(
+            left_emergency,
+            text="Not configured",
+            font=get_scaled_font("Arial", FontSizes.MEDIUM)
+        )
+        self.emergency_fund_label.pack(anchor="w")
+
+        self.emergency_fund_progress = ttk.Progressbar(
+            left_emergency,
+            length=get_scaled_dimension(250),
+            mode='determinate'
+        )
+        self.emergency_fund_progress.pack(anchor="w", pady=(5, 0))
+
+        # Right side: months covered
+        right_emergency = ttk.Frame(emergency_content)
+        right_emergency.pack(side="right", padx=20)
+
+        self.emergency_months_label = ttk.Label(
+            right_emergency,
+            text="",
+            font=get_scaled_font("Arial", FontSizes.LARGE, "bold")
+        )
+        self.emergency_months_label.pack()
+
+        self.emergency_status_label = ttk.Label(
+            right_emergency,
+            text="",
+            font=get_scaled_font("Arial", FontSizes.SMALL),
+            foreground="gray"
+        )
+        self.emergency_status_label.pack()
+
 
     # ---------------- DASHBOARD UPDATE ---------------- #
     def update_dashboard(self):
@@ -774,6 +818,84 @@ class HomeTab:
 
         # --- Budget Status ---
         self._update_budget_status()
+
+        # --- Emergency Fund ---
+        self._update_emergency_fund_status()
+
+    def _update_emergency_fund_status(self):
+        """Update the emergency fund section based on profile settings"""
+        try:
+            # Get profile settings
+            profile = self.transaction_manager.get_user_profile()
+            if not profile:
+                self.emergency_fund_label.config(text="Set up in Profile tab")
+                self.emergency_fund_progress['value'] = 0
+                self.emergency_months_label.config(text="")
+                self.emergency_status_label.config(text="")
+                return
+
+            target_months_str = profile.get('emergency_fund_months', '6')
+            account_name = profile.get('emergency_fund_account', '(Not tracked)')
+
+            try:
+                target_months = int(target_months_str)
+            except ValueError:
+                target_months = 6
+
+            # Get average monthly expenses
+            avg_expenses = self.transaction_manager.get_average_monthly_expenses(months=6)
+            if avg_expenses <= 0:
+                self.emergency_fund_label.config(text="No expense data available")
+                self.emergency_fund_progress['value'] = 0
+                self.emergency_months_label.config(text="")
+                self.emergency_status_label.config(text="")
+                return
+
+            # Calculate target
+            target_amount = avg_expenses * target_months
+
+            # Get current balance if account is linked
+            current_balance = 0
+            if account_name and account_name != "(Not tracked)":
+                savings_df = self.transaction_manager.get_savings_accounts_df()
+                if not savings_df.empty:
+                    account_row = savings_df[savings_df['name'] == account_name]
+                    if not account_row.empty:
+                        account_id = account_row.iloc[0]['id']
+                        current_balance = self.transaction_manager.get_savings_effective_balance(account_id)
+
+            # Calculate progress
+            progress_pct = (current_balance / target_amount) * 100 if target_amount > 0 else 0
+            months_covered = current_balance / avg_expenses if avg_expenses > 0 else 0
+
+            # Update UI
+            self.emergency_fund_progress['value'] = min(progress_pct, 100)
+
+            if account_name and account_name != "(Not tracked)":
+                self.emergency_fund_label.config(
+                    text=f"${current_balance:,.0f} / ${target_amount:,.0f} ({progress_pct:.0f}%)"
+                )
+            else:
+                self.emergency_fund_label.config(
+                    text=f"Target: ${target_amount:,.0f} ({target_months} mo × ${avg_expenses:,.0f}/mo)"
+                )
+
+            # Months covered display
+            self.emergency_months_label.config(text=f"{months_covered:.1f} months")
+
+            # Status text and color
+            if months_covered >= target_months:
+                self.emergency_status_label.config(text="Goal reached!", foreground="#44ff44")
+            elif months_covered >= target_months * 0.75:
+                self.emergency_status_label.config(text="Almost there", foreground="#ffaa00")
+            elif months_covered >= target_months * 0.5:
+                self.emergency_status_label.config(text="Making progress", foreground="#4a90e2")
+            else:
+                self.emergency_status_label.config(text="Keep saving", foreground="gray")
+
+        except Exception as e:
+            self.logger.error(f"Error updating emergency fund status: {e}")
+            self.emergency_fund_label.config(text="Error loading data")
 
     def _update_budget_status(self):
         """Update the budget status section with current year and month status"""
@@ -1106,6 +1228,9 @@ class HomeTab:
 
         # Update budget status
         self._update_budget_status()
+
+        # Update emergency fund status
+        self._update_emergency_fund_status()
 
     def _clear_charts(self):
         self.logger.debug("Entered")

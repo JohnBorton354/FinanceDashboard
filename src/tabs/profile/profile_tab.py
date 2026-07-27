@@ -41,6 +41,20 @@ class ProfileTab:
         self.monthly_withdrawal_var = tk.StringVar(value="4000")
         self.annual_withdrawal_var = tk.StringVar(value="48000")
 
+        # Emergency fund variables
+        self.emergency_fund_months_var = tk.StringVar(value="6")
+        self.emergency_fund_account_var = tk.StringVar(value="")
+        self.avg_monthly_expenses_var = tk.StringVar(value="--")
+        self.emergency_fund_target_var = tk.StringVar(value="--")
+        self.emergency_fund_current_var = tk.StringVar(value="--")
+        self.emergency_fund_progress_var = tk.StringVar(value="--")
+
+        # Tax information variables
+        self.filing_status_var = tk.StringVar(value="Single")
+        self.num_dependents_var = tk.StringVar(value="0")
+        self.standard_deduction_var = tk.StringVar(value="--")
+        self.child_tax_credit_var = tk.StringVar(value="--")
+
         # US States list
         self.us_states = [
             "", "Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado",
@@ -94,8 +108,10 @@ class ProfileTab:
             canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
         canvas.bind("<Enter>", lambda e: canvas.bind_all("<MouseWheel>", _on_mousewheel))
 
-        # Create sections: Personal Info, Retirement Goals, Action Buttons
+        # Create sections: Personal Info, Emergency Fund, Tax Info, Retirement Goals, Action Buttons
         self._create_user_info_section()
+        self._create_emergency_fund_section()
+        self._create_tax_info_section()
         self._create_retirement_section()
         self._create_action_buttons()
 
@@ -149,6 +165,248 @@ class ProfileTab:
         ttk.Label(row, text="City:", width=12).pack(side="left")
         ttk.Entry(row, textvariable=self.city_var, width=25).pack(side="left", padx=5, fill="x", expand=True)
         ttk.Label(row, text="(for cost of living)", foreground="gray", font=("TkDefaultFont", 8)).pack(side="left")
+
+    def _create_emergency_fund_section(self):
+        """Create the emergency fund goals section"""
+        frame = ttk.LabelFrame(self.left_scrollable, text="Emergency Fund", padding=15)
+        frame.pack(fill="x", padx=5, pady=5)
+
+        # Target months
+        row = ttk.Frame(frame)
+        row.pack(fill="x", pady=5)
+        ttk.Label(row, text="Target:", width=18).pack(side="left")
+        months_spin = ttk.Spinbox(
+            row,
+            textvariable=self.emergency_fund_months_var,
+            from_=1, to=24,
+            width=5,
+            command=self._calculate_emergency_fund
+        )
+        months_spin.pack(side="left", padx=5)
+        ttk.Label(row, text="months of expenses").pack(side="left")
+
+        # Bind to recalculate on manual entry
+        self.emergency_fund_months_var.trace_add("write", lambda *args: self._calculate_emergency_fund())
+
+        # Link to savings account (optional)
+        row = ttk.Frame(frame)
+        row.pack(fill="x", pady=5)
+        ttk.Label(row, text="Track with:", width=18).pack(side="left")
+        self.account_combo = ttk.Combobox(
+            row,
+            textvariable=self.emergency_fund_account_var,
+            state="readonly",
+            width=25
+        )
+        self.account_combo.pack(side="left", padx=5)
+        ttk.Button(row, text="↻", width=3, command=self._refresh_account_list).pack(side="left")
+
+        # Separator
+        ttk.Separator(frame, orient="horizontal").pack(fill="x", pady=10)
+
+        # Calculated values section
+        calc_frame = ttk.Frame(frame)
+        calc_frame.pack(fill="x")
+
+        # Avg monthly expenses
+        row = ttk.Frame(calc_frame)
+        row.pack(fill="x", pady=3)
+        ttk.Label(row, text="Avg Monthly Expenses:", width=22).pack(side="left")
+        ttk.Label(row, textvariable=self.avg_monthly_expenses_var,
+                 font=("TkDefaultFont", 10, "bold")).pack(side="left")
+        ttk.Label(row, text="(last 6 months)", foreground="gray",
+                 font=("TkDefaultFont", 8)).pack(side="left", padx=5)
+
+        # Target amount
+        row = ttk.Frame(calc_frame)
+        row.pack(fill="x", pady=3)
+        ttk.Label(row, text="Target Amount:", width=22).pack(side="left")
+        ttk.Label(row, textvariable=self.emergency_fund_target_var,
+                 font=("TkDefaultFont", 10, "bold"), foreground="#4a90e2").pack(side="left")
+
+        # Current balance (if account linked)
+        row = ttk.Frame(calc_frame)
+        row.pack(fill="x", pady=3)
+        ttk.Label(row, text="Current Balance:", width=22).pack(side="left")
+        ttk.Label(row, textvariable=self.emergency_fund_current_var,
+                 font=("TkDefaultFont", 10, "bold")).pack(side="left")
+
+        # Progress
+        row = ttk.Frame(calc_frame)
+        row.pack(fill="x", pady=3)
+        ttk.Label(row, text="Progress:", width=22).pack(side="left")
+        self.emergency_progress_bar = ttk.Progressbar(row, length=150, mode='determinate')
+        self.emergency_progress_bar.pack(side="left", padx=(0, 10))
+        ttk.Label(row, textvariable=self.emergency_fund_progress_var,
+                 font=("TkDefaultFont", 10, "bold")).pack(side="left")
+
+        # Bind account selection to recalculate
+        self.account_combo.bind("<<ComboboxSelected>>", lambda e: self._calculate_emergency_fund())
+
+        # Initial population
+        self._refresh_account_list()
+
+    def _create_tax_info_section(self):
+        """Create the tax information section"""
+        frame = ttk.LabelFrame(self.left_scrollable, text="Tax Information", padding=15)
+        frame.pack(fill="x", padx=5, pady=5)
+
+        # Filing Status
+        row = ttk.Frame(frame)
+        row.pack(fill="x", pady=5)
+        ttk.Label(row, text="Filing Status:", width=18).pack(side="left")
+        filing_combo = ttk.Combobox(
+            row,
+            textvariable=self.filing_status_var,
+            values=["Single", "Married Filing Jointly", "Married Filing Separately", "Head of Household"],
+            state="readonly",
+            width=25
+        )
+        filing_combo.pack(side="left", padx=5)
+
+        # Bind to recalculate
+        filing_combo.bind("<<ComboboxSelected>>", lambda e: self._calculate_tax_info())
+
+        # Number of Dependents
+        row = ttk.Frame(frame)
+        row.pack(fill="x", pady=5)
+        ttk.Label(row, text="Dependents:", width=18).pack(side="left")
+        dependents_spin = ttk.Spinbox(
+            row,
+            textvariable=self.num_dependents_var,
+            from_=0, to=10,
+            width=5,
+            command=self._calculate_tax_info
+        )
+        dependents_spin.pack(side="left", padx=5)
+        ttk.Label(row, text="(children under 17 for tax credit)", foreground="gray",
+                 font=("TkDefaultFont", 8)).pack(side="left")
+
+        # Bind to recalculate on manual entry
+        self.num_dependents_var.trace_add("write", lambda *args: self._calculate_tax_info())
+
+        # Separator
+        ttk.Separator(frame, orient="horizontal").pack(fill="x", pady=10)
+
+        # Calculated values
+        calc_frame = ttk.Frame(frame)
+        calc_frame.pack(fill="x")
+
+        # Standard Deduction (2024)
+        row = ttk.Frame(calc_frame)
+        row.pack(fill="x", pady=3)
+        ttk.Label(row, text="Standard Deduction (2024):", width=24).pack(side="left")
+        ttk.Label(row, textvariable=self.standard_deduction_var,
+                 font=("TkDefaultFont", 10, "bold"), foreground="#4a90e2").pack(side="left")
+
+        # Child Tax Credit
+        row = ttk.Frame(calc_frame)
+        row.pack(fill="x", pady=3)
+        ttk.Label(row, text="Child Tax Credit:", width=24).pack(side="left")
+        ttk.Label(row, textvariable=self.child_tax_credit_var,
+                 font=("TkDefaultFont", 10, "bold"), foreground="#6bcf7f").pack(side="left")
+        ttk.Label(row, text="($2,000 per qualifying child)", foreground="gray",
+                 font=("TkDefaultFont", 8)).pack(side="left", padx=5)
+
+        # Note about taxes tab
+        note_frame = ttk.Frame(frame)
+        note_frame.pack(fill="x", pady=(10, 0))
+        ttk.Label(note_frame,
+                 text="These defaults are used when adding new years in the Taxes tab.",
+                 foreground="gray", font=("TkDefaultFont", 8)).pack(anchor="w")
+
+    def _calculate_tax_info(self):
+        """Calculate standard deduction and credits based on filing status and dependents"""
+        try:
+            filing_status = self.filing_status_var.get()
+
+            # 2024 standard deductions
+            standard_deductions = {
+                "Single": 14600,
+                "Married Filing Jointly": 29200,
+                "Married Filing Separately": 14600,
+                "Head of Household": 21900
+            }
+
+            std_deduction = standard_deductions.get(filing_status, 14600)
+            self.standard_deduction_var.set(f"${std_deduction:,}")
+
+            # Child tax credit
+            try:
+                num_dependents = int(self.num_dependents_var.get())
+            except ValueError:
+                num_dependents = 0
+
+            child_credit = num_dependents * 2000
+            if child_credit > 0:
+                self.child_tax_credit_var.set(f"${child_credit:,}")
+            else:
+                self.child_tax_credit_var.set("$0")
+
+        except Exception as e:
+            self.logger.error(f"Error calculating tax info: {e}")
+
+    def _refresh_account_list(self):
+        """Refresh the list of savings accounts for the dropdown"""
+        try:
+            accounts = ["(Not tracked)"]
+            savings_df = self.data_manager.get_savings_accounts_df()
+            if not savings_df.empty:
+                for _, row in savings_df.iterrows():
+                    accounts.append(row['name'])
+            self.account_combo['values'] = accounts
+
+            # Set current selection if not set
+            if not self.emergency_fund_account_var.get():
+                self.emergency_fund_account_var.set("(Not tracked)")
+        except Exception as e:
+            self.logger.error(f"Error refreshing account list: {e}")
+
+    def _calculate_emergency_fund(self):
+        """Calculate emergency fund target and progress"""
+        try:
+            # Get average monthly expenses
+            avg_expenses = self.data_manager.get_average_monthly_expenses(months=6)
+            self.avg_monthly_expenses_var.set(f"${avg_expenses:,.0f}")
+
+            # Get target months
+            try:
+                target_months = int(self.emergency_fund_months_var.get())
+            except ValueError:
+                target_months = 6
+
+            # Calculate target amount
+            target_amount = avg_expenses * target_months
+            self.emergency_fund_target_var.set(f"${target_amount:,.0f}")
+
+            # Get current balance if account is linked
+            account_name = self.emergency_fund_account_var.get()
+            current_balance = 0
+
+            if account_name and account_name != "(Not tracked)":
+                savings_df = self.data_manager.get_savings_accounts_df()
+                if not savings_df.empty:
+                    account_row = savings_df[savings_df['name'] == account_name]
+                    if not account_row.empty:
+                        account_id = account_row.iloc[0]['id']
+                        current_balance = self.data_manager.get_savings_effective_balance(account_id)
+
+            self.emergency_fund_current_var.set(f"${current_balance:,.0f}")
+
+            # Calculate progress
+            if target_amount > 0:
+                progress_pct = (current_balance / target_amount) * 100
+                months_covered = current_balance / avg_expenses if avg_expenses > 0 else 0
+                self.emergency_progress_bar['value'] = min(progress_pct, 100)
+                self.emergency_fund_progress_var.set(f"{progress_pct:.0f}% ({months_covered:.1f} mo)")
+            else:
+                self.emergency_progress_bar['value'] = 0
+                self.emergency_fund_progress_var.set("--")
+
+        except Exception as e:
+            self.logger.error(f"Error calculating emergency fund: {e}")
+            self.avg_monthly_expenses_var.set("--")
+            self.emergency_fund_target_var.set("--")
 
     def _create_retirement_section(self):
         """Create the retirement goals section"""
@@ -349,7 +607,11 @@ class ProfileTab:
                 'state': self.state_var.get(),
                 'city': self.city_var.get(),
                 'retirement_age': self.retirement_age_var.get(),
-                'monthly_withdrawal': self.monthly_withdrawal_var.get()
+                'monthly_withdrawal': self.monthly_withdrawal_var.get(),
+                'emergency_fund_months': self.emergency_fund_months_var.get(),
+                'emergency_fund_account': self.emergency_fund_account_var.get(),
+                'filing_status': self.filing_status_var.get(),
+                'num_dependents': self.num_dependents_var.get()
             }
 
             self.data_manager.save_user_profile(profile_data)
@@ -374,10 +636,16 @@ class ProfileTab:
                 self.city_var.set(profile.get('city', ''))
                 self.retirement_age_var.set(profile.get('retirement_age', '65'))
                 self.monthly_withdrawal_var.set(profile.get('monthly_withdrawal', '4000'))
+                self.emergency_fund_months_var.set(profile.get('emergency_fund_months', '6'))
+                self.emergency_fund_account_var.set(profile.get('emergency_fund_account', '(Not tracked)'))
+                self.filing_status_var.set(profile.get('filing_status', 'Single'))
+                self.num_dependents_var.set(profile.get('num_dependents', '0'))
 
             # Trigger calculations
             self._calculate_age()
             self._calculate_annual_withdrawal()
+            self._calculate_emergency_fund()
+            self._calculate_tax_info()
 
         except Exception as e:
             self.logger.error(f"Error loading profile: {e}")

@@ -138,23 +138,25 @@ class SubscriptionsTab:
         list_frame.pack(fill="both", expand=True, pady=(0, 10))
 
         # Treeview with columns
-        columns = ('description', 'amount', 'frequency', 'category', 'next_due', 'status')
+        columns = ('description', 'amount', 'annual_cost', 'frequency', 'category', 'next_due', 'status')
         self.subscriptions_tree = ttk.Treeview(list_frame, columns=columns, show='headings', height=12)
 
         # Configure columns
         self.subscriptions_tree.heading('description', text='Description')
         self.subscriptions_tree.heading('amount', text='Amount')
+        self.subscriptions_tree.heading('annual_cost', text='Annual Cost')
         self.subscriptions_tree.heading('frequency', text='Frequency')
         self.subscriptions_tree.heading('category', text='Category')
         self.subscriptions_tree.heading('next_due', text='Next Due')
         self.subscriptions_tree.heading('status', text='Status')
 
-        self.subscriptions_tree.column('description', width=200)
+        self.subscriptions_tree.column('description', width=180)
         self.subscriptions_tree.column('amount', width=80, anchor='e')
-        self.subscriptions_tree.column('frequency', width=100, anchor='center')
-        self.subscriptions_tree.column('category', width=120)
-        self.subscriptions_tree.column('next_due', width=100, anchor='center')
-        self.subscriptions_tree.column('status', width=80, anchor='center')
+        self.subscriptions_tree.column('annual_cost', width=90, anchor='e')
+        self.subscriptions_tree.column('frequency', width=90, anchor='center')
+        self.subscriptions_tree.column('category', width=100)
+        self.subscriptions_tree.column('next_due', width=90, anchor='center')
+        self.subscriptions_tree.column('status', width=70, anchor='center')
 
         # Scrollbar
         scrollbar = ttk.Scrollbar(list_frame, orient="vertical", command=self.subscriptions_tree.yview)
@@ -299,6 +301,20 @@ class SubscriptionsTab:
             # Format display values
             amount_str = f"${sub['amount']:.2f}"
 
+            # Calculate annual cost based on frequency
+            frequency_multipliers = {
+                'weekly': 52,
+                'biweekly': 26,
+                'monthly': 12,
+                'bimonthly': 6,
+                'quarterly': 4,
+                'semiannual': 2,
+                'annual': 1
+            }
+            multiplier = frequency_multipliers.get(sub['frequency'], 12)
+            annual_cost = sub['amount'] * multiplier
+            annual_cost_str = f"${annual_cost:,.2f}"
+
             # Get frequency display name
             freq_display = sub['frequency'].title()
             for display, value in SUBSCRIPTION_FREQUENCIES:
@@ -328,6 +344,7 @@ class SubscriptionsTab:
                 values=(
                     sub['description'],
                     amount_str,
+                    annual_cost_str,
                     freq_display,
                     sub['category'],
                     next_due_str,

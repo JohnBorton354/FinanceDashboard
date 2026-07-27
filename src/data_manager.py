@@ -372,8 +372,9 @@ class DataManager:
                     INSERT INTO transactions (date, amount, transaction_type_id, notes)
                     VALUES (?, ?, ?, ?)
                 ''', (date, amount, transaction_type_id, notes))
+                new_id = cursor.lastrowid
 
-            return True
+            return new_id  # Returns ID on success (truthy), compatible with bool checks
             
         except Exception as e:
             self.logger.error(f"Error adding transaction: {e}")
@@ -3047,6 +3048,44 @@ class DataManager:
     # ============================================================
     # COMPREHENSIVE FINANCIAL SUMMARY
     # ============================================================
+
+    def get_average_monthly_expenses(self, months: int = 6) -> float:
+        """Calculate average monthly expenses over the last N months"""
+        self.logger.debug("Entered")
+        try:
+            df = self.get_transactions_df()
+            if df.empty:
+                return 0.0
+
+            # Filter to expenses only
+            expenses = df[df['type'] == 'Expense'].copy()
+            if expenses.empty:
+                return 0.0
+
+            # Get the date range for the last N months
+            from datetime import datetime
+            from dateutil.relativedelta import relativedelta
+
+            end_date = datetime.now()
+            start_date = end_date - relativedelta(months=months)
+
+            # Filter to date range
+            expenses = expenses[expenses['date'] >= pd.Timestamp(start_date)]
+            if expenses.empty:
+                return 0.0
+
+            # Calculate total and divide by months (or actual months if less data)
+            total_expenses = expenses['amount'].sum()
+            actual_months = len(expenses['date'].dt.to_period('M').unique())
+
+            if actual_months == 0:
+                return 0.0
+
+            return total_expenses / actual_months
+
+        except Exception as e:
+            self.logger.error(f"Error calculating average monthly expenses: {e}")
+            return 0.0
 
     def get_net_worth(self) -> Dict:
         self.logger.debug("Entered")

@@ -150,6 +150,7 @@ class ImportTab:
         self.preview_tree.tag_configure('identified', background="#03310e")
         self.preview_tree.tag_configure('unidentified', background="#530b0b")
         self.preview_tree.tag_configure('edited', background="#1a3a52")
+        self.preview_tree.tag_configure('duplicate', background="#4a3a00", foreground="#ffcc00")
         
         # Bind double-click event
         self.preview_tree.bind('<Double-1>', self._on_double_click)
@@ -297,22 +298,41 @@ class ImportTab:
             if other_col != col:
                 self.preview_tree.heading(other_col, text=other_col.title())
     
+    def _check_duplicate(self, date, amount, description, existing_df):
+        """Check if a transaction is a duplicate (same date, amount, description)"""
+        if existing_df is None or existing_df.empty:
+            return False
+        try:
+            amt = float(amount)
+            matches = existing_df[
+                (existing_df['date'].astype(str) == str(date)) &
+                (abs(existing_df['amount'] - amt) < 0.01) &
+                (existing_df['description'].astype(str).str.strip().str.lower() == str(description).strip().lower())
+            ]
+            return not matches.empty
+        except:
+            return False
+
     def _refresh_preview_display(self):
         self.logger.debug("Entered")
         """Refresh the preview tree display based on current filter"""
         # Clear tree
         for item in self.preview_tree.get_children():
             self.preview_tree.delete(item)
-        
+
         # Determine which rows to display
         if self.show_needs_review_only.get():
             rows_to_display = [row for row in self.csv_preview_data if row['needs_review']]
         else:
             rows_to_display = self.csv_preview_data[:1000]  # Show first 1000 rows
-        
+
         # Display rows
         for row in rows_to_display:
-            self.preview_tree.insert('', 'end', 
+            # Use duplicate tag if marked, otherwise use original tag
+            tag = 'duplicate' if row.get('is_duplicate') else row['tag']
+            status = "DUPLICATE" if row.get('is_duplicate') else row['status']
+
+            self.preview_tree.insert('', 'end',
                 values=(
                     row['date'],
                     row['type'],
@@ -320,9 +340,9 @@ class ImportTab:
                     row['subcategory'],
                     row['amount'],
                     row['description'],
-                    row['status']
+                    status
                 ),
-                tags=(row['tag'],)
+                tags=(tag,)
             )
     
     def create_control_buttons(self):
@@ -513,8 +533,11 @@ class ImportTab:
         needs_review = sum(1 for row in self.csv_preview_data if row['needs_review'])
         id = sum(1 for row in self.csv_preview_data if row['status'] == 'Identified')
         edited = sum(1 for row in self.csv_preview_data if row['status'] == 'Edited')
-        
+        duplicates = sum(1 for row in self.csv_preview_data if row.get('is_duplicate'))
+
         status_msg = f"Total: {total} | Identified: {id} | Edited: {edited} | Review: {needs_review}"
+        if duplicates > 0:
+            status_msg += f" | Duplicates: {duplicates}"
         self.import_status_var.set(status_msg)
         
         # Update unidentified rows list
@@ -1321,7 +1344,11 @@ class ImportTab:
             invalid_rows = []
             identified_count = 0
             unidentified_count = 0
-            
+            duplicate_count = 0
+
+            # Load existing transactions for duplicate detection
+            existing_transactions = self.data_manager.get_transactions_df()
+
             date_parser = DateParser()
             
             for i, row in enumerate(rows):
@@ -1402,6 +1429,11 @@ class ImportTab:
                         elif res == "Subcategory":
                             subcategory = '???'
                         # Clean up data
+                    # Check for duplicate
+                    is_duplicate = self._check_duplicate(parsed_date, amount, description, existing_transactions)
+                    if is_duplicate:
+                        duplicate_count += 1
+
                     clean_row = {
                         'date': parsed_date,
                         'type': transaction_type,
@@ -1411,7 +1443,8 @@ class ImportTab:
                         'description': description,
                         'status': status,
                         'tag': tag,
-                        'needs_review': status == 'NEEDS REVIEW'
+                        'needs_review': status == 'NEEDS REVIEW',
+                        'is_duplicate': is_duplicate
                     }
                     valid_rows.append(clean_row)
                     
@@ -1680,21 +1713,26 @@ class ImportTab:
                 show_error(self.frame, "Import Error", f"Failed to import backup: {str(e)}")
                 return
 
-        # Count transactions needing review
+        # Count transactions needing review and duplicates
         needs_review = sum(1 for row in self.csv_preview_data if row['needs_review'])
+        duplicates = sum(1 for row in self.csv_preview_data if row.get('is_duplicate'))
 
         confirm_msg = f"Import {len(self.csv_preview_data)} transactions?"
         if needs_review > 0:
             confirm_msg += f"\n\nNote: {needs_review} transactions have '???' as category and need review."
             confirm_msg += "\n\nUnidentified transactions will not be imported."
+        if duplicates > 0:
+            confirm_msg += f"\n\n⚠️ {duplicates} potential duplicates detected (highlighted in yellow)."
+            confirm_msg += "\nYou will be asked to confirm each duplicate."
 
         if not ask_yes_no(self.frame, "Confirm Import", confirm_msg):
             return
-        
+
         try:
             # Convert preview data to transaction format
             transactions_to_import = []
             skipped_contibution = 0
+            skipped_duplicates = 0
             asset_updates = []  # Track asset updates to apply after import
             for row in self.csv_preview_data:
                 if row['category'] == "???":
@@ -1705,6 +1743,19 @@ class ImportTab:
                     row['amount'] = float(row['amount'])
                 except:
                     continue
+
+                # Check for duplicate and ask for confirmation
+                if row.get('is_duplicate'):
+                    dup_msg = (
+                        f"Potential duplicate found:\n\n"
+                        f"Date: {row['date']}\n"
+                        f"Amount: ${row['amount']:.2f}\n"
+                        f"Description: {row['description']}\n\n"
+                        f"Import this transaction anyway?"
+                    )
+                    if not ask_yes_no(self.frame, "Duplicate Transaction", dup_msg):
+                        skipped_duplicates += 1
+                        continue
 
                 # For Contribution, check if it matches an asset
                 matched_asset = None
@@ -1772,6 +1823,8 @@ class ImportTab:
                     success_msg += f"\n\n{skipped_contibution} Contribution skipped (no matching asset)."
                 if skipped_loan_payments > 0:
                     success_msg += f"\n\n{skipped_loan_payments} loan payment(s) skipped (exceeded remaining balance)."
+                if skipped_duplicates > 0:
+                    success_msg += f"\n\n{skipped_duplicates} duplicate(s) skipped."
                 show_info(self.frame, "Import Complete", success_msg)
             else:
                 show_error(self.frame, "Import Error", "Failed to import data")

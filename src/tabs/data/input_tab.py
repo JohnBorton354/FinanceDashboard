@@ -19,6 +19,65 @@ from scaling import FontSizes, get_scaled_font, ScalingManager
 from constants import *
 
 
+def auto_format_date(date_str: str) -> str:
+    """
+    Auto-format various date input formats to YYYY-MM-DD.
+    Accepts: MMDDYYYY, MMDDYY, MM/DD/YYYY, MM-DD-YYYY, YYYY-MM-DD, etc.
+    Returns the formatted date or original string if parsing fails.
+    """
+    date_str = date_str.strip()
+    if not date_str:
+        return date_str
+
+    # Already in correct format
+    if re.match(r'^\d{4}-\d{2}-\d{2}$', date_str):
+        return date_str
+
+    # Try various formats
+    formats_to_try = [
+        ('%m/%d/%Y', None),      # 07/22/2024
+        ('%m-%d-%Y', None),      # 07-22-2024
+        ('%m/%d/%y', None),      # 07/22/24
+        ('%m-%d-%y', None),      # 07-22-24
+        ('%Y/%m/%d', None),      # 2024/07/22
+    ]
+
+    for fmt, _ in formats_to_try:
+        try:
+            dt = datetime.strptime(date_str, fmt)
+            return dt.strftime('%Y-%m-%d')
+        except ValueError:
+            continue
+
+    # Try numeric-only formats (no separators)
+    digits_only = re.sub(r'\D', '', date_str)
+
+    if len(digits_only) == 8:
+        # Try MMDDYYYY
+        try:
+            dt = datetime.strptime(digits_only, '%m%d%Y')
+            return dt.strftime('%Y-%m-%d')
+        except ValueError:
+            pass
+        # Try YYYYMMDD
+        try:
+            dt = datetime.strptime(digits_only, '%Y%m%d')
+            return dt.strftime('%Y-%m-%d')
+        except ValueError:
+            pass
+
+    elif len(digits_only) == 6:
+        # Try MMDDYY
+        try:
+            dt = datetime.strptime(digits_only, '%m%d%y')
+            return dt.strftime('%Y-%m-%d')
+        except ValueError:
+            pass
+
+    # Return original if nothing worked
+    return date_str
+
+
 class InputTab:
     """Handles transaction input interface"""
 
@@ -44,9 +103,8 @@ class InputTab:
         # Track sort state for each column
         self.sort_reverse = {}
         
-        # Create the interface
-        self.create_input_form()
-        self.create_transaction_list()
+        # Create the interface with sidebar layout
+        self._create_sidebar_layout()
 
         # Learn from existing data
         self.data_manager.learn_from_existing_data()
@@ -61,13 +119,6 @@ class InputTab:
     def init_variables(self):
         self.logger.debug("Entered")
         """Initialize tkinter variables"""
-        self.date_var = tk.StringVar(value=datetime.now().strftime("%m/%d/%y"))
-        self.type_var = tk.StringVar()
-        self.category_var = tk.StringVar()
-        self.subcategory_var = tk.StringVar()
-        self.amount_var = tk.StringVar()
-        self.description_var = tk.StringVar()
-
         # Filter variables
         self.filter_type_var = tk.StringVar()
         self.filter_category_var = tk.StringVar()
@@ -83,160 +134,315 @@ class InputTab:
 
         # Transaction view toggle (All, Cash Flow, Net Worth)
         self.tx_view_var = tk.StringVar(value="All")
-
-        # Asset selection for Contribution transactions
-        self.asset_list = []
-        self.selected_asset = None
     
-    def create_input_form(self):
+    def _create_sidebar_layout(self):
+        """Create the main layout with sidebar for controls and full-height tree"""
         self.logger.debug("Entered")
 
-        """Create the transaction input form and filter section"""
-        # Top container frame to hold both input form and filters side by side
-        top_container = ttk.Frame(self.frame)
-        top_container.pack(fill='x', padx=10, pady=5)
+        # Main horizontal container
+        main_container = ttk.Frame(self.frame)
+        main_container.pack(fill='both', expand=True, padx=5, pady=5)
 
-        # Configure grid weights for equal sizing
-        top_container.columnconfigure(0, weight=1)
-        top_container.columnconfigure(1, weight=1)
+        # Left sidebar for controls
+        sidebar = ttk.Frame(main_container, width=220)
+        sidebar.pack(side='left', fill='y', padx=(0, 5))
+        sidebar.pack_propagate(False)  # Keep fixed width
 
-        # Left side: Input form
-        form_frame = ttk.LabelFrame(top_container, text="Add New Transaction")
-        form_frame.grid(row=0, column=0, sticky='nsew', padx=(0, 5))
+        # Add Transaction button (opens form dialog)
+        add_btn = ttk.Button(sidebar, text="+ Add Transaction", command=self._open_add_transaction_dialog,
+                            bootstyle="success", width=22)
+        add_btn.pack(pady=(0, 10), padx=5)
 
-        # Date
-        ttk.Label(form_frame, text="Date:").grid(row=0, column=0, sticky='w', pady=2)
-        self.date_entry = DateEntry(form_frame, width=12, dateformat='%Y-%m-%d')
-        self.date_entry.grid(row=0, column=1, sticky='w', padx=5)
+        # Filters section
+        filter_frame = ttk.LabelFrame(sidebar, text="Filters")
+        filter_frame.pack(fill='x', padx=8, pady=(0, 10))
 
-        # Type
-        ttk.Label(form_frame, text="Type:").grid(row=0, column=2, sticky='w', pady=2, padx=(20,0))
-        type_combo = ttk.Combobox(form_frame, textvariable=self.type_var, values=VALID_TRANSACTION_TYPES, width=12)
-        type_combo.grid(row=0, column=3, sticky='w', padx=5)
-        type_combo.bind('<<ComboboxSelected>>', self.update_categories)
-
-        # Category
-        ttk.Label(form_frame, text="Category:").grid(row=1, column=0, sticky='w', pady=2)
-        self.category_combo = ttk.Combobox(form_frame, textvariable=self.category_var, width=15)
-        self.category_combo.grid(row=1, column=1, sticky='w', padx=5)
-        self.category_combo.bind('<<ComboboxSelected>>', self.update_subcategories)
-
-        # Subcategory
-        ttk.Label(form_frame, text="Subcategory:").grid(row=1, column=2, sticky='w', pady=2, padx=(20,0))
-        self.subcategory_combo = ttk.Combobox(form_frame, textvariable=self.subcategory_var, width=12)
-        self.subcategory_combo.grid(row=1, column=3, sticky='w', padx=5)
-        self.subcategory_combo.bind('<<ComboboxSelected>>', self._on_subcategory_selected)
-
-        # Amount
-        ttk.Label(form_frame, text="Amount:").grid(row=2, column=0, sticky='w', pady=2)
-        ttk.Entry(form_frame, textvariable=self.amount_var, width=12).grid(row=2, column=1, sticky='w', padx=5)
-
-        # Description / Name (switches based on transaction type)
-        self.description_label = ttk.Label(form_frame, text="Description:")
-        self.description_label.grid(row=2, column=2, sticky='w', pady=2, padx=(20,0))
-
-        # Entry for regular transactions (Income/Expense)
-        self.description_entry = ttk.Entry(form_frame, textvariable=self.description_var, width=30)
-        self.description_entry.grid(row=2, column=3, sticky='w', padx=5)
-
-        # Combobox for Contributions (hidden initially)
-        self.name_combo = ttk.Combobox(form_frame, textvariable=self.description_var, width=28)
-        self.name_combo.bind('<<ComboboxSelected>>', self._on_asset_selected)
-
-        # Buttons
-        button_frame = ttk.Frame(form_frame)
-        button_frame.grid(row=3, column=0, columnspan=4, pady=10)
-
-        ttk.Button(button_frame, text="Add Transaction", command=self.add_transaction).pack(side='left', padx=5)
-        ttk.Button(button_frame, text="Clear Form", command=self.clear_form).pack(side='left', padx=5)
-
-        # Right side: Filters (takes half the width)
-        filter_frame = ttk.LabelFrame(top_container, text="Filters")
-        filter_frame.grid(row=0, column=1, sticky='nsew', padx=(5, 0))
-
-        # Date range filter with calendar selectors
-        ttk.Label(filter_frame, text="Date From:").grid(row=0, column=0, sticky='w', pady=2)
-        self.filter_date_start = DateEntry(filter_frame, width=12, dateformat='%Y-%m-%d')
-        self.filter_date_start.grid(row=0, column=1, sticky='w', padx=5)
+        # Date range
+        ttk.Label(filter_frame, text="Date From:").pack(anchor='w', padx=8)
+        self.filter_date_start = DateEntry(filter_frame, width=18, dateformat='%Y-%m-%d')
+        self.filter_date_start.pack(fill='x', pady=(0, 5), padx=8)
         self.filter_date_start.bind('<<DateEntrySelected>>', lambda e: self.apply_filters())
-        self.filter_date_start.bind('<KeyRelease>', lambda e: self.apply_filters())
 
-        ttk.Label(filter_frame, text="Date To:").grid(row=0, column=2, sticky='w', pady=2, padx=(10, 0))
-        self.filter_date_end = DateEntry(filter_frame, width=12, dateformat='%Y-%m-%d')
-        self.filter_date_end.grid(row=0, column=3, sticky='w', padx=5)
+        ttk.Label(filter_frame, text="Date To:").pack(anchor='w', padx=8)
+        self.filter_date_end = DateEntry(filter_frame, width=18, dateformat='%Y-%m-%d')
+        self.filter_date_end.pack(fill='x', pady=(0, 5), padx=8)
         self.filter_date_end.bind('<<DateEntrySelected>>', lambda e: self.apply_filters())
-        self.filter_date_end.bind('<KeyRelease>', lambda e: self.apply_filters())
 
         # Type filter
-        ttk.Label(filter_frame, text="Type:").grid(row=1, column=0, sticky='w', pady=2)
+        ttk.Label(filter_frame, text="Type:").pack(anchor='w', padx=8)
         self.filter_type_combo = ttk.Combobox(filter_frame, textvariable=self.filter_type_var,
-                                         values=["", "Income", "Expense", "Contribution"], width=12)
-        self.filter_type_combo.grid(row=1, column=1, sticky='w', padx=5)
+                                              values=["", "Income", "Expense", "Contribution"], width=18)
+        self.filter_type_combo.pack(fill='x', pady=(0, 5), padx=8)
         self.filter_type_combo.bind('<<ComboboxSelected>>', self._on_filter_type_changed)
 
         # Category filter
-        ttk.Label(filter_frame, text="Category:").grid(row=1, column=2, sticky='w', pady=2, padx=(10, 0))
-        self.filter_category_combo = ttk.Combobox(filter_frame, textvariable=self.filter_category_var, width=12)
-        self.filter_category_combo.grid(row=1, column=3, sticky='w', padx=5)
+        ttk.Label(filter_frame, text="Category:").pack(anchor='w', padx=8)
+        self.filter_category_combo = ttk.Combobox(filter_frame, textvariable=self.filter_category_var, width=18)
+        self.filter_category_combo.pack(fill='x', pady=(0, 5), padx=8)
         self.filter_category_combo.bind('<<ComboboxSelected>>', self._on_filter_category_changed)
-        self.filter_category_combo.bind('<KeyRelease>', lambda e: self.apply_filters())
 
         # Subcategory filter
-        ttk.Label(filter_frame, text="Subcategory:").grid(row=2, column=0, sticky='w', pady=2)
-        self.filter_subcategory_combo = ttk.Combobox(filter_frame, textvariable=self.filter_subcategory_var, width=12)
-        self.filter_subcategory_combo.grid(row=2, column=1, sticky='w', padx=5)
+        ttk.Label(filter_frame, text="Subcategory:").pack(anchor='w', padx=8)
+        self.filter_subcategory_combo = ttk.Combobox(filter_frame, textvariable=self.filter_subcategory_var, width=18)
+        self.filter_subcategory_combo.pack(fill='x', pady=(0, 5), padx=8)
         self.filter_subcategory_combo.bind('<<ComboboxSelected>>', lambda e: self.apply_filters())
-        self.filter_subcategory_combo.bind('<KeyRelease>', lambda e: self.apply_filters())
 
-        # Description filter (regex-based)
-        ttk.Label(filter_frame, text="Description:").grid(row=2, column=2, sticky='w', pady=2, padx=(10, 0))
-        description_filter_entry = ttk.Entry(filter_frame, textvariable=self.filter_description_var, width=14)
-        description_filter_entry.grid(row=2, column=3, sticky='w', padx=5)
-        description_filter_entry.bind('<KeyRelease>', lambda e: self.apply_filters())
+        # Description filter
+        ttk.Label(filter_frame, text="Description:").pack(anchor='w', padx=8)
+        desc_entry = ttk.Entry(filter_frame, textvariable=self.filter_description_var, width=20)
+        desc_entry.pack(fill='x', pady=(0, 5), padx=8)
+        desc_entry.bind('<KeyRelease>', lambda e: self.apply_filters())
 
-        # Amount range filter
-        ttk.Label(filter_frame, text="Amount Min:").grid(row=3, column=0, sticky='w', pady=2)
-        amount_min_entry = ttk.Entry(filter_frame, textvariable=self.filter_amount_min_var, width=10)
-        amount_min_entry.grid(row=3, column=1, sticky='w', padx=5)
-        amount_min_entry.bind('<KeyRelease>', lambda e: self.apply_filters())
+        # Amount range
+        amount_frame = ttk.Frame(filter_frame)
+        amount_frame.pack(fill='x', pady=(0, 5), padx=8)
+        ttk.Label(amount_frame, text="Min:").pack(side='left')
+        ttk.Entry(amount_frame, textvariable=self.filter_amount_min_var, width=8).pack(side='left', padx=2)
+        ttk.Label(amount_frame, text="Max:").pack(side='left', padx=(5, 0))
+        ttk.Entry(amount_frame, textvariable=self.filter_amount_max_var, width=8).pack(side='left', padx=2)
 
-        ttk.Label(filter_frame, text="Amount Max:").grid(row=3, column=2, sticky='w', pady=2, padx=(10, 0))
-        amount_max_entry = ttk.Entry(filter_frame, textvariable=self.filter_amount_max_var, width=10)
-        amount_max_entry.grid(row=3, column=3, sticky='w', padx=5)
-        amount_max_entry.bind('<KeyRelease>', lambda e: self.apply_filters())
+        # Clear filters
+        ttk.Button(filter_frame, text="Clear Filters", command=self.clear_filters, width=18).pack(pady=5, padx=8)
 
-        # Clear filters button and counts
-        filter_button_frame = ttk.Frame(filter_frame)
-        filter_button_frame.grid(row=4, column=0, columnspan=4, pady=5)
+        # Transaction view toggle
+        view_frame = ttk.LabelFrame(sidebar, text="View")
+        view_frame.pack(fill='x', padx=8, pady=(0, 10))
 
-        ttk.Button(filter_button_frame, text="Clear Filters", command=self.clear_filters).pack(side='left', padx=5)
-        ttk.Label(filter_button_frame, textvariable=self.total_count_var).pack(side='left', padx=10)
-        ttk.Label(filter_button_frame, textvariable=self.filtered_count_var).pack(side='left', padx=5)
-        ttk.Label(filter_button_frame, textvariable=self.filtered_sum_var).pack(side='left', padx=10)
+        self.tx_view_var = tk.StringVar(value="All")
 
-    def _select_tx_view(self, view_type):
-        """Handle transaction view button selection"""
-        self.tx_view_var.set(view_type)
-        self._update_tx_toggle_buttons()
-        self.update_display()
+        for view_name in ["All", "Cash Flow", "Net Worth"]:
+            rb = ttk.Radiobutton(view_frame, text=view_name, value=view_name,
+                                variable=self.tx_view_var, command=self.apply_filters)
+            rb.pack(anchor='w', padx=8)
 
-    def _update_tx_toggle_buttons(self):
-        """Update toggle button appearance based on selection"""
-        selected = self.tx_view_var.get()
-        # Active style: sunken, highlighted background
-        # Inactive style: raised, normal background
-        if selected == "All":
-            self.btn_all_tx.config(relief=tk.SUNKEN, bg="#4a90d9", fg="white")
-            self.btn_cash_flow.config(relief=tk.RAISED, bg="#3d3d3d", fg="white")
-            self.btn_net_worth_tx.config(relief=tk.RAISED, bg="#3d3d3d", fg="white")
-        elif selected == "Cash Flow":
-            self.btn_all_tx.config(relief=tk.RAISED, bg="#3d3d3d", fg="white")
-            self.btn_cash_flow.config(relief=tk.SUNKEN, bg="#4a90d9", fg="white")
-            self.btn_net_worth_tx.config(relief=tk.RAISED, bg="#3d3d3d", fg="white")
-        else:  # Net Worth
-            self.btn_all_tx.config(relief=tk.RAISED, bg="#3d3d3d", fg="white")
-            self.btn_cash_flow.config(relief=tk.RAISED, bg="#3d3d3d", fg="white")
-            self.btn_net_worth_tx.config(relief=tk.SUNKEN, bg="#4a90d9", fg="white")
+        # Actions section
+        action_frame = ttk.LabelFrame(sidebar, text="Actions")
+        action_frame.pack(fill='x', padx=8, pady=(0, 10))
+
+        ttk.Button(action_frame, text="Clone Selected", command=self.clone_transaction, width=18).pack(pady=2, padx=8)
+        ttk.Button(action_frame, text="Delete Selected", command=self.delete_transaction, width=18).pack(pady=2, padx=8)
+
+        # Stats section
+        stats_frame = ttk.LabelFrame(sidebar, text="Statistics")
+        stats_frame.pack(fill='x', padx=8)
+
+        ttk.Label(stats_frame, textvariable=self.total_count_var).pack(anchor='w', padx=8, pady=2)
+        ttk.Label(stats_frame, textvariable=self.filtered_count_var).pack(anchor='w', padx=8, pady=2)
+        ttk.Label(stats_frame, textvariable=self.filtered_sum_var).pack(anchor='w', padx=8, pady=2)
+
+        # Right side: Full height transaction tree with title
+        tree_container = ttk.LabelFrame(main_container, text="Transactions (Double-click to edit, Click headers to sort)")
+        tree_container.pack(side='left', fill='both', expand=True)
+
+        tree_frame = ttk.Frame(tree_container)
+        tree_frame.pack(fill='both', expand=True, padx=5, pady=5)
+
+        # Create treeview
+        columns = ('Date', 'Type', 'Category', 'Subcategory', 'Amount', 'Description')
+        self.transaction_tree = ttk.Treeview(tree_frame, columns=columns, show='headings')
+
+        # Initialize sort state
+        self.sort_reverse = {col: False for col in columns}
+
+        # Configure columns with sorting
+        for col in columns:
+            self.transaction_tree.heading(col, text=col,
+                                         command=lambda c=col: self._sort_column(c))
+            if col == 'Amount':
+                self.transaction_tree.column(col, width=100, anchor='center')
+            elif col in ['Date', 'Subcategory']:
+                self.transaction_tree.column(col, width=100, anchor='center')
+            elif col == 'Description':
+                self.transaction_tree.column(col, width=250, anchor='center')
+            else:
+                self.transaction_tree.column(col, width=100, anchor='center')
+
+        # Scrollbars
+        y_scrollbar = ttk.Scrollbar(tree_frame, orient='vertical', command=self.transaction_tree.yview)
+        x_scrollbar = ttk.Scrollbar(tree_frame, orient='horizontal', command=self.transaction_tree.xview)
+        self.transaction_tree.configure(yscrollcommand=y_scrollbar.set, xscrollcommand=x_scrollbar.set)
+
+        # Grid layout for tree and scrollbars
+        self.transaction_tree.grid(row=0, column=0, sticky='nsew')
+        y_scrollbar.grid(row=0, column=1, sticky='ns')
+        x_scrollbar.grid(row=1, column=0, sticky='ew')
+
+        tree_frame.grid_rowconfigure(0, weight=1)
+        tree_frame.grid_columnconfigure(0, weight=1)
+
+        # Bind double-click event
+        self.transaction_tree.bind('<Double-1>', self._on_double_click)
+
+    def _open_add_transaction_dialog(self):
+        """Open a dialog to add a new transaction"""
+        from utils import center_dialog
+
+        dialog = tk.Toplevel(self.frame)
+        dialog.withdraw()
+        dialog.title("Add Transaction")
+        dialog.transient(self.frame)
+
+        # Main form frame
+        form_frame = ttk.Frame(dialog, padding=20)
+        form_frame.pack(fill='both', expand=True)
+
+        # Create form variables (use existing or create new)
+        date_var = tk.StringVar(value=datetime.now().strftime("%Y-%m-%d"))
+        type_var = tk.StringVar()
+        category_var = tk.StringVar()
+        subcategory_var = tk.StringVar()
+        amount_var = tk.StringVar()
+        description_var = tk.StringVar()
+
+        # Date
+        ttk.Label(form_frame, text="Date:").grid(row=0, column=0, sticky='e', pady=5, padx=5)
+        date_entry = DateEntry(form_frame, width=15, dateformat='%Y-%m-%d')
+        date_entry.grid(row=0, column=1, sticky='w', pady=5, padx=5)
+
+        # Type
+        ttk.Label(form_frame, text="Type:").grid(row=1, column=0, sticky='e', pady=5, padx=5)
+        type_combo = ttk.Combobox(form_frame, textvariable=type_var, values=VALID_TRANSACTION_TYPES, width=20, state='readonly')
+        type_combo.grid(row=1, column=1, sticky='w', pady=5, padx=5)
+
+        # Category
+        ttk.Label(form_frame, text="Category:").grid(row=2, column=0, sticky='e', pady=5, padx=5)
+        category_combo = ttk.Combobox(form_frame, textvariable=category_var, width=20)
+        category_combo.grid(row=2, column=1, sticky='w', pady=5, padx=5)
+
+        # Subcategory
+        ttk.Label(form_frame, text="Subcategory:").grid(row=3, column=0, sticky='e', pady=5, padx=5)
+        subcategory_combo = ttk.Combobox(form_frame, textvariable=subcategory_var, width=20)
+        subcategory_combo.grid(row=3, column=1, sticky='w', pady=5, padx=5)
+
+        # Amount
+        ttk.Label(form_frame, text="Amount:").grid(row=4, column=0, sticky='e', pady=5, padx=5)
+        ttk.Entry(form_frame, textvariable=amount_var, width=22).grid(row=4, column=1, sticky='w', pady=5, padx=5)
+
+        # Description
+        ttk.Label(form_frame, text="Description:").grid(row=5, column=0, sticky='e', pady=5, padx=5)
+        desc_entry = ttk.Entry(form_frame, textvariable=description_var, width=30)
+        desc_entry.grid(row=5, column=1, sticky='w', pady=5, padx=5)
+
+        # Asset combo for contributions (hidden initially)
+        asset_label = ttk.Label(form_frame, text="Asset:")
+        asset_combo = ttk.Combobox(form_frame, textvariable=description_var, width=28)
+
+        def update_categories(event=None):
+            tx_type = type_var.get()
+            if tx_type:
+                categories = self.data_manager.get_categories(tx_type)
+                category_combo['values'] = categories
+                category_var.set('')
+                subcategory_var.set('')
+                subcategory_combo['values'] = []
+
+                # Show/hide asset selector for Contribution
+                if tx_type == 'Contribution':
+                    desc_entry.grid_remove()
+                    asset_label.grid(row=5, column=0, sticky='e', pady=5, padx=5)
+                    asset_combo.grid(row=5, column=1, sticky='w', pady=5, padx=5)
+                    # Populate assets
+                    assets = self.data_manager.get_all_assets_for_contribution()
+                    asset_combo['values'] = [a['name'] for a in assets]
+                else:
+                    asset_label.grid_remove()
+                    asset_combo.grid_remove()
+                    desc_entry.grid(row=5, column=1, sticky='w', pady=5, padx=5)
+
+        def update_subcategories(event=None):
+            tx_type = type_var.get()
+            category = category_var.get()
+            if tx_type and category:
+                subcategories = self.data_manager.get_subcategories(tx_type, category)
+                subcategory_combo['values'] = subcategories
+
+        type_combo.bind('<<ComboboxSelected>>', update_categories)
+        category_combo.bind('<<ComboboxSelected>>', update_subcategories)
+
+        # Buttons
+        button_frame = ttk.Frame(form_frame)
+        button_frame.grid(row=6, column=0, columnspan=2, pady=20)
+
+        def save_transaction():
+            # Validate
+            tx_type = type_var.get().strip()
+            category = category_var.get().strip()
+            amount_str = amount_var.get().strip()
+            description = description_var.get().strip()
+
+            if not tx_type or not category or not amount_str:
+                show_warning(dialog, "Missing Fields", "Please fill in Type, Category, and Amount.")
+                return
+
+            try:
+                amount = float(amount_str.replace(',', '').replace('$', ''))
+                if amount <= 0:
+                    show_warning(dialog, "Invalid Amount", "Amount must be positive.")
+                    return
+            except ValueError:
+                show_warning(dialog, "Invalid Amount", "Please enter a valid number.")
+                return
+
+            # Get date
+            try:
+                date_obj = date_entry.get_date()
+                date_str = date_obj.strftime('%Y-%m-%d')
+            except:
+                date_str = datetime.now().strftime('%Y-%m-%d')
+
+            subcategory = subcategory_var.get().strip() or None
+
+            # Handle Contribution transactions - check for asset matching
+            asset_update_info = None
+            if tx_type == "Contribution" and description:
+                matched_asset = self.data_manager.find_matching_asset(description)
+                if matched_asset:
+                    asset_update_info = self._show_asset_match_dialog(matched_asset, amount)
+
+                    # Validate loan payment doesn't exceed remaining balance
+                    if (asset_update_info and asset_update_info.get('link') and
+                        asset_update_info['asset_type'] == 'loan' and
+                        not asset_update_info['is_new_value']):
+                        remaining = self.data_manager.get_loan_remaining_balance(asset_update_info['asset_id'])
+                        if remaining is not None and amount > remaining:
+                            show_error(dialog, "Error",
+                                      f"Payment amount (${amount:,.2f}) exceeds remaining loan balance (${remaining:,.2f})")
+                            return
+                else:
+                    show_error(dialog, "Error", "Asset does not exist. Please select a valid asset.")
+                    return
+
+            # Add transaction
+            new_id = self.data_manager.add_transaction(date_str, amount, description, tx_type, category, subcategory)
+            if new_id:
+                # Update the matched asset if user chose to link
+                if asset_update_info and asset_update_info.get('link'):
+                    self.data_manager.update_asset_from_transaction(
+                        asset_type=asset_update_info['asset_type'],
+                        asset_id=asset_update_info['asset_id'],
+                        amount=amount,
+                        is_new_value=asset_update_info['is_new_value']
+                    )
+
+                dialog.destroy()
+                self.update_display()
+                self.refresh_other_tabs_callback()
+            else:
+                show_error(dialog, "Error", "Failed to add transaction.")
+
+        ttk.Button(button_frame, text="Add Transaction", command=save_transaction, bootstyle="success").pack(side='left', padx=10)
+        ttk.Button(button_frame, text="Cancel", command=dialog.destroy).pack(side='left', padx=10)
+
+        center_dialog(dialog, self.frame)
+        dialog.deiconify()
+        dialog.grab_set()
+
+    # Keep these for backwards compatibility but they're no longer used directly
+    def create_input_form(self):
+        pass
+
+    def create_transaction_list(self):
+        pass
 
     def _on_filter_type_changed(self, event=None):
         """Handle filter type change - update category dropdown"""
@@ -333,78 +539,6 @@ class InputTab:
         """Apply filters and update the display"""
         self.update_display()
     
-    def create_transaction_list(self):
-        self.logger.debug("Entered")
-        """Create the transaction list display"""
-        list_frame = ttk.LabelFrame(self.frame, text="Recent Transactions (Double-click to edit, Click headers to sort)")
-        list_frame.pack(fill='both', expand=True, padx=10, pady=5)
-
-        # Transaction view toggle buttons
-        toggle_frame = tk.Frame(list_frame)
-        toggle_frame.pack(fill='x', padx=5, pady=5)
-
-        self.tx_view_var = tk.StringVar(value="All")
-
-        btn_width = max(10, int(12 * ScalingManager.get_scale_factor()))
-        self.btn_all_tx = tk.Button(
-            toggle_frame, text="All", font=get_scaled_font("Arial", FontSizes.NORMAL, "bold"),
-            width=btn_width, height=1, relief=tk.RAISED, cursor="hand2",
-            command=lambda: self._select_tx_view("All")
-        )
-        self.btn_all_tx.pack(side=tk.LEFT, padx=(0, 2))
-
-        self.btn_cash_flow = tk.Button(
-            toggle_frame, text="Cash Flow", font=get_scaled_font("Arial", FontSizes.NORMAL, "bold"),
-            width=btn_width, height=1, relief=tk.RAISED, cursor="hand2",
-            command=lambda: self._select_tx_view("Cash Flow")
-        )
-        self.btn_cash_flow.pack(side=tk.LEFT, padx=(0, 2))
-
-        self.btn_net_worth_tx = tk.Button(
-            toggle_frame, text="Net Worth", font=get_scaled_font("Arial", FontSizes.NORMAL, "bold"),
-            width=btn_width, height=1, relief=tk.RAISED, cursor="hand2",
-            command=lambda: self._select_tx_view("Net Worth")
-        )
-        self.btn_net_worth_tx.pack(side=tk.LEFT)
-
-        # Set initial button states
-        self._update_tx_toggle_buttons()
-        
-        # Create treeview
-        columns = ('Date', 'Type', 'Category', 'Subcategory', 'Amount', 'Description')
-        self.transaction_tree = ttk.Treeview(list_frame, columns=columns, show='headings', height=15)
-        
-        # Initialize sort state
-        self.sort_reverse = {col: False for col in columns}
-        
-        # Configure columns with sorting
-        for col in columns:
-            self.transaction_tree.heading(col, text=col, 
-                                         command=lambda c=col: self._sort_column(c))
-            if col == 'Amount':
-                self.transaction_tree.column(col, width=100, anchor='center')
-            elif col in ['Date', 'Subcategory']:
-                self.transaction_tree.column(col, width=100, anchor='center')
-            else:
-                self.transaction_tree.column(col, width=120, anchor='center')
-        
-        # Scrollbar
-        scrollbar = ttk.Scrollbar(list_frame, orient='vertical', command=self.transaction_tree.yview)
-        self.transaction_tree.configure(yscrollcommand=scrollbar.set)
-        
-        self.transaction_tree.pack(side='left', fill='both', expand=True)
-        scrollbar.pack(side='right', fill='y')
-        
-        # Bind double-click event
-        self.transaction_tree.bind('<Double-1>', self._on_double_click)
-        
-        # Button frame for actions
-        action_button_frame = ttk.Frame(list_frame)
-        action_button_frame.pack(pady=5)
-        
-        ttk.Button(action_button_frame, text="Clone Selected", command=self.clone_transaction).pack(side='left', padx=5)
-        ttk.Button(action_button_frame, text="Delete Selected", command=self.delete_transaction).pack(side='left', padx=5)
-
     def _sort_column(self, col):
         self.logger.debug("Entered")
         """Sort treeview by column"""
@@ -479,7 +613,14 @@ class InputTab:
         # Date
         ttk.Label(dialog, text="Date:").grid(row=0, column=0, sticky='w', padx=10, pady=5)
         date_var = tk.StringVar(value=transaction.loc[0,'date'].date())
-        ttk.Entry(dialog, textvariable=date_var, width=30).grid(row=0, column=1, sticky='w', padx=10, pady=5)
+        date_entry = ttk.Entry(dialog, textvariable=date_var, width=30)
+        date_entry.grid(row=0, column=1, sticky='w', padx=10, pady=5)
+
+        # Auto-format date on focus out
+        def format_date_on_blur(event):
+            formatted = auto_format_date(date_var.get())
+            date_var.set(formatted)
+        date_entry.bind('<FocusOut>', format_date_on_blur)
         
         # Type
         ttk.Label(dialog, text="Type:").grid(row=1, column=0, sticky='w', padx=10, pady=5)
@@ -681,170 +822,6 @@ class InputTab:
             except Exception as e:
                 self.logger.error(f"Error updating similar item {item_id}: {e}")
 
-    def update_categories(self, event=None):
-        self.logger.debug("Entered")
-        """Update category dropdown based on transaction type (includes custom categories)"""
-        transaction_type = self.type_var.get()
-
-        if transaction_type == "Income":
-            categories = self.data_manager.get_all_categories("Income")
-        elif transaction_type == "Expense":
-            categories = self.data_manager.get_all_categories("Expense")
-        elif transaction_type == "Contribution":
-            categories = self.data_manager.get_all_categories("Contribution")
-        else:
-            categories = []
-
-        self.category_combo['values'] = categories
-        self.category_var.set("")
-        self.subcategory_var.set("")
-        self.subcategory_combo['values'] = []
-        self.description_var.set("")
-        self.selected_asset = None
-
-        # Switch between Description Entry and Name Combobox
-        if transaction_type == "Contribution":
-            self.description_label.config(text="Description:")
-            self.description_entry.grid_remove()
-            self.name_combo.grid(row=2, column=3, sticky='w', padx=5)
-            self.name_combo['values'] = []
-        else:
-            self.description_label.config(text="Description:")
-            self.name_combo.grid_remove()
-            self.description_entry.grid(row=2, column=3, sticky='w', padx=5)
-    
-    def update_subcategories(self, event=None):
-        self.logger.debug("Entered")
-        """Update subcategory dropdown based on category (includes custom subcategories)"""
-        category = self.category_var.get()
-        transaction_type = self.type_var.get()
-
-        if transaction_type in ["Income", "Expense", "Contribution"]:
-            subcategories = self.data_manager.get_all_subcategories(transaction_type, category)
-        else:
-            subcategories = []
-
-        self.subcategory_combo['values'] = subcategories
-        self.subcategory_var.set("")
-
-        # For Contributions, update the asset name dropdown
-        if transaction_type == "Contribution":
-            self._update_asset_names()
-
-    def _on_subcategory_selected(self, event=None):
-        """Handle subcategory selection - update assets for Contributions"""
-        if self.type_var.get() == "Contribution":
-            self._update_asset_names()
-
-    def _update_asset_names(self, event=None):
-        """Update asset name dropdown for Contribution transactions"""
-        self.logger.debug("Entered")
-        category = self.category_var.get()
-        subcategory = self.subcategory_var.get()
-
-        if not category:
-            self.name_combo['values'] = []
-            return
-
-        # Get matching assets from data manager
-        assets = self.data_manager.get_assets_for_contribution(category, subcategory)
-        self.asset_list = assets  # Store for lookup when selected
-
-        # Populate combobox with asset names
-        asset_names = [asset['name'] for asset in assets]
-        self.name_combo['values'] = asset_names
-
-        # Clear current selection
-        self.description_var.set("")
-        self.selected_asset = None
-
-    def _on_asset_selected(self, event=None):
-        """Handle asset selection from the name dropdown"""
-        self.logger.debug("Entered")
-        selected_name = self.description_var.get()
-
-        if hasattr(self, 'asset_list'):
-            for asset in self.asset_list:
-                if asset['name'] == selected_name:
-                    self.selected_asset = asset
-                    return
-
-        self.selected_asset = None
-    
-    def add_transaction(self):
-        self.logger.debug("Entered")
-        """Add a new transaction"""
-        try:
-            # Get date from DateEntry using get_date() which returns a date object
-            date_obj = self.date_entry.get_date()
-            date_str = date_obj.strftime('%Y-%m-%d')
-
-            # Validate inputs
-            if not all([date_str, self.type_var.get(), self.category_var.get(), self.amount_var.get()]):
-                show_error(self.frame, "Error", "Please fill in all required fields")
-                return
-
-            # Validate amount
-            amount = float(self.amount_var.get())
-            if amount <= 0:
-                show_error(self.frame, "Error", "Amount must be positive")
-                return
-
-            # Create transaction
-            transaction = {
-                "date": date_str,
-                "type": self.type_var.get(),
-                "category": self.category_var.get(),
-                "subcategory": self.subcategory_var.get(),
-                "amount": amount,
-                "description": self.description_var.get()
-            }
-
-            # Check for asset matching if Contribution transaction
-            asset_update_info = None
-            if self.type_var.get() == "Contribution" and self.description_var.get():
-                matched_asset = self.data_manager.find_matching_asset(self.description_var.get())
-                if matched_asset:
-                    asset_update_info = self._show_asset_match_dialog(matched_asset, amount)
-
-                    # Validate loan payment doesn't exceed remaining balance
-                    if (asset_update_info and asset_update_info.get('link') and
-                        asset_update_info['asset_type'] == 'loan' and
-                        not asset_update_info['is_new_value']):
-                        remaining = self.data_manager.get_loan_remaining_balance(asset_update_info['asset_id'])
-                        if remaining is not None and amount > remaining:
-                            show_error(self.frame, "Error",
-                                      f"Payment amount (${amount:,.2f}) exceeds remaining loan balance (${remaining:,.2f})")
-                            return
-                else:
-                    show_error(self.frame, "Error", "Asset does not exist")
-                    return
-
-            # Add to data manager
-            if self.data_manager.add_transaction(transaction['date'],transaction['amount'],transaction['description'],transaction['type'],transaction['category'],transaction['subcategory']):
-                # Update the matched asset if user chose to link
-                if asset_update_info and asset_update_info.get('link'):
-                    self.data_manager.update_asset_from_transaction(
-                        asset_type=asset_update_info['asset_type'],
-                        asset_id=asset_update_info['asset_id'],
-                        amount=amount,
-                        is_new_value=asset_update_info['is_new_value']
-                    )
-
-                # Add transaction to tree directly instead of full refresh
-                self._add_transaction_to_tree(transaction)
-
-                # Refresh other tabs (Home, Budget, etc.) but not this one
-                self.refresh_other_tabs_callback()
-
-                show_info(self.frame, "Success", "Transaction added successfully!")
-            else:
-                show_error(self.frame, "Error", "Failed to save transaction")
-
-        except ValueError as e:
-            show_error(self.frame, "Error", f"Invalid input: {str(e)}")
-        except Exception as e:
-            show_error(self.frame, "Error", f"An error occurred: {str(e)}")
 
     def _add_transaction_to_tree(self, transaction: dict):
         """Add a single transaction to the tree without full reload.
@@ -1069,16 +1046,6 @@ class InputTab:
 
         return result
 
-    def clear_form(self):
-        self.logger.debug("Entered")
-        """Clear the input form"""
-        self.date_var.set(datetime.now().strftime("%m/%d/%y"))
-        self.type_var.set("")
-        self.category_var.set("")
-        self.subcategory_var.set("")
-        self.amount_var.set("")
-        self.description_var.set("")
-    
     def delete_transaction(self):
         self.logger.debug("Entered")
         """Delete selected transaction(s)"""
@@ -1201,16 +1168,19 @@ class InputTab:
             # Create a new transaction with the same data but today's date
             today = datetime.now().strftime('%Y-%m-%d')
 
-            if self.data_manager.add_transaction(
+            new_id = self.data_manager.add_transaction(
                 today,
                 transaction['amount'],
                 transaction['description'],
                 transaction['type'],
                 transaction['category'],
                 transaction['subcategory']
-            ):
+            )
+
+            if new_id:
                 # Add to tree directly instead of full refresh
                 cloned_transaction = {
+                    'id': new_id,
                     'date': today,
                     'type': transaction['type'],
                     'category': transaction['category'],
@@ -1223,7 +1193,8 @@ class InputTab:
                 # Refresh other tabs (Home, Budget, etc.) but not this one
                 self.refresh_other_tabs_callback()
 
-                show_info(self.frame, "Success", "Transaction cloned successfully!")
+                # Open edit dialog for the cloned transaction (no success notification)
+                self._show_edit_dialog(str(new_id), cloned_transaction)
             else:
                 show_error(self.frame, "Error", "Failed to clone transaction")
 
