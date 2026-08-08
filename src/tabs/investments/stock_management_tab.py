@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 import pandas as pd
 from typing import Callable, Dict, List
 from Logger import Logger
-from utils import center_dialog, show_info, show_error, show_warning, ask_yes_no
+from utils import center_dialog, show_info, show_error, show_warning, ask_yes_no, bind_date_autoformat
 from stock_cache import rate_limited_ticker
 from scaling import FontSizes, get_scaled_font
 # get_stock_data imported late in _update_holdings_table to avoid circular import
@@ -451,6 +451,7 @@ class StockManagementTab:
         self.date_entry.grid(row=1, column=1, padx=5, pady=5, sticky='w')
         self.date_entry.bind('<<DateEntrySelected>>', self._on_add_form_date_changed)
         self.date_entry.entry.bind('<FocusOut>', self._on_add_form_date_changed)
+        bind_date_autoformat(self.date_entry.entry)
 
         ttk.Label(fields_frame, text="Portfolio:").grid(row=1, column=2, padx=5, pady=5, sticky='e')
         self.portfolio_var = tk.StringVar(value="(None)")
@@ -1021,6 +1022,7 @@ class StockManagementTab:
 
         date_entry.bind('<<DateEntrySelected>>', _fill_historical_price)
         date_entry.entry.bind('<FocusOut>', _fill_historical_price)
+        bind_date_autoformat(date_entry.entry)
         tb.Button(price_row, text="↺", command=_fill_historical_price,
                   bootstyle="info-outline", width=3).pack(side='left', padx=(4, 0))
 
@@ -1103,6 +1105,7 @@ class StockManagementTab:
         ttk.Label(main_frame, text="Sell Date:").grid(row=4, column=0, padx=5, pady=8, sticky='e')
         sell_date_entry = DateEntry(main_frame, width=15, dateformat='%Y-%m-%d')
         sell_date_entry.grid(row=4, column=1, padx=5, pady=8, sticky='w')
+        bind_date_autoformat(sell_date_entry.entry)
 
         # Portfolio cash note
         portfolio_id = holding.get('portfolio_id')

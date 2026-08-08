@@ -14,7 +14,7 @@ import numpy as np
 from datetime import datetime, timedelta
 from typing import Callable
 from Logger import Logger
-from utils import center_dialog, show_info, show_warning, show_error, ask_yes_no
+from utils import center_dialog, show_info, show_warning, show_error, ask_yes_no, bind_date_autoformat
 from scaling import FontSizes, get_scaled_font
 
 
@@ -376,6 +376,7 @@ class SavingsTab:
         ttk.Label(dialog, text="Opened Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
         date_entry = DateEntry(dialog, width=27, dateformat='%Y-%m-%d')
         date_entry.grid(row=2, column=1, padx=5, pady=5)
+        bind_date_autoformat(date_entry.entry)
 
         ttk.Label(dialog, text="Balance:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
         balance_entry = ttk.Entry(dialog, width=30)
@@ -396,7 +397,26 @@ class SavingsTab:
         notes_text = tk.Text(dialog, width=30, height=3)
         notes_text.grid(row=6, column=1, padx=5, pady=5)
 
+        # Show on Home Tab option
+        show_on_home_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(dialog, text="Show on Home Tab", variable=show_on_home_var).grid(
+            row=7, column=0, columnspan=2, pady=5)
+
+        # Goal Amount (for tracking progress)
+        ttk.Label(dialog, text="Goal Amount:").grid(row=8, column=0, sticky='e', padx=5, pady=5)
+        goal_entry = ttk.Entry(dialog, width=30)
+        goal_entry.grid(row=8, column=1, padx=5, pady=5)
+        ttk.Label(dialog, text="(optional - for tracking progress)", foreground='gray').grid(
+            row=9, column=1, sticky='w', padx=5)
+
         def save():
+            goal_amount = None
+            if goal_entry.get().strip():
+                try:
+                    goal_amount = float(goal_entry.get().replace(',', '').replace('$', ''))
+                except ValueError:
+                    pass
+
             result = self.data_manager.add_savings_account(
                 name=name_entry.get(),
                 bank=bank_entry.get(),
@@ -404,7 +424,9 @@ class SavingsTab:
                 interest_rate=float(rate_entry.get() or 0),
                 account_type=type_var.get(),
                 opened_date=date_entry.get_date().strftime("%Y-%m-%d"),
-                notes=notes_text.get(1.0, tk.END).strip()
+                notes=notes_text.get(1.0, tk.END).strip(),
+                show_on_home=show_on_home_var.get(),
+                goal_amount=goal_amount
             )
 
             if result:
@@ -413,7 +435,7 @@ class SavingsTab:
             else:
                 show_error(dialog, "Error", "Failed to save savings account")
 
-        ttk.Button(dialog, text="Save", command=save).grid(row=7, column=0, columnspan=2, pady=10)
+        ttk.Button(dialog, text="Save", command=save).grid(row=10, column=0, columnspan=2, pady=10)
         center_dialog(dialog, self.frame)
         dialog.deiconify()
         dialog.grab_set()
@@ -439,6 +461,7 @@ class SavingsTab:
         ttk.Label(dialog, text="Purchase Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
         date_entry = DateEntry(dialog, width=27, dateformat='%Y-%m-%d')
         date_entry.grid(row=2, column=1, padx=5, pady=5)
+        bind_date_autoformat(date_entry.entry)
 
         ttk.Label(dialog, text="Purchase Price:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
         purchase_entry = ttk.Entry(dialog, width=30)
@@ -546,6 +569,7 @@ class SavingsTab:
         ttk.Label(dialog, text="Date:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         date_entry = DateEntry(dialog, width=27, dateformat='%Y-%m-%d')
         date_entry.grid(row=0, column=1, padx=5, pady=5)
+        bind_date_autoformat(date_entry.entry)
 
         ttk.Label(dialog, text=amount_label).grid(row=1, column=0, sticky='e', padx=5, pady=5)
         amount_entry = ttk.Entry(dialog, width=30)
@@ -617,7 +641,28 @@ class SavingsTab:
         notes_text.grid(row=5, column=1, padx=5, pady=5)
         notes_text.insert(1.0, account.get('notes', ''))
 
+        # Show on Home Tab option
+        show_on_home_var = tk.BooleanVar(value=bool(account.get('show_on_home', 0)))
+        ttk.Checkbutton(dialog, text="Show on Home Tab", variable=show_on_home_var).grid(
+            row=6, column=0, columnspan=2, pady=5)
+
+        # Goal Amount
+        ttk.Label(dialog, text="Goal Amount:").grid(row=7, column=0, sticky='e', padx=5, pady=5)
+        goal_entry = ttk.Entry(dialog, width=30)
+        goal_entry.grid(row=7, column=1, padx=5, pady=5)
+        if account.get('goal_amount'):
+            goal_entry.insert(0, str(account['goal_amount']))
+        ttk.Label(dialog, text="(optional - for tracking progress)", foreground='gray').grid(
+            row=8, column=1, sticky='w', padx=5)
+
         def save():
+            goal_amount = None
+            if goal_entry.get().strip():
+                try:
+                    goal_amount = float(goal_entry.get().replace(',', '').replace('$', ''))
+                except ValueError:
+                    pass
+
             self.data_manager.update_savings_account(
                 account_id,
                 name=name_entry.get(),
@@ -625,12 +670,14 @@ class SavingsTab:
                 balance=float(balance_entry.get() or 0),
                 interest_rate=float(rate_entry.get() or 0),
                 account_type=type_var.get(),
-                notes=notes_text.get(1.0, tk.END).strip()
+                notes=notes_text.get(1.0, tk.END).strip(),
+                show_on_home=show_on_home_var.get(),
+                goal_amount=goal_amount
             )
             self.refresh_callback()
             dialog.destroy()
 
-        ttk.Button(dialog, text="Save", command=save).grid(row=6, column=0, columnspan=2, pady=10)
+        ttk.Button(dialog, text="Save", command=save).grid(row=9, column=0, columnspan=2, pady=10)
         center_dialog(dialog, self.frame)
         dialog.deiconify()
         dialog.grab_set()

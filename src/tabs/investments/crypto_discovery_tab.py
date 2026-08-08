@@ -16,7 +16,7 @@ from typing import Callable, Dict, List, Optional
 import threading
 
 from Logger import Logger
-from utils import show_info, show_warning, show_error
+from utils import show_info, show_warning, show_error, bind_date_autoformat
 from crypto_cache import (
     get_cache, fetch_top_cryptos, fetch_price_history,
     calculate_period_change, is_shutting_down, batch_fetch_price_history,
@@ -1358,6 +1358,7 @@ class CryptoDiscoveryTab:
         ttk.Label(form, text="Purchase Date:").grid(row=2, column=0, sticky='w', pady=5)
         date_entry = DateEntry(form, width=18)
         date_entry.grid(row=2, column=1, sticky='w', pady=5, padx=(10, 0))
+        bind_date_autoformat(date_entry.entry)
 
         # Buttons
         btn_frame = ttk.Frame(content)

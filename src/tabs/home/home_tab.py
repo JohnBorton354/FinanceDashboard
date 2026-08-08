@@ -13,7 +13,7 @@ import pandas as pd
 from datetime import datetime
 from typing import Callable
 from Logger import *
-from utils import show_info, show_error, ask_yes_no
+from utils import show_info, show_error, ask_yes_no, bind_date_autoformat
 from constants import (INCOME_CATEGORIES, EXPENSE_CATEGORIES, CONTRIBUTION_CATEGORIES,
                        INCOME_SUBCATEGORIES, EXPENSE_SUBCATEGORIES, CONTRIBUTION_SUBCATEGORIES)
 from scaling import (ScalingManager, FontSizes, get_scaled_font, get_scaled_dimension)
@@ -101,11 +101,13 @@ class HomeTab:
         self.filter_date_start = DateEntry(ctrl_frame, width=12, dateformat='%Y-%m-%d')
         self.filter_date_start.pack(side=tk.LEFT, padx=(0, 10))
         self.filter_date_start.bind('<<DateEntrySelected>>', lambda e: self.update_dashboard())
+        bind_date_autoformat(self.filter_date_start.entry)
 
         ttk.Label(ctrl_frame, text="Date To:").pack(side=tk.LEFT, padx=(0, 5))
         self.filter_date_end = DateEntry(ctrl_frame, width=12, dateformat='%Y-%m-%d')
         self.filter_date_end.pack(side=tk.LEFT, padx=(0, 15))
         self.filter_date_end.bind('<<DateEntrySelected>>', lambda e: self.update_dashboard())
+        bind_date_autoformat(self.filter_date_end.entry)
 
         ttk.Button(ctrl_frame, text="Clear Filters", command=self._clear_date_filters).pack(side='left', padx=5)
         ttk.Button(ctrl_frame, text="Clear All Data", command=self.delete_all_data).pack(side='left', padx=5)
@@ -638,49 +640,22 @@ class HomeTab:
                                           wraplength=get_scaled_dimension(380), justify="left")
         self.month_risk_label.pack(fill="x", anchor="w")
 
-        # Emergency Fund section
-        emergency_frame = ttk.LabelFrame(main_frame, text="Emergency Fund", padding=10)
-        emergency_frame.pack(fill="x", pady=(10, 0))
+        # Tracked Accounts section (pinned savings accounts)
+        self.tracked_accounts_frame = ttk.LabelFrame(main_frame, text="Tracked Accounts", padding=10)
+        self.tracked_accounts_frame.pack(fill="x", pady=(10, 0))
 
-        emergency_content = ttk.Frame(emergency_frame)
-        emergency_content.pack(fill="x")
+        # Container for dynamic account widgets
+        self.tracked_accounts_container = ttk.Frame(self.tracked_accounts_frame)
+        self.tracked_accounts_container.pack(fill="x")
 
-        # Left side: progress info
-        left_emergency = ttk.Frame(emergency_content)
-        left_emergency.pack(side="left", expand=True, fill="x")
-
-        self.emergency_fund_label = ttk.Label(
-            left_emergency,
-            text="Not configured",
-            font=get_scaled_font("Arial", FontSizes.MEDIUM)
-        )
-        self.emergency_fund_label.pack(anchor="w")
-
-        self.emergency_fund_progress = ttk.Progressbar(
-            left_emergency,
-            length=get_scaled_dimension(250),
-            mode='determinate'
-        )
-        self.emergency_fund_progress.pack(anchor="w", pady=(5, 0))
-
-        # Right side: months covered
-        right_emergency = ttk.Frame(emergency_content)
-        right_emergency.pack(side="right", padx=20)
-
-        self.emergency_months_label = ttk.Label(
-            right_emergency,
-            text="",
-            font=get_scaled_font("Arial", FontSizes.LARGE, "bold")
-        )
-        self.emergency_months_label.pack()
-
-        self.emergency_status_label = ttk.Label(
-            right_emergency,
-            text="",
+        # Placeholder when no accounts are tracked
+        self.no_tracked_accounts_label = ttk.Label(
+            self.tracked_accounts_container,
+            text="No accounts tracked. Mark accounts as 'Show on Home Tab' in the Savings tab.",
             font=get_scaled_font("Arial", FontSizes.SMALL),
             foreground="gray"
         )
-        self.emergency_status_label.pack()
+        self.no_tracked_accounts_label.pack(anchor="w")
 
 
     # ---------------- DASHBOARD UPDATE ---------------- #
@@ -823,79 +798,97 @@ class HomeTab:
         self._update_emergency_fund_status()
 
     def _update_emergency_fund_status(self):
-        """Update the emergency fund section based on profile settings"""
+        """Update the tracked accounts section with pinned savings accounts"""
         try:
-            # Get profile settings
-            profile = self.transaction_manager.get_user_profile()
-            if not profile:
-                self.emergency_fund_label.config(text="Set up in Profile tab")
-                self.emergency_fund_progress['value'] = 0
-                self.emergency_months_label.config(text="")
-                self.emergency_status_label.config(text="")
+            # Clear existing widgets
+            for widget in self.tracked_accounts_container.winfo_children():
+                widget.destroy()
+
+            # Get pinned accounts
+            pinned_accounts = self.transaction_manager.get_home_pinned_accounts()
+
+            if not pinned_accounts:
+                # Show placeholder message
+                ttk.Label(
+                    self.tracked_accounts_container,
+                    text="No accounts tracked. Mark accounts as 'Show on Home Tab' in the Savings tab.",
+                    font=get_scaled_font("Arial", FontSizes.SMALL),
+                    foreground="gray"
+                ).pack(anchor="w")
                 return
 
-            target_months_str = profile.get('emergency_fund_months', '6')
-            account_name = profile.get('emergency_fund_account', '(Not tracked)')
+            # Create widget for each pinned account
+            for i, account in enumerate(pinned_accounts):
+                if i > 0:
+                    ttk.Separator(self.tracked_accounts_container, orient='horizontal').pack(
+                        fill='x', pady=8)
 
-            try:
-                target_months = int(target_months_str)
-            except ValueError:
-                target_months = 6
+                account_frame = ttk.Frame(self.tracked_accounts_container)
+                account_frame.pack(fill="x", pady=2)
 
-            # Get average monthly expenses
-            avg_expenses = self.transaction_manager.get_average_monthly_expenses(months=6)
-            if avg_expenses <= 0:
-                self.emergency_fund_label.config(text="No expense data available")
-                self.emergency_fund_progress['value'] = 0
-                self.emergency_months_label.config(text="")
-                self.emergency_status_label.config(text="")
-                return
+                # Account info row
+                info_row = ttk.Frame(account_frame)
+                info_row.pack(fill="x")
 
-            # Calculate target
-            target_amount = avg_expenses * target_months
+                # Account name and type
+                name_text = account['name']
+                if account.get('account_type'):
+                    name_text += f" ({account['account_type']})"
+                ttk.Label(
+                    info_row,
+                    text=name_text,
+                    font=get_scaled_font("Arial", FontSizes.MEDIUM, "bold")
+                ).pack(side="left")
 
-            # Get current balance if account is linked
-            current_balance = 0
-            if account_name and account_name != "(Not tracked)":
-                savings_df = self.transaction_manager.get_savings_accounts_df()
-                if not savings_df.empty:
-                    account_row = savings_df[savings_df['name'] == account_name]
-                    if not account_row.empty:
-                        account_id = account_row.iloc[0]['id']
-                        current_balance = self.transaction_manager.get_savings_effective_balance(account_id)
-
-            # Calculate progress
-            progress_pct = (current_balance / target_amount) * 100 if target_amount > 0 else 0
-            months_covered = current_balance / avg_expenses if avg_expenses > 0 else 0
-
-            # Update UI
-            self.emergency_fund_progress['value'] = min(progress_pct, 100)
-
-            if account_name and account_name != "(Not tracked)":
-                self.emergency_fund_label.config(
-                    text=f"${current_balance:,.0f} / ${target_amount:,.0f} ({progress_pct:.0f}%)"
+                # Current balance
+                balance = account.get('balance', 0) or 0
+                balance_label = ttk.Label(
+                    info_row,
+                    text=f"${balance:,.2f}",
+                    font=get_scaled_font("Arial", FontSizes.MEDIUM)
                 )
-            else:
-                self.emergency_fund_label.config(
-                    text=f"Target: ${target_amount:,.0f} ({target_months} mo × ${avg_expenses:,.0f}/mo)"
-                )
+                balance_label.pack(side="right")
 
-            # Months covered display
-            self.emergency_months_label.config(text=f"{months_covered:.1f} months")
+                # Progress bar and goal (if goal is set)
+                goal_amount = account.get('goal_amount')
+                if goal_amount and goal_amount > 0:
+                    progress_row = ttk.Frame(account_frame)
+                    progress_row.pack(fill="x", pady=(4, 0))
 
-            # Status text and color
-            if months_covered >= target_months:
-                self.emergency_status_label.config(text="Goal reached!", foreground="#44ff44")
-            elif months_covered >= target_months * 0.75:
-                self.emergency_status_label.config(text="Almost there", foreground="#ffaa00")
-            elif months_covered >= target_months * 0.5:
-                self.emergency_status_label.config(text="Making progress", foreground="#4a90e2")
-            else:
-                self.emergency_status_label.config(text="Keep saving", foreground="gray")
+                    progress_pct = min((balance / goal_amount) * 100, 100)
+                    progress_bar = ttk.Progressbar(
+                        progress_row,
+                        length=get_scaled_dimension(300),
+                        mode='determinate',
+                        value=progress_pct
+                    )
+                    progress_bar.pack(side="left")
+
+                    # Goal text
+                    if progress_pct >= 100:
+                        goal_text = f"Goal reached! (${goal_amount:,.0f})"
+                        goal_color = "#44ff44"
+                    else:
+                        remaining = goal_amount - balance
+                        goal_text = f"${remaining:,.0f} to go ({progress_pct:.0f}% of ${goal_amount:,.0f})"
+                        goal_color = "gray"
+
+                    ttk.Label(
+                        progress_row,
+                        text=goal_text,
+                        font=get_scaled_font("Arial", FontSizes.SMALL),
+                        foreground=goal_color
+                    ).pack(side="left", padx=(10, 0))
 
         except Exception as e:
-            self.logger.error(f"Error updating emergency fund status: {e}")
-            self.emergency_fund_label.config(text="Error loading data")
+            self.logger.error(f"Error updating tracked accounts: {e}")
+            for widget in self.tracked_accounts_container.winfo_children():
+                widget.destroy()
+            ttk.Label(
+                self.tracked_accounts_container,
+                text="Error loading tracked accounts",
+                foreground="red"
+            ).pack(anchor="w")
 
     def _update_budget_status(self):
         """Update the budget status section with current year and month status"""
@@ -1941,15 +1934,15 @@ class HomeTab:
         symbols = all_holdings['symbol'].unique().tolist()
         price_history = {}
 
-        # for symbol in symbols:
-        #     try:
-        #         ticker = rate_limited_ticker(symbol)
-        #         # Fetch max history to cover all date ranges
-        #         hist = ticker.history(period="5y")
-        #         if not hist.empty:
-        #             price_history[symbol] = hist['Close'].to_dict()
-        #     except Exception as e:
-        #         self.logger.error(f"Error fetching history for {symbol}: {e}")
+        for symbol in symbols:
+            try:
+                ticker = rate_limited_ticker(symbol)
+                # Fetch max history to cover all date ranges
+                hist = ticker.history(period="5y")
+                if not hist.empty:
+                    price_history[symbol] = hist['Close'].to_dict()
+            except Exception as e:
+                self.logger.error(f"Error fetching history for {symbol}: {e}")
 
         if not price_history:
             self.chart_dates = []

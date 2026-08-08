@@ -236,6 +236,8 @@ TABLES["savings_accounts"] = Table(
         Column("balance", ColumnType.REAL, default=0),
         Column("interest_rate", ColumnType.REAL, default=0),
         Column("account_type", ColumnType.TEXT),
+        Column("show_on_home", ColumnType.INTEGER, default=0),
+        Column("goal_amount", ColumnType.REAL),
         notes_column(),
         created_at_column(),
         updated_at_column(),
@@ -697,6 +699,8 @@ MIGRATIONS: List[Migration] = [
     Migration("custom_categories", "budget_period", ColumnType.TEXT, "monthly"),
     Migration("tax_data", "bonus", ColumnType.REAL, 0),
     Migration("tax_data", "city", ColumnType.TEXT, ""),
+    Migration("savings_accounts", "show_on_home", ColumnType.INTEGER, 0),
+    Migration("savings_accounts", "goal_amount", ColumnType.REAL),
 ]
 
 

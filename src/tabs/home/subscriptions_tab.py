@@ -17,6 +17,7 @@ from constants import (
     SUBSCRIPTION_FREQUENCIES
 )
 from scaling import FontSizes, get_scaled_font
+from utils import bind_date_autoformat
 
 
 class SubscriptionsTab:
@@ -547,6 +548,7 @@ class SubscriptionsTab:
             except Exception:
                 pass
         start_date_entry.pack(side='left', padx=5)
+        bind_date_autoformat(start_date_entry.entry)
 
         # End Date (optional)
         row = ttk.Frame(main_frame)
@@ -561,6 +563,7 @@ class SubscriptionsTab:
             except Exception:
                 pass
         end_date_entry.pack(side='left', padx=5)
+        bind_date_autoformat(end_date_entry.entry)
         ttk.Label(row, text="(optional)", foreground='gray').pack(side='left', padx=5)
 
         # Notes

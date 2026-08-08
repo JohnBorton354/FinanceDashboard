@@ -8,7 +8,113 @@ from typing import Optional, Callable
 import tkinter as tk
 from tkinter import ttk
 import ttkbootstrap as tb
+import re
 from constants import *
+
+
+def auto_format_date(date_str: str) -> str:
+    """
+    Auto-format various date input formats to YYYY-MM-DD.
+    Accepts: MMDDYYYY, MMDDYY, MM/DD/YYYY, MM-DD-YYYY, YYYY-MM-DD, DDMMYYYY, etc.
+    Returns the formatted date or original string if parsing fails.
+    """
+    date_str = date_str.strip()
+    if not date_str:
+        return date_str
+
+    # Already in correct format
+    if re.match(r'^\d{4}-\d{2}-\d{2}$', date_str):
+        return date_str
+
+    # Try various formats with separators
+    formats_to_try = [
+        '%m/%d/%Y',      # 07/22/2024
+        '%m-%d-%Y',      # 07-22-2024
+        '%m/%d/%y',      # 07/22/24
+        '%m-%d-%y',      # 07-22-24
+        '%Y/%m/%d',      # 2024/07/22
+        '%d/%m/%Y',      # 22/07/2024 (European)
+        '%d-%m-%Y',      # 22-07-2024 (European)
+        '%d/%m/%y',      # 22/07/24 (European)
+        '%d-%m-%y',      # 22-07-24 (European)
+    ]
+
+    for fmt in formats_to_try:
+        try:
+            dt = datetime.strptime(date_str, fmt)
+            return dt.strftime('%Y-%m-%d')
+        except ValueError:
+            continue
+
+    # Try numeric-only formats (no separators)
+    digits_only = re.sub(r'\D', '', date_str)
+
+    if len(digits_only) == 8:
+        # Try MMDDYYYY first (US format)
+        try:
+            dt = datetime.strptime(digits_only, '%m%d%Y')
+            if 1 <= dt.month <= 12 and 1 <= dt.day <= 31:
+                return dt.strftime('%Y-%m-%d')
+        except ValueError:
+            pass
+        # Try YYYYMMDD
+        try:
+            dt = datetime.strptime(digits_only, '%Y%m%d')
+            return dt.strftime('%Y-%m-%d')
+        except ValueError:
+            pass
+        # Try DDMMYYYY (European)
+        try:
+            dt = datetime.strptime(digits_only, '%d%m%Y')
+            if 1 <= dt.month <= 12 and 1 <= dt.day <= 31:
+                return dt.strftime('%Y-%m-%d')
+        except ValueError:
+            pass
+
+    elif len(digits_only) == 6:
+        # Try MMDDYY first (US format)
+        try:
+            dt = datetime.strptime(digits_only, '%m%d%y')
+            if 1 <= dt.month <= 12 and 1 <= dt.day <= 31:
+                return dt.strftime('%Y-%m-%d')
+        except ValueError:
+            pass
+        # Try DDMMYY (European)
+        try:
+            dt = datetime.strptime(digits_only, '%d%m%y')
+            if 1 <= dt.month <= 12 and 1 <= dt.day <= 31:
+                return dt.strftime('%Y-%m-%d')
+        except ValueError:
+            pass
+
+    # Return original if nothing worked
+    return date_str
+
+
+def bind_date_autoformat(entry_widget, string_var=None):
+    """
+    Bind auto-formatting to a date entry widget.
+    Call this on any Entry or DateEntry widget that accepts date input.
+
+    Args:
+        entry_widget: The Entry widget to bind
+        string_var: Optional StringVar to update (if using Entry with textvariable)
+    """
+    def on_focus_out(event):
+        if string_var:
+            current = string_var.get()
+            formatted = auto_format_date(current)
+            if formatted != current:
+                string_var.set(formatted)
+        elif hasattr(entry_widget, 'get') and hasattr(entry_widget, 'delete') and hasattr(entry_widget, 'insert'):
+            current = entry_widget.get()
+            formatted = auto_format_date(current)
+            if formatted != current:
+                entry_widget.delete(0, tk.END)
+                entry_widget.insert(0, formatted)
+
+    entry_widget.bind('<FocusOut>', on_focus_out, add='+')
+    return entry_widget
 
 
 def center_dialog(dialog: tk.Toplevel, parent: tk.Widget = None):

@@ -17,7 +17,7 @@ import threading
 import requests
 
 from Logger import Logger
-from utils import show_info, show_warning, show_error
+from utils import show_info, show_warning, show_error, bind_date_autoformat
 from stock_cache import get_cache, rate_limited_ticker, rate_limited_download, get_rate_limiter, calculate_period_change, is_api_queries_disabled
 from scaling import FontSizes, get_scaled_font, scaled_dialog_size
 # SettingsTab imported late in _start_preload to avoid circular import
@@ -3022,6 +3022,7 @@ class StockDiscoveryTab:
         ttk.Label(date_frame, text="Purchase Date:").pack(side='left', padx=(0, 10))
         date_entry = DateEntry(date_frame, width=15)
         date_entry.pack(side='left')
+        bind_date_autoformat(date_entry.entry)
 
         # Buttons
         btn_frame = ttk.Frame(main_frame)

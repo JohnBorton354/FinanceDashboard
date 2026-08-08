@@ -13,69 +13,10 @@ import re
 import numpy as np
 import pandas as pd
 from Logger import *
-from utils import center_dialog, show_info, show_warning, show_error, ask_yes_no
+from utils import center_dialog, show_warning, show_error, ask_yes_no, bind_date_autoformat
 from scaling import FontSizes, get_scaled_font, ScalingManager
 
 from constants import *
-
-
-def auto_format_date(date_str: str) -> str:
-    """
-    Auto-format various date input formats to YYYY-MM-DD.
-    Accepts: MMDDYYYY, MMDDYY, MM/DD/YYYY, MM-DD-YYYY, YYYY-MM-DD, etc.
-    Returns the formatted date or original string if parsing fails.
-    """
-    date_str = date_str.strip()
-    if not date_str:
-        return date_str
-
-    # Already in correct format
-    if re.match(r'^\d{4}-\d{2}-\d{2}$', date_str):
-        return date_str
-
-    # Try various formats
-    formats_to_try = [
-        ('%m/%d/%Y', None),      # 07/22/2024
-        ('%m-%d-%Y', None),      # 07-22-2024
-        ('%m/%d/%y', None),      # 07/22/24
-        ('%m-%d-%y', None),      # 07-22-24
-        ('%Y/%m/%d', None),      # 2024/07/22
-    ]
-
-    for fmt, _ in formats_to_try:
-        try:
-            dt = datetime.strptime(date_str, fmt)
-            return dt.strftime('%Y-%m-%d')
-        except ValueError:
-            continue
-
-    # Try numeric-only formats (no separators)
-    digits_only = re.sub(r'\D', '', date_str)
-
-    if len(digits_only) == 8:
-        # Try MMDDYYYY
-        try:
-            dt = datetime.strptime(digits_only, '%m%d%Y')
-            return dt.strftime('%Y-%m-%d')
-        except ValueError:
-            pass
-        # Try YYYYMMDD
-        try:
-            dt = datetime.strptime(digits_only, '%Y%m%d')
-            return dt.strftime('%Y-%m-%d')
-        except ValueError:
-            pass
-
-    elif len(digits_only) == 6:
-        # Try MMDDYY
-        try:
-            dt = datetime.strptime(digits_only, '%m%d%y')
-            return dt.strftime('%Y-%m-%d')
-        except ValueError:
-            pass
-
-    # Return original if nothing worked
-    return date_str
 
 
 class InputTab:
@@ -162,11 +103,13 @@ class InputTab:
         self.filter_date_start = DateEntry(filter_frame, width=18, dateformat='%Y-%m-%d')
         self.filter_date_start.pack(fill='x', pady=(0, 5), padx=8)
         self.filter_date_start.bind('<<DateEntrySelected>>', lambda e: self.apply_filters())
+        bind_date_autoformat(self.filter_date_start.entry)
 
         ttk.Label(filter_frame, text="Date To:").pack(anchor='w', padx=8)
         self.filter_date_end = DateEntry(filter_frame, width=18, dateformat='%Y-%m-%d')
         self.filter_date_end.pack(fill='x', pady=(0, 5), padx=8)
         self.filter_date_end.bind('<<DateEntrySelected>>', lambda e: self.apply_filters())
+        bind_date_autoformat(self.filter_date_end.entry)
 
         # Type filter
         ttk.Label(filter_frame, text="Type:").pack(anchor='w', padx=8)
@@ -298,6 +241,7 @@ class InputTab:
         ttk.Label(form_frame, text="Date:").grid(row=0, column=0, sticky='e', pady=5, padx=5)
         date_entry = DateEntry(form_frame, width=15, dateformat='%Y-%m-%d')
         date_entry.grid(row=0, column=1, sticky='w', pady=5, padx=5)
+        bind_date_autoformat(date_entry.entry)
 
         # Type
         ttk.Label(form_frame, text="Type:").grid(row=1, column=0, sticky='e', pady=5, padx=5)
@@ -359,9 +303,14 @@ class InputTab:
         type_combo.bind('<<ComboboxSelected>>', update_categories)
         category_combo.bind('<<ComboboxSelected>>', update_subcategories)
 
+        # Add Another checkbox
+        add_another_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(form_frame, text="Add Another", variable=add_another_var).grid(
+            row=6, column=0, columnspan=2, pady=(10, 0))
+
         # Buttons
         button_frame = ttk.Frame(form_frame)
-        button_frame.grid(row=6, column=0, columnspan=2, pady=20)
+        button_frame.grid(row=7, column=0, columnspan=2, pady=(10, 20))
 
         def save_transaction():
             # Validate
@@ -424,9 +373,15 @@ class InputTab:
                         is_new_value=asset_update_info['is_new_value']
                     )
 
-                dialog.destroy()
                 self.update_display()
                 self.refresh_other_tabs_callback()
+
+                if add_another_var.get():
+                    # Clear amount and description for next entry
+                    amount_var.set('')
+                    description_var.set('')
+                else:
+                    dialog.destroy()
             else:
                 show_error(dialog, "Error", "Failed to add transaction.")
 
@@ -615,12 +570,7 @@ class InputTab:
         date_var = tk.StringVar(value=transaction.loc[0,'date'].date())
         date_entry = ttk.Entry(dialog, textvariable=date_var, width=30)
         date_entry.grid(row=0, column=1, sticky='w', padx=10, pady=5)
-
-        # Auto-format date on focus out
-        def format_date_on_blur(event):
-            formatted = auto_format_date(date_var.get())
-            date_var.set(formatted)
-        date_entry.bind('<FocusOut>', format_date_on_blur)
+        bind_date_autoformat(date_entry, date_var)
         
         # Type
         ttk.Label(dialog, text="Type:").grid(row=1, column=0, sticky='w', padx=10, pady=5)
@@ -735,7 +685,6 @@ class InputTab:
 
                 # Refresh other tabs but not this one to preserve user's place
                 self.refresh_other_tabs_callback()
-                show_info(dialog, "Success", "Transaction updated successfully!")
                 dialog.destroy()
             else:
                 show_error(dialog, "Error", "Failed to save changes.")
@@ -1094,9 +1043,7 @@ class InputTab:
                 # Refresh other tabs (Home, Budget, etc.) but not this one
                 self.refresh_other_tabs_callback()
 
-                if failed_count == 0:
-                    show_info(self.frame, "Success", f"{deleted_count} transaction(s) deleted successfully!")
-                else:
+                if failed_count > 0:
                     show_warning(self.frame, "Partial Success",
                                 f"Deleted {deleted_count} transaction(s), {failed_count} failed.")
 

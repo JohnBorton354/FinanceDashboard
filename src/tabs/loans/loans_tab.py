@@ -15,7 +15,7 @@ import numpy as np
 from datetime import datetime, timedelta
 from typing import Callable
 from Logger import Logger
-from utils import center_dialog, show_info, show_warning, show_error, ask_yes_no
+from utils import center_dialog, show_info, show_warning, show_error, ask_yes_no, bind_date_autoformat
 from scaling import FontSizes, get_scaled_font
 
 
@@ -345,6 +345,7 @@ class LoansTab:
         ttk.Label(dialog, text="Origination Date:").grid(row=2, column=0, sticky='e', padx=5, pady=5)
         date_entry = DateEntry(dialog, width=27, dateformat='%Y-%m-%d')
         date_entry.grid(row=2, column=1, padx=5, pady=5)
+        bind_date_autoformat(date_entry.entry)
 
         ttk.Label(dialog, text="Original Amount:").grid(row=3, column=0, sticky='e', padx=5, pady=5)
         amount_entry = ttk.Entry(dialog, width=30)
@@ -503,6 +504,7 @@ class LoansTab:
         ttk.Label(dialog, text="Date:").grid(row=0, column=0, sticky='e', padx=5, pady=5)
         date_entry = DateEntry(dialog, width=27, dateformat='%Y-%m-%d')
         date_entry.grid(row=0, column=1, padx=5, pady=5)
+        bind_date_autoformat(date_entry.entry)
 
         ttk.Label(dialog, text="Payment Amount:").grid(row=1, column=0, sticky='e', padx=5, pady=5)
         amount_entry = ttk.Entry(dialog, width=30)
