@@ -1,0 +1,340 @@
+import { useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Plus, Trash2, Edit2, Car, Home, Laptop, Package } from 'lucide-react';
+import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts';
+import { api } from '../api/client';
+import { Button } from '../components/Button';
+import { Modal } from '../components/Modal';
+import { Input } from '../components/Input';
+import { Select } from '../components/Select';
+import type { Asset } from '../types';
+
+const ASSET_CATEGORIES = [
+  { value: 'Vehicle', label: 'Vehicle' },
+  { value: 'Real Estate', label: 'Real Estate' },
+  { value: 'Electronics', label: 'Electronics' },
+  { value: 'Furniture', label: 'Furniture' },
+  { value: 'Jewelry', label: 'Jewelry' },
+  { value: 'Collectibles', label: 'Collectibles' },
+  { value: 'Equipment', label: 'Equipment' },
+  { value: 'Other', label: 'Other' },
+];
+
+const COLORS = ['#4a90e2', '#6bcf7f', '#ff6b6b', '#ffd93d', '#9b59b6', '#1abc9c', '#e67e22', '#3498db'];
+
+function formatMoney(amount: number): string {
+  return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function getCategoryIcon(category: string) {
+  switch (category) {
+    case 'Vehicle':
+      return <Car size={20} />;
+    case 'Real Estate':
+      return <Home size={20} />;
+    case 'Electronics':
+      return <Laptop size={20} />;
+    default:
+      return <Package size={20} />;
+  }
+}
+
+export default function Assets() {
+  const queryClient = useQueryClient();
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [editAsset, setEditAsset] = useState<Asset | null>(null);
+
+  const { data: assets, isLoading } = useQuery({
+    queryKey: ['assets'],
+    queryFn: () => api.assets.list(),
+  });
+
+  const createMutation = useMutation({
+    mutationFn: (data: Omit<Asset, 'id'>) => api.assets.create(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['assets'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      setShowAddModal(false);
+    },
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: ({ id, data }: { id: number; data: Partial<Asset> }) =>
+      api.assets.update(id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['assets'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      setEditAsset(null);
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => api.assets.delete(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['assets'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+    },
+  });
+
+  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+
+    const data = {
+      name: formData.get('name') as string,
+      category: formData.get('category') as string,
+      purchase_date: formData.get('purchase_date') as string || undefined,
+      purchase_price: parseFloat(formData.get('purchase_price') as string) || 0,
+      current_value: parseFloat(formData.get('current_value') as string) || 0,
+      notes: formData.get('notes') as string || undefined,
+    };
+
+    if (editAsset) {
+      updateMutation.mutate({ id: editAsset.id, data });
+    } else {
+      createMutation.mutate(data);
+    }
+  };
+
+  const totalPurchaseValue = assets?.reduce((sum, a) => sum + a.purchase_price, 0) || 0;
+  const totalCurrentValue = assets?.reduce((sum, a) => sum + a.current_value, 0) || 0;
+  const totalDepreciation = totalPurchaseValue - totalCurrentValue;
+
+  // Group by category for pie chart
+  const categoryData = assets?.reduce((acc: Record<string, number>, asset) => {
+    acc[asset.category] = (acc[asset.category] || 0) + asset.current_value;
+    return acc;
+  }, {});
+
+  const pieData = categoryData
+    ? Object.entries(categoryData).map(([category, value]) => ({ category, value }))
+    : [];
+
+  return (
+    <div className="p-6 space-y-6">
+      <div className="flex justify-between items-center">
+        <div>
+          <h1 className="text-2xl font-bold">Assets</h1>
+          <p className="text-gray-400">Track your property, vehicles, and valuables</p>
+        </div>
+        <Button onClick={() => setShowAddModal(true)}>
+          <Plus size={20} className="mr-2" />
+          Add Asset
+        </Button>
+      </div>
+
+      {/* Summary Cards */}
+      <div className="grid grid-cols-4 gap-4">
+        <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+          <div className="text-gray-400 text-sm">Total Assets</div>
+          <div className="text-2xl font-bold">{assets?.length || 0}</div>
+        </div>
+        <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+          <div className="text-gray-400 text-sm">Purchase Value</div>
+          <div className="text-2xl font-bold">{formatMoney(totalPurchaseValue)}</div>
+        </div>
+        <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+          <div className="text-gray-400 text-sm">Current Value</div>
+          <div className="text-2xl font-bold text-green-400">{formatMoney(totalCurrentValue)}</div>
+        </div>
+        <div className={`rounded-lg p-4 border ${totalDepreciation > 0 ? 'bg-red-900/30 border-red-700' : 'bg-green-900/30 border-green-700'}`}>
+          <div className="text-gray-400 text-sm">{totalDepreciation > 0 ? 'Depreciation' : 'Appreciation'}</div>
+          <div className={`text-2xl font-bold ${totalDepreciation > 0 ? 'text-red-400' : 'text-green-400'}`}>
+            {totalDepreciation > 0 ? '-' : '+'}{formatMoney(Math.abs(totalDepreciation))}
+          </div>
+        </div>
+      </div>
+
+      {/* Charts and Table */}
+      <div className="grid grid-cols-3 gap-6">
+        {/* Pie Chart */}
+        <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+          <h2 className="text-lg font-semibold mb-4">Value by Category</h2>
+          {pieData.length > 0 ? (
+            <ResponsiveContainer width="100%" height={250}>
+              <PieChart>
+                <Pie
+                  data={pieData}
+                  dataKey="value"
+                  nameKey="category"
+                  cx="50%"
+                  cy="50%"
+                  outerRadius={80}
+                  innerRadius={50}
+                  label={({ category, percent }) => `${category} (${(percent * 100).toFixed(0)}%)`}
+                  labelLine={{ stroke: '#888' }}
+                >
+                  {pieData.map((_, index) => (
+                    <Cell key={index} fill={COLORS[index % COLORS.length]} />
+                  ))}
+                </Pie>
+                <Tooltip
+                  contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
+                  formatter={(value: number) => [formatMoney(value), 'Value']}
+                />
+              </PieChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="h-[250px] flex items-center justify-center text-gray-400">
+              No assets to display
+            </div>
+          )}
+        </div>
+
+        {/* Assets Table */}
+        <div className="col-span-2 bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
+          <table className="w-full">
+            <thead className="bg-gray-700">
+              <tr>
+                <th className="text-left p-3">Asset</th>
+                <th className="text-left p-3">Category</th>
+                <th className="text-left p-3">Purchase Date</th>
+                <th className="text-right p-3">Purchase Price</th>
+                <th className="text-right p-3">Current Value</th>
+                <th className="text-right p-3">Change</th>
+                <th className="text-center p-3">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {isLoading ? (
+                <tr>
+                  <td colSpan={7} className="p-4 text-center text-gray-400">Loading...</td>
+                </tr>
+              ) : !assets?.length ? (
+                <tr>
+                  <td colSpan={7} className="p-4 text-center text-gray-400">
+                    No assets. Click "Add Asset" to track one.
+                  </td>
+                </tr>
+              ) : (
+                assets.map((asset: Asset) => {
+                  const change = asset.current_value - asset.purchase_price;
+                  const changePercent = asset.purchase_price > 0
+                    ? (change / asset.purchase_price) * 100
+                    : 0;
+                  const isPositive = change >= 0;
+
+                  return (
+                    <tr key={asset.id} className="border-t border-gray-700 hover:bg-gray-700/50">
+                      <td className="p-3">
+                        <div className="flex items-center gap-2">
+                          <span className="text-gray-400">{getCategoryIcon(asset.category)}</span>
+                          <span className="font-medium">{asset.name}</span>
+                        </div>
+                      </td>
+                      <td className="p-3">{asset.category}</td>
+                      <td className="p-3 text-gray-400">
+                        {asset.purchase_date ? new Date(asset.purchase_date).toLocaleDateString() : '-'}
+                      </td>
+                      <td className="p-3 text-right">{formatMoney(asset.purchase_price)}</td>
+                      <td className="p-3 text-right font-medium">{formatMoney(asset.current_value)}</td>
+                      <td className={`p-3 text-right ${isPositive ? 'text-green-400' : 'text-red-400'}`}>
+                        {isPositive ? '+' : ''}{formatMoney(change)}
+                        <span className="text-xs ml-1">({isPositive ? '+' : ''}{changePercent.toFixed(1)}%)</span>
+                      </td>
+                      <td className="p-3 text-center">
+                        <button
+                          className="p-1 hover:bg-gray-600 rounded mr-1"
+                          onClick={() => setEditAsset(asset)}
+                        >
+                          <Edit2 size={16} />
+                        </button>
+                        <button
+                          className="p-1 hover:bg-red-600 rounded"
+                          onClick={() => {
+                            if (window.confirm(`Are you sure you want to delete "${asset.name}"?`)) {
+                              deleteMutation.mutate(asset.id);
+                            }
+                          }}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Add/Edit Asset Modal */}
+      <Modal
+        isOpen={showAddModal || !!editAsset}
+        onClose={() => {
+          setShowAddModal(false);
+          setEditAsset(null);
+        }}
+        title={editAsset ? 'Edit Asset' : 'Add Asset'}
+      >
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <Input
+            name="name"
+            label="Asset Name"
+            placeholder="e.g., 2020 Honda Accord"
+            defaultValue={editAsset?.name}
+            required
+          />
+          <Select
+            name="category"
+            label="Category"
+            options={ASSET_CATEGORIES}
+            defaultValue={editAsset?.category || 'Vehicle'}
+            required
+          />
+          <Input
+            name="purchase_date"
+            type="date"
+            label="Purchase Date"
+            defaultValue={editAsset?.purchase_date}
+          />
+          <div className="grid grid-cols-2 gap-4">
+            <Input
+              name="purchase_price"
+              type="number"
+              step="0.01"
+              label="Purchase Price"
+              defaultValue={editAsset?.purchase_price}
+              required
+            />
+            <Input
+              name="current_value"
+              type="number"
+              step="0.01"
+              label="Current Value"
+              defaultValue={editAsset?.current_value}
+              required
+            />
+          </div>
+          <Input
+            name="notes"
+            label="Notes"
+            defaultValue={editAsset?.notes}
+          />
+
+          <div className="flex gap-2 pt-4">
+            <Button
+              type="submit"
+              variant="success"
+              className="flex-1"
+              disabled={createMutation.isPending || updateMutation.isPending}
+            >
+              {editAsset ? 'Save Changes' : 'Add Asset'}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                setShowAddModal(false);
+                setEditAsset(null);
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

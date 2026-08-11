@@ -25,8 +25,11 @@ def _get_data_manager():
     """Lazy getter for DataManager to avoid circular imports."""
     global _data_manager_instance
     if _data_manager_instance is None:
+        import os
         from data_manager import DataManager
-        _data_manager_instance = DataManager()
+        # Use absolute path to root finance_data.db to match API
+        db_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'finance_data.db'))
+        _data_manager_instance = DataManager(db_file=db_path)
     return _data_manager_instance
 
 # No longer using file-based caching - all data comes from SQLite database

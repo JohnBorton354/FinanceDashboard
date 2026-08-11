@@ -57,8 +57,13 @@ def get_logs_path(filename: str) -> str:
 def get_data_path(filename: str) -> str:
     """Get path for data files (database) in the Database subfolder.
 
-    Creates the Database folder if it doesn't exist.
+    If filename is already an absolute path, returns it directly.
+    Otherwise, creates the Database folder if it doesn't exist and returns path within it.
     """
+    # If already an absolute path, use it directly
+    if os.path.isabs(filename):
+        return filename
+
     base_path = get_app_base_path()
     db_folder = os.path.join(base_path, "Database")
 
@@ -3272,6 +3277,30 @@ class DataManager:
             self.logger.error(f"Error setting budget: {e}")
             return False
 
+    def save_budgets(self, budgets: Dict[str, float], period_type: str = 'monthly') -> bool:
+        """Save multiple budgets at once, replacing existing ones for the period type."""
+        self.logger.debug(f"Saving {len(budgets)} budgets")
+        try:
+            with self.get_connection() as conn:
+                self._create_budgets_table(conn)
+                cursor = conn.cursor()
+
+                # Clear existing budgets for this period type
+                cursor.execute('DELETE FROM budgets WHERE period_type = ?', (period_type,))
+
+                # Insert new budgets
+                for category, amount in budgets.items():
+                    if amount > 0:
+                        cursor.execute('''
+                            INSERT INTO budgets (category, amount, period_type)
+                            VALUES (?, ?, ?)
+                        ''', (category, amount, period_type))
+
+                return True
+        except Exception as e:
+            self.logger.error(f"Error saving budgets: {e}")
+            return False
+
     def delete_budget(self, category: str, period_type: str = 'monthly') -> bool:
         self.logger.debug("Entered")
         """Delete a budget for a category"""
@@ -4148,11 +4177,26 @@ class DataManager:
                                  end_date: str = None) -> Dict[str, float]:
         """Get price history for a stock. Returns {date: close_price}."""
         try:
-            stock_id = self.get_stock_id(symbol)
-            if not stock_id:
-                return {}
             with self.get_connection() as conn:
                 cursor = conn.cursor()
+                # Try stock_cache first (more complete data)
+                cursor.execute('SELECT id FROM stock_cache WHERE symbol = ?', (symbol.upper(),))
+                cache_row = cursor.fetchone()
+
+                stock_id = None
+                if cache_row:
+                    stock_id = cache_row[0]
+                else:
+                    # Fall back to stock_securities
+                    cursor.execute('SELECT id FROM stock_securities WHERE symbol = ?', (symbol.upper(),))
+                    sec_row = cursor.fetchone()
+                    if sec_row:
+                        stock_id = sec_row[0]
+
+                if not stock_id:
+                    print(f"[DEBUG] No stock_id found for {symbol}")
+                    return {}
+
                 query = 'SELECT date, close_price FROM stock_price_history WHERE stock_id = ?'
                 params = [stock_id]
                 if start_date:
@@ -4163,8 +4207,11 @@ class DataManager:
                     params.append(end_date)
                 query += ' ORDER BY date'
                 cursor.execute(query, params)
-                return {row[0]: row[1] for row in cursor.fetchall()}
+                results = cursor.fetchall()
+                print(f"[DEBUG] Found {len(results)} price history records for {symbol} (stock_id={stock_id})")
+                return {r[0]: r[1] for r in results}
         except Exception as e:
+            print(f"[DEBUG] Error getting stock price history for {symbol}: {e}")
             self.logger.error(f"Error getting stock price history: {e}")
             return {}
 
@@ -4383,6 +4430,394 @@ class DataManager:
         except Exception as e:
             self.logger.error(f"Error getting all securities: {e}")
             return []
+
+    def get_stock_period_change(self, symbol: str, period: str = '1mo') -> Optional[float]:
+        """Calculate percentage change over a period for a stock.
+
+        Returns None if not enough historical data.
+        """
+        try:
+            from datetime import datetime, timedelta
+
+            # Calculate start date based on period
+            end_date = datetime.now()
+            if period == '1w':
+                start_date = end_date - timedelta(days=7)
+            elif period == '1mo':
+                start_date = end_date - timedelta(days=30)
+            elif period == '3mo':
+                start_date = end_date - timedelta(days=90)
+            elif period == '6mo':
+                start_date = end_date - timedelta(days=180)
+            elif period == '1y':
+                start_date = end_date - timedelta(days=365)
+            else:
+                start_date = end_date - timedelta(days=30)
+
+            stock_id = self.get_stock_id(symbol)
+            if not stock_id:
+                return None
+
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                # Get the earliest price in the period and the latest price
+                cursor.execute('''
+                    SELECT
+                        (SELECT close_price FROM stock_price_history
+                         WHERE stock_id = ? AND date >= ? ORDER BY date ASC LIMIT 1) as start_price,
+                        (SELECT close_price FROM stock_price_history
+                         WHERE stock_id = ? ORDER BY date DESC LIMIT 1) as end_price
+                ''', (stock_id, start_date.strftime('%Y-%m-%d'), stock_id))
+                row = cursor.fetchone()
+                if row and row['start_price'] and row['end_price'] and row['start_price'] > 0:
+                    return ((row['end_price'] - row['start_price']) / row['start_price']) * 100
+                return None
+        except Exception as e:
+            self.logger.error(f"Error calculating period change for {symbol}: {e}")
+            return None
+
+    def get_bulk_stock_period_changes(self, symbols: List[str], period: str = '1mo') -> Dict[str, float]:
+        """Calculate percentage change over a period for multiple stocks efficiently."""
+        try:
+            from datetime import datetime, timedelta
+
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+
+                # Use current date as end_date
+                end_date = datetime.now()
+                end_str = end_date.strftime('%Y-%m-%d')
+
+                # Calculate start date based on period
+                if period == '1d':
+                    start_date = end_date - timedelta(days=1)
+                elif period == '5d' or period == '1w':
+                    start_date = end_date - timedelta(days=7)
+                elif period == '1mo':
+                    start_date = end_date - timedelta(days=30)
+                elif period == '3mo':
+                    start_date = end_date - timedelta(days=90)
+                elif period == '6mo':
+                    start_date = end_date - timedelta(days=180)
+                elif period == '1y':
+                    start_date = end_date - timedelta(days=365)
+                elif period == '2y':
+                    start_date = end_date - timedelta(days=730)
+                elif period == '5y':
+                    start_date = end_date - timedelta(days=1825)
+                else:
+                    start_date = end_date - timedelta(days=30)
+
+                start_str = start_date.strftime('%Y-%m-%d')
+
+                # Get start and end prices for all stocks in one query
+                cursor.execute('''
+                    SELECT
+                        sc.symbol,
+                        start_prices.close_price as start_price,
+                        end_prices.close_price as end_price
+                    FROM stock_cache sc
+                    LEFT JOIN (
+                        SELECT sph.stock_id, sph.close_price
+                        FROM stock_price_history sph
+                        INNER JOIN (
+                            SELECT stock_id, MIN(date) as min_date
+                            FROM stock_price_history
+                            WHERE date >= ?
+                            GROUP BY stock_id
+                        ) first_in_period ON sph.stock_id = first_in_period.stock_id AND sph.date = first_in_period.min_date
+                    ) start_prices ON sc.id = start_prices.stock_id
+                    LEFT JOIN (
+                        SELECT sph.stock_id, sph.close_price
+                        FROM stock_price_history sph
+                        INNER JOIN (
+                            SELECT stock_id, MAX(date) as max_date
+                            FROM stock_price_history
+                            GROUP BY stock_id
+                        ) latest ON sph.stock_id = latest.stock_id AND sph.date = latest.max_date
+                    ) end_prices ON sc.id = end_prices.stock_id
+                ''', (start_str,))
+
+                results = {}
+                for row in cursor.fetchall():
+                    if row['start_price'] and row['end_price'] and row['start_price'] > 0:
+                        change = ((row['end_price'] - row['start_price']) / row['start_price']) * 100
+                        results[row['symbol']] = change
+                return results
+        except Exception as e:
+            self.logger.error(f"Error calculating bulk period changes: {e}")
+            return {}
+
+    def get_all_securities_with_data(self) -> List[Dict]:
+        """Get all securities with their latest price and market cap data.
+
+        Returns list of dicts with keys:
+            symbol, name, sector, security_type, is_sp500,
+            price, prev_close, change, change_percent, market_cap, pe_ratio, last_updated
+        """
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                # Get latest prices for each stock (two most recent dates)
+                cursor.execute('''
+                    SELECT
+                        ss.symbol,
+                        ss.name,
+                        ss.sector,
+                        ss.security_type,
+                        MAX(ss.is_sp500) as is_sp500,
+                        ss.updated_at,
+                        latest_price.close_price as price,
+                        latest_price.date as price_date,
+                        latest_mcap.market_cap,
+                        latest_metrics.pe_ratio,
+                        latest_metrics.current_price as metrics_price
+                    FROM stock_securities ss
+                    LEFT JOIN stock_cache sc ON ss.symbol = sc.symbol
+                    LEFT JOIN (
+                        SELECT sph.stock_id, sph.close_price, sph.date
+                        FROM stock_price_history sph
+                        INNER JOIN (
+                            SELECT stock_id, MAX(date) as max_date
+                            FROM stock_price_history
+                            GROUP BY stock_id
+                        ) latest ON sph.stock_id = latest.stock_id AND sph.date = latest.max_date
+                    ) latest_price ON sc.id = latest_price.stock_id
+                    LEFT JOIN (
+                        SELECT smh.stock_id, smh.market_cap
+                        FROM stock_market_cap_history smh
+                        INNER JOIN (
+                            SELECT stock_id, MAX(date) as max_date
+                            FROM stock_market_cap_history
+                            GROUP BY stock_id
+                        ) latest ON smh.stock_id = latest.stock_id AND smh.date = latest.max_date
+                    ) latest_mcap ON sc.id = latest_mcap.stock_id
+                    LEFT JOIN (
+                        SELECT sdm.stock_id, sdm.pe_ratio, sdm.current_price
+                        FROM stock_daily_metrics sdm
+                        INNER JOIN (
+                            SELECT stock_id, MAX(date) as max_date
+                            FROM stock_daily_metrics
+                            GROUP BY stock_id
+                        ) latest ON sdm.stock_id = latest.stock_id AND sdm.date = latest.max_date
+                    ) latest_metrics ON sc.id = latest_metrics.stock_id
+                    GROUP BY ss.symbol
+                    ORDER BY ss.symbol
+                ''')
+                rows = cursor.fetchall()
+
+                # Build symbol to stock_id mapping for prev close lookup
+                symbol_to_stock_id = {}
+                cursor.execute('SELECT id, symbol FROM stock_cache')
+                for r in cursor.fetchall():
+                    symbol_to_stock_id[r['symbol']] = r['id']
+
+                # Get previous close for each stock (second most recent date)
+                prev_closes = {}
+                cursor.execute('''
+                    SELECT sc.symbol, sph.close_price
+                    FROM stock_price_history sph
+                    JOIN stock_cache sc ON sph.stock_id = sc.id
+                    WHERE (sph.stock_id, sph.date) IN (
+                        SELECT stock_id, MAX(date)
+                        FROM stock_price_history
+                        WHERE date < (
+                            SELECT MAX(date) FROM stock_price_history sph2
+                            WHERE sph2.stock_id = stock_price_history.stock_id
+                        )
+                        GROUP BY stock_id
+                    )
+                ''')
+                for r in cursor.fetchall():
+                    prev_closes[r['symbol']] = r['close_price']
+
+                result = []
+                for row in rows:
+                    price = row['price'] or row['metrics_price']
+                    prev_close = prev_closes.get(row['symbol'])
+                    change = None
+                    change_percent = None
+                    if price and prev_close and prev_close > 0:
+                        change = price - prev_close
+                        change_percent = (change / prev_close) * 100
+
+                    result.append({
+                        'symbol': row['symbol'],
+                        'name': row['name'],
+                        'sector': row['sector'],
+                        'security_type': row['security_type'],
+                        'is_sp500': bool(row['is_sp500']),
+                        'price': price,
+                        'change': change,
+                        'change_percent': change_percent,
+                        'market_cap': row['market_cap'],
+                        'pe_ratio': row['pe_ratio'],
+                        'last_updated': row['price_date'] or row['updated_at'],
+                    })
+                return result
+        except Exception as e:
+            self.logger.error(f"Error getting all securities with data: {e}")
+            return []
+
+    def get_all_crypto_with_data(self) -> List[Dict]:
+        """Get all cryptocurrencies with their latest price and market cap data.
+
+        Returns list of dicts with keys:
+            coin_id, symbol, name, price, change, change_percent, market_cap, last_updated
+        """
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT
+                        cc.coin_id,
+                        cc.symbol,
+                        cc.name,
+                        cc.created_at,
+                        latest_price.close_price as price,
+                        latest_price.date as price_date,
+                        latest_mcap.market_cap
+                    FROM crypto_cache cc
+                    LEFT JOIN (
+                        SELECT cph.crypto_id, cph.close_price, cph.date
+                        FROM crypto_price_history cph
+                        INNER JOIN (
+                            SELECT crypto_id, MAX(date) as max_date
+                            FROM crypto_price_history
+                            GROUP BY crypto_id
+                        ) latest ON cph.crypto_id = latest.crypto_id AND cph.date = latest.max_date
+                    ) latest_price ON cc.id = latest_price.crypto_id
+                    LEFT JOIN (
+                        SELECT cmh.crypto_id, cmh.market_cap
+                        FROM crypto_market_cap_history cmh
+                        INNER JOIN (
+                            SELECT crypto_id, MAX(date) as max_date
+                            FROM crypto_market_cap_history
+                            GROUP BY crypto_id
+                        ) latest ON cmh.crypto_id = latest.crypto_id AND cmh.date = latest.max_date
+                    ) latest_mcap ON cc.id = latest_mcap.crypto_id
+                    WHERE cc.closed_at IS NULL
+                    ORDER BY latest_mcap.market_cap DESC NULLS LAST
+                ''')
+                rows = cursor.fetchall()
+
+                # Get previous close for each crypto
+                prev_closes = {}
+                cursor.execute('''
+                    SELECT cc.coin_id, cph.close_price
+                    FROM crypto_price_history cph
+                    JOIN crypto_cache cc ON cph.crypto_id = cc.id
+                    WHERE (cph.crypto_id, cph.date) IN (
+                        SELECT crypto_id, MAX(date)
+                        FROM crypto_price_history
+                        WHERE date < (
+                            SELECT MAX(date) FROM crypto_price_history cph2
+                            WHERE cph2.crypto_id = crypto_price_history.crypto_id
+                        )
+                        GROUP BY crypto_id
+                    )
+                ''')
+                for r in cursor.fetchall():
+                    prev_closes[r['coin_id']] = r['close_price']
+
+                result = []
+                for row in rows:
+                    price = row['price']
+                    prev_close = prev_closes.get(row['coin_id'])
+                    change = None
+                    change_percent = None
+                    if price and prev_close and prev_close > 0:
+                        change = price - prev_close
+                        change_percent = (change / prev_close) * 100
+
+                    result.append({
+                        'coin_id': row['coin_id'],
+                        'symbol': row['symbol'],
+                        'name': row['name'],
+                        'price': price,
+                        'change': change,
+                        'change_percent': change_percent,
+                        'market_cap': row['market_cap'],
+                        'last_updated': row['price_date'] or row['created_at'],
+                    })
+                return result
+        except Exception as e:
+            self.logger.error(f"Error getting all crypto with data: {e}")
+            return []
+
+    def get_bulk_crypto_period_changes(self, period: str = '1mo') -> Dict[str, float]:
+        """Calculate percentage change over a period for all crypto efficiently."""
+        try:
+            from datetime import datetime, timedelta
+
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+
+                # Get the latest date in the database to use as end_date
+                cursor.execute('SELECT MAX(date) FROM crypto_price_history')
+                max_date_row = cursor.fetchone()
+                if not max_date_row or not max_date_row[0]:
+                    return {}
+                end_date = datetime.strptime(max_date_row[0], '%Y-%m-%d')
+
+                # Calculate start date based on period
+                if period == '1d':
+                    start_date = end_date - timedelta(days=1)
+                elif period == '5d' or period == '1w':
+                    start_date = end_date - timedelta(days=7)
+                elif period == '1mo':
+                    start_date = end_date - timedelta(days=30)
+                elif period == '3mo':
+                    start_date = end_date - timedelta(days=90)
+                elif period == '6mo':
+                    start_date = end_date - timedelta(days=180)
+                elif period == '1y':
+                    start_date = end_date - timedelta(days=365)
+                elif period == '2y':
+                    start_date = end_date - timedelta(days=730)
+                elif period == '5y':
+                    start_date = end_date - timedelta(days=1825)
+                else:
+                    start_date = end_date - timedelta(days=30)
+
+                start_str = start_date.strftime('%Y-%m-%d')
+
+                cursor.execute('''
+                    SELECT
+                        cc.coin_id,
+                        start_prices.close_price as start_price,
+                        end_prices.close_price as end_price
+                    FROM crypto_cache cc
+                    LEFT JOIN (
+                        SELECT cph.crypto_id, cph.close_price
+                        FROM crypto_price_history cph
+                        INNER JOIN (
+                            SELECT crypto_id, MIN(date) as min_date
+                            FROM crypto_price_history
+                            WHERE date >= ?
+                            GROUP BY crypto_id
+                        ) first_in_period ON cph.crypto_id = first_in_period.crypto_id AND cph.date = first_in_period.min_date
+                    ) start_prices ON cc.id = start_prices.crypto_id
+                    LEFT JOIN (
+                        SELECT cph.crypto_id, cph.close_price
+                        FROM crypto_price_history cph
+                        INNER JOIN (
+                            SELECT crypto_id, MAX(date) as max_date
+                            FROM crypto_price_history
+                            GROUP BY crypto_id
+                        ) latest ON cph.crypto_id = latest.crypto_id AND cph.date = latest.max_date
+                    ) end_prices ON cc.id = end_prices.crypto_id
+                ''', (start_str,))
+
+                results = {}
+                for row in cursor.fetchall():
+                    if row['start_price'] and row['end_price'] and row['start_price'] > 0:
+                        change = ((row['end_price'] - row['start_price']) / row['start_price']) * 100
+                        results[row['coin_id']] = change
+                return results
+        except Exception as e:
+            self.logger.error(f"Error calculating bulk crypto period changes: {e}")
+            return {}
 
     def get_stocks_needing_price_update(self, symbols: List[str], today_str: str = None) -> Dict[str, Optional[str]]:
         """Return symbols that need price updates.

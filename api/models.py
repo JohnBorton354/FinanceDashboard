@@ -1,0 +1,392 @@
+"""
+Pydantic models for API request/response validation
+"""
+
+from pydantic import BaseModel
+from typing import Optional, List
+from datetime import date
+from enum import Enum
+
+
+class TransactionType(str, Enum):
+    income = "Income"
+    expense = "Expense"
+    contribution = "Contribution"
+
+
+# =============================================================================
+# TRANSACTIONS
+# =============================================================================
+
+class TransactionCreate(BaseModel):
+    date: date
+    amount: float
+    description: str
+    type: str
+    category: str
+    subcategory: Optional[str] = None
+
+
+class TransactionUpdate(BaseModel):
+    date: Optional[date] = None
+    amount: Optional[float] = None
+    description: Optional[str] = None
+    type: Optional[str] = None
+    category: Optional[str] = None
+    subcategory: Optional[str] = None
+
+
+class TransactionResponse(BaseModel):
+    id: int
+    date: str
+    amount: float
+    description: Optional[str] = None
+    type: str
+    category: str
+    subcategory: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+# =============================================================================
+# SAVINGS ACCOUNTS
+# =============================================================================
+
+class SavingsAccountCreate(BaseModel):
+    name: str
+    bank: Optional[str] = None
+    balance: float = 0
+    interest_rate: float = 0
+    account_type: Optional[str] = None
+    opened_date: Optional[date] = None
+    notes: Optional[str] = None
+    show_on_home: bool = False
+    goal_amount: Optional[float] = None
+
+
+class SavingsAccountUpdate(BaseModel):
+    name: Optional[str] = None
+    bank: Optional[str] = None
+    balance: Optional[float] = None
+    interest_rate: Optional[float] = None
+    account_type: Optional[str] = None
+    opened_date: Optional[date] = None
+    notes: Optional[str] = None
+    show_on_home: Optional[bool] = None
+    goal_amount: Optional[float] = None
+
+
+class SavingsAccountResponse(BaseModel):
+    id: int
+    name: str
+    bank: Optional[str] = None
+    balance: float
+    interest_rate: Optional[float] = None
+    account_type: Optional[str] = None
+    opened_date: Optional[str] = None
+    notes: Optional[str] = None
+    show_on_home: Optional[int] = 0
+    goal_amount: Optional[float] = None
+
+    class Config:
+        from_attributes = True
+
+
+# =============================================================================
+# LOANS
+# =============================================================================
+
+class LoanCreate(BaseModel):
+    name: str
+    type: str
+    original_amount: float
+    remaining_balance: float
+    interest_rate: float = 0
+    monthly_payment: float = 0
+    origination_date: Optional[date] = None
+    notes: Optional[str] = None
+
+
+class LoanUpdate(BaseModel):
+    name: Optional[str] = None
+    type: Optional[str] = None
+    original_amount: Optional[float] = None
+    remaining_balance: Optional[float] = None
+    interest_rate: Optional[float] = None
+    monthly_payment: Optional[float] = None
+    origination_date: Optional[date] = None
+    notes: Optional[str] = None
+
+
+class LoanResponse(BaseModel):
+    id: int
+    name: str
+    type: str
+    original_amount: float
+    remaining_balance: float
+    interest_rate: Optional[float] = None
+    monthly_payment: Optional[float] = None
+    origination_date: Optional[str] = None
+    notes: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+# =============================================================================
+# SUBSCRIPTIONS
+# =============================================================================
+
+class SubscriptionCreate(BaseModel):
+    description: str
+    amount: float
+    type: str
+    category: str
+    subcategory: Optional[str] = None
+    frequency: str
+    start_date: date
+    end_date: Optional[date] = None
+    is_active: bool = True
+    notes: Optional[str] = None
+
+
+class SubscriptionUpdate(BaseModel):
+    description: Optional[str] = None
+    amount: Optional[float] = None
+    type: Optional[str] = None
+    category: Optional[str] = None
+    subcategory: Optional[str] = None
+    frequency: Optional[str] = None
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+    is_active: Optional[bool] = None
+    notes: Optional[str] = None
+
+
+class SubscriptionResponse(BaseModel):
+    id: int
+    description: str
+    amount: float
+    type: str
+    category: str
+    subcategory: Optional[str] = None
+    frequency: str
+    start_date: str
+    end_date: Optional[str] = None
+    is_active: int
+    notes: Optional[str] = None
+    last_generated_date: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+# =============================================================================
+# PORTFOLIOS & HOLDINGS
+# =============================================================================
+
+class PortfolioCreate(BaseModel):
+    name: str
+    count_in_networth: bool = True
+
+
+class PortfolioResponse(BaseModel):
+    id: int
+    name: str
+    count_in_networth: Optional[int] = 1
+    cash_balance: Optional[float] = 0
+
+    class Config:
+        from_attributes = True
+
+
+class StockHoldingCreate(BaseModel):
+    symbol: str
+    shares: float
+    purchase_price: float
+    purchase_date: Optional[date] = None
+    portfolio_id: Optional[int] = None
+    notes: Optional[str] = None
+
+
+class StockHoldingResponse(BaseModel):
+    id: int
+    symbol: str
+    shares: float
+    purchase_price: float
+    purchase_date: Optional[str] = None
+    portfolio_id: Optional[int] = None
+    notes: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+# =============================================================================
+# CRYPTO HOLDINGS
+# =============================================================================
+
+class CryptoHoldingCreate(BaseModel):
+    coin_id: str
+    symbol: str
+    amount: float
+    purchase_price: float
+    purchase_date: Optional[date] = None
+    portfolio_id: Optional[int] = None
+    notes: Optional[str] = None
+
+
+class CryptoHoldingResponse(BaseModel):
+    id: int
+    coin_id: str
+    symbol: str
+    amount: float
+    purchase_price: float
+    purchase_date: Optional[str] = None
+    portfolio_id: Optional[int] = None
+    notes: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+# =============================================================================
+# ASSETS (POSSESSIONS)
+# =============================================================================
+
+class AssetCreate(BaseModel):
+    name: str
+    category: str
+    purchase_date: Optional[date] = None
+    purchase_price: float = 0
+    current_value: float = 0
+    notes: Optional[str] = None
+
+
+class AssetUpdate(BaseModel):
+    name: Optional[str] = None
+    category: Optional[str] = None
+    purchase_date: Optional[date] = None
+    purchase_price: Optional[float] = None
+    current_value: Optional[float] = None
+    notes: Optional[str] = None
+
+
+class AssetResponse(BaseModel):
+    id: int
+    name: str
+    category: str
+    purchase_date: Optional[str] = None
+    purchase_price: float
+    current_value: float
+    notes: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+# =============================================================================
+# BUDGETS
+# =============================================================================
+
+class BudgetCreate(BaseModel):
+    category: str
+    amount: float
+
+
+class BudgetResponse(BaseModel):
+    category: str
+    amount: float
+
+    class Config:
+        from_attributes = True
+
+
+# =============================================================================
+# DASHBOARD
+# =============================================================================
+
+class DashboardSummary(BaseModel):
+    total_income: float
+    total_expenses: float
+    net_savings: float
+    net_worth: float
+    total_savings: float
+    total_investments: float
+    total_debt: float
+
+
+class NetWorthDataPoint(BaseModel):
+    date: str
+    value: float
+
+
+class SpendingByCategory(BaseModel):
+    category: str
+    amount: float
+
+
+# =============================================================================
+# CATEGORIES
+# =============================================================================
+
+class CategoryList(BaseModel):
+    categories: List[str]
+
+
+# =============================================================================
+# PROFILE
+# =============================================================================
+
+class ProfileData(BaseModel):
+    name: Optional[str] = None
+    email: Optional[str] = None
+    birthday: Optional[str] = None
+    filing_status: Optional[str] = None
+    state: Optional[str] = None
+    retirement_age: Optional[int] = None
+    current_age: Optional[int] = None
+    emergency_fund_months: Optional[str] = None
+    emergency_fund_account: Optional[str] = None
+
+    class Config:
+        extra = "allow"  # Allow extra fields
+
+
+# =============================================================================
+# AUTHENTICATION
+# =============================================================================
+
+class UserRegister(BaseModel):
+    username: str
+    email: str
+    password: str
+    phone: Optional[str] = None
+
+
+class UserLogin(BaseModel):
+    username_or_email: str
+    password: str
+
+
+class MFAVerify(BaseModel):
+    mfa_token: str
+    otp_code: str
+
+
+class MFASetupConfirm(BaseModel):
+    otp_code: str
+
+
+class MFADisable(BaseModel):
+    password: str
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class PhoneUpdate(BaseModel):
+    phone: str
