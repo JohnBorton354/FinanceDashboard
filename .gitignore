@@ -36,3 +36,22 @@ api_keys.py
 *.tmp
 *.bak
 *.log
+
+# Node.js
+node_modules/
+npm-debug.log*
+
+# Frontend build
+frontend/dist/
+
+# SQLite database (user data)
+finance_data.db
+*.db
+
+# Dummy/test data
+dummy/
+
+# OS files
+.DS_Store
+Thumbs.db
+nul
