@@ -4,15 +4,26 @@ This file contains information about the repository structure, architecture, and
 
 ## Project Overview
 
-**Purpose:** Personal finance management desktop application for tracking spending, budgets, investments (stocks/crypto), loans, savings goals, and taxes.
+**Purpose:** Personal finance management application for tracking spending, budgets, investments (stocks/crypto), loans, savings goals, and taxes.
 
 **Technology Stack:**
-- Python 3.x with Tkinter/ttkbootstrap for GUI
-- SQLite database for data persistence
-- PyInstaller for building standalone executables
-- Matplotlib for charts and visualizations
+- Python 3.x with Tkinter/ttkbootstrap for GUI (`src/`) — the original desktop app
+- SQLite database for data persistence, accessed through `src/data_manager.py`
+- FastAPI backend (`api/`) that wraps `DataManager` with a REST API (branch `react_refactor` only — see below)
+- React + Vite + TypeScript + Tailwind frontend (`frontend/`), talking to the FastAPI backend (branch `react_refactor` only)
+- PyInstaller for building the standalone Tkinter executable
+- Matplotlib for charts and visualizations (Tkinter app only; the React frontend charts independently)
 
 **Target Platform:** Windows (primary), macOS (secondary)
+
+## Branch Situation (read this first)
+
+This repo is mid-rewrite and the branches diverge meaningfully — check `git status`/`git branch -vv` before assuming which codebase you're in:
+
+- **`main`** / **`custom_tkinter`** — the pure Tkinter desktop app described in most of this document. No `api/` or `frontend/` directories.
+- **`react_refactor`** — adds a FastAPI backend (`api/`) and a React web frontend (`frontend/`) *on top of* the unchanged `src/` Tkinter code. Both UIs currently read/write the same `finance_data.db` through the same `DataManager`. `main` reverted an earlier attempt at this refactor ("Revert 'latest before refactor'"), so this is not yet merged back and should be treated as an active experiment, not the trunk.
+
+The sections below describe `src/` (applies to all branches) first, then a dedicated section for the `api/`/`frontend/` layer (`react_refactor` only).
 
 ## Repository Structure
 
@@ -32,9 +43,20 @@ FinanceDashboard/
 │   ├── stock_cache.py            # Stock data caching
 │   ├── crypto_cache.py           # Crypto data caching
 │   └── tabs/                     # Tab modules (see below)
-├── build.py                      # PyInstaller build script
+├── api/                          # FastAPI backend (react_refactor branch only)
+│   ├── main.py                   # Route definitions, wraps DataManager
+│   ├── auth.py                   # AuthManager - register/login/MFA (not wired to data routes)
+│   ├── models.py                 # Pydantic request/response models
+│   └── requirements.txt          # Separate from root requirements.txt — not merged
+├── frontend/                     # React/Vite/TS web UI (react_refactor branch only)
+│   └── src/
+│       ├── pages/                # One file per route; several are large god-components
+│       ├── components/           # Generic UI primitives
+│       ├── api/client.ts         # Hand-written fetch wrapper, no auth header
+│       └── types/
+├── build.py                      # PyInstaller build script (Tkinter app only)
 ├── build.bat                     # Windows build batch file
-├── requirements.txt              # Python dependencies
+├── requirements.txt              # Python dependencies (Tkinter app only)
 ├── FinanceDashboard.spec         # PyInstaller spec (Windows)
 ├── FinanceDashboard_macos.spec   # PyInstaller spec (macOS)
 └── README.md                     # User documentation
@@ -166,6 +188,16 @@ The SQLite database (`finance_data.db`) contains 20+ tables:
 - `profile` - User profile data
 - `settings` - App configuration
 
+## Known Architecture Issues in `data_manager.py`
+
+`DataManager` (`src/data_manager.py`) is a single 5,400-line class with ~193 methods covering every domain (transactions, loans, savings, subscriptions, portfolios, stock/crypto cache, profile, tax). It's used unchanged by both the Tkinter app and the FastAPI layer. Specific things to know before adding to it:
+
+- **SQL injection via string formatting**, not parameter binding, in a few methods that take free-text user input (transaction description/notes): `update_transaction`, `update_all_similar_transactions`, `get_transaction`. (Most other methods correctly use `?` placeholders — these are the exceptions, not the pattern.) Fix opportunistically when touching these methods; don't copy their pattern elsewhere.
+- **No connection pooling or WAL mode.** `get_connection()` opens a fresh `sqlite3.connect()` per call with no `journal_mode=WAL` and no busy timeout. This was fine with a single Tkinter process; now that `api/main.py` holds a long-lived shared `DataManager` across FastAPI's request threads, concurrent writes (e.g. Tkinter app + browser tab open at once) can hit `database is locked`.
+- **Stock and crypto logic is duplicated nearly 1:1** — `calculate_stock_technicals`/`calculate_crypto_technicals`, separate SMA/RSI implementations, parallel `stock_cache.py`/`crypto_cache.py` caching classes. A generic asset-type-parameterized cache would remove most of this.
+- **Business/domain math lives inside the data-access class** — loan/savings interest calculations, subscription due-date recurrence, and technical indicators are computed inside `DataManager` rather than a separate service layer, making them harder to reuse (e.g. the frontend reimplements loan amortization instead of calling into this logic).
+- If/when this gets refactored: the natural split is one repository class per domain (transactions, loans, savings, subscriptions, profile/categories, portfolios) plus one unified security-price-cache class for stock+crypto, with `DataManager` kept as a thin facade that delegates to them so the ~40+ existing call sites in `src/tabs/` and `api/main.py` don't need a flag-day rewrite. A small shared `db.py` helper (WAL mode, bound-parameter `update_fields()`/`fetch_df()` helpers) would close the injection/locking issues above without committing to a full SQLAlchemy migration — SQLAlchemy+Alembic is worth it later only if this becomes a real multi-user service, not for the current single-file SQLite use case.
+
 ## External API Integrations
 
 ### Yahoo Finance (yfinance)
@@ -180,6 +212,19 @@ The SQLite database (`finance_data.db`) contains 20+ tables:
 - City cost comparison data
 - Used in: `cost_of_living_tab.py`
 - Requires API key in `api_keys.py`
+
+## Web Rewrite Layer (`api/` + `frontend/`, `react_refactor` branch)
+
+`api/main.py` is a FastAPI app that constructs one module-level `DataManager` (pointed at the root `finance_data.db`, not the Tkinter app's AppData copy) and exposes it as REST routes, grouped by domain (transactions, savings accounts, loans, assets, subscriptions, portfolios, stock/crypto holdings, budgets, categories, dashboard summary, import/export, stock & crypto market data, auth). It does not introduce a service layer — routes call `DataManager` methods almost directly and reshape the result.
+
+`frontend/` is a near-complete React app (react-query for data fetching, no Redux/Zustand) with one page per nav section, hitting the API through `frontend/src/api/client.ts` via Vite's dev proxy (`frontend/vite.config.ts`) to `localhost:8000`.
+
+**Known gaps in this layer, worth knowing before building on it further:**
+- **Auth is not actually enforced.** `api/auth.py`'s `AuthManager` (register/login/MFA) is real, but `get_current_user` in `api/main.py` is only called from the `/api/auth/*` routes themselves — no data route (`/api/transactions`, `/api/loans`, etc.) depends on it, and the frontend never attaches an `Authorization` header. Anyone who can reach the API has full read/write access regardless of login state.
+- **Password hashing is hand-rolled SHA256+salt** (`api/auth.py: hash_password`), not bcrypt/scrypt/argon2. Fine for a local single-user tool today, not fine if this ever becomes internet-facing.
+- **Financial math is duplicated between Python and TypeScript** and can drift: loan amortization is implemented independently in `frontend/src/pages/Loans.tsx` and `src/data_manager.py` (loan balance methods); net worth / forecast projections are recomputed client-side in `frontend/src/pages/Forecast.tsx` instead of calling a shared endpoint (there is no `/api/forecast`).
+- **The PyInstaller build has not been updated at all** for this stack — `build.py`, the `.spec` files, and `requirements.txt`/`requirements-build.txt` have no reference to `api/`, `frontend/`, `fastapi`, or `uvicorn`. There is currently no packaged way to ship the web version; it only runs via `uvicorn`/`vite dev` locally.
+- No tests, no error boundaries in the React app, and no root README documentation for how to run `api/` + `frontend/` together.
 
 ## Key Development Patterns
 
@@ -267,7 +312,7 @@ def _update_refresh_progress(self, current: int, total: int):
 
 ## Testing
 
-Currently no automated test suite. Manual testing approach:
+Currently no automated test suite anywhere in the repo — Tkinter app, FastAPI backend, or React frontend. Manual testing approach for the Tkinter app:
 1. Run application: `python src/finance_dashboard_main.py`
 2. Navigate through all tabs
 3. Test CRUD operations on transactions, budgets, etc.
@@ -281,3 +326,5 @@ Currently no automated test suite. Manual testing approach:
 - Loading screen uses frame overlay pattern, not separate window
 - Tab refresh operations support `cache_only` parameter for fast startup
 - Always use `self.parent.after(0, callback)` to update UI from background threads
+- `src/tabs/unused/` (`asset_tab.py`, `visualization_tab.py`, `timeline_tab.py`, `analysis_tab.py`, ~4,000 lines total) is not imported anywhere outside itself — confirmed dead code, not just "deprecated"
+- `src/api_keys.py` holds a live RapidAPI key and is correctly gitignored; it has never been committed. Keep it that way — don't `git add -f` it or paste its contents into commits/PRs

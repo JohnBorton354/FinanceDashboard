@@ -611,11 +611,6 @@ class FinanceDashboard:
         self.logger.debug("Entered")
         self._update_tab_titles_with_name()
 
-        # try:
-        #     self.timeline_tab._update_timeline()
-        # except Exception as e:
-        #     self.logger.error(f"Error refreshing timeline_tab: {e}")
-
         try:
             self.budget_tab.update_display()
         except Exception as e:

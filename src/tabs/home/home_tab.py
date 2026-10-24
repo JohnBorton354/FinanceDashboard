@@ -694,9 +694,10 @@ class HomeTab:
         total_assets = net_worth_data['total_assets']
         total_liabilities = net_worth_data['total_liabilities']
 
-        # Add stock holdings value to assets (only portfolios that count in net worth)
+        # Add stock and crypto holdings value to assets (only portfolios that count in net worth)
         stock_holdings_value = self._get_stock_holdings_networth_value()
-        total_assets += stock_holdings_value
+        crypto_holdings_value = self._get_crypto_holdings_networth_value()
+        total_assets += stock_holdings_value + crypto_holdings_value
 
         # Calculate net worth: Assets - Liabilities
         net_worth = total_assets - total_liabilities
@@ -1175,9 +1176,10 @@ class HomeTab:
         total_assets = net_worth_data['total_assets']
         total_liabilities = net_worth_data['total_liabilities']
 
-        # Add stock holdings value to assets
+        # Add stock and crypto holdings value to assets
         stock_holdings_value = self._get_stock_holdings_networth_value()
-        total_assets += stock_holdings_value
+        crypto_holdings_value = self._get_crypto_holdings_networth_value()
+        total_assets += stock_holdings_value + crypto_holdings_value
 
         # Calculate true net worth: Assets - Liabilities
         net_worth = total_assets - total_liabilities
@@ -1286,6 +1288,54 @@ class HomeTab:
 
             current_price = price_cache.get(symbol, purchase_price)
             total_value += shares * current_price
+
+        return total_value
+
+    def _get_crypto_holdings_networth_value(self) -> float:
+        """Calculate total value of crypto holdings that count towards net worth.
+
+        Mirrors _get_stock_holdings_networth_value - crypto holdings were
+        previously never counted here regardless of portfolio assignment.
+        Uses cached prices from the database - no API calls.
+        Falls back to purchase price if no cached price is available.
+        """
+        from crypto_cache import get_cache
+
+        # Get holdings for portfolios that count in net worth (plus unassigned)
+        holdings_df = self.transaction_manager.get_crypto_holdings_for_networth()
+
+        if holdings_df.empty:
+            return 0.0
+
+        total_value = 0.0
+        cache = get_cache()
+        price_cache = {}
+
+        for _, row in holdings_df.iterrows():
+            coin_id = row['coin_id']
+            amount = row['amount']
+            purchase_price = row.get('purchase_price', 0)
+
+            # Get cached price (no API calls) - crypto's only cached price
+            # source is price history (there's no separate current-price
+            # fundamentals cache for crypto the way there is for stocks)
+            if coin_id not in price_cache:
+                price = 0
+
+                prices = cache.get_price_history(coin_id)
+                if prices:
+                    try:
+                        sorted_dates = sorted(prices.keys())
+                        if sorted_dates:
+                            price = float(prices[sorted_dates[-1]])
+                    except Exception:
+                        pass
+
+                # Final fallback: use purchase price
+                price_cache[coin_id] = price if price > 0 else purchase_price
+
+            current_price = price_cache.get(coin_id, purchase_price)
+            total_value += amount * current_price
 
         return total_value
 
