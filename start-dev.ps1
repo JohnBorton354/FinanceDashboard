@@ -24,9 +24,17 @@ $logsDir = Join-Path $root 'Logs'
 $pidFile = Join-Path $root '.dev-pids.json'
 
 if (Test-Path $pidFile) {
-    Write-Host "A dev session already appears to be running (found $pidFile)." -ForegroundColor Yellow
-    Write-Host "Run .\stop-dev.ps1 first if you want to restart." -ForegroundColor Yellow
-    exit 1
+    $existing = Get-Content $pidFile -Raw | ConvertFrom-Json
+    $stillRunning = @($existing.api, $existing.frontend) | Where-Object {
+        $_ -and (Get-Process -Id $_ -ErrorAction SilentlyContinue)
+    }
+    if ($stillRunning) {
+        Write-Host "A dev session already appears to be running (found $pidFile)." -ForegroundColor Yellow
+        Write-Host "Run .\stop-dev.ps1 first if you want to restart." -ForegroundColor Yellow
+        exit 1
+    }
+    Write-Host "Found a stale $pidFile from a session that already exited; cleaning up." -ForegroundColor DarkGray
+    Remove-Item $pidFile -Force
 }
 
 New-Item -ItemType Directory -Force -Path $logsDir | Out-Null
@@ -61,7 +69,7 @@ $apiProc = Start-Process -FilePath $venvPython `
     -RedirectStandardOutput (Join-Path $logsDir 'api-dev.log') `
     -RedirectStandardError (Join-Path $logsDir 'api-dev.err.log')
 
-Write-Host "Starting frontend (vite) on http://127.0.0.1:5173 ..." -ForegroundColor Green
+Write-Host "Starting frontend (vite) on http://localhost:3000 ..." -ForegroundColor Green
 $frontendProc = Start-Process -FilePath 'cmd.exe' `
     -ArgumentList '/c', 'npm', 'run', 'dev' `
     -WorkingDirectory $frontendDir `
@@ -78,6 +86,6 @@ Start-Sleep -Seconds 2
 Write-Host ""
 Write-Host "Dev environment started:" -ForegroundColor Green
 Write-Host "  API:      http://127.0.0.1:8000  (docs at /docs)  [pid $($apiProc.Id)] -> Logs\api-dev.log"
-Write-Host "  Frontend: http://127.0.0.1:5173                   [pid $($frontendProc.Id)] -> Logs\frontend-dev.log"
+Write-Host "  Frontend: http://localhost:3000                    [pid $($frontendProc.Id)] -> Logs\frontend-dev.log"
 Write-Host ""
 Write-Host "Stop with: .\stop-dev.ps1"

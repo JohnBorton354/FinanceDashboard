@@ -13,6 +13,12 @@ import type {
   SpendingByCategory,
   Profile,
   Asset,
+  TaxYearSettings,
+  TaxJob,
+  TaxYearDetail,
+  ImportSource,
+  ImportHistoryEntry,
+  ImportGap,
 } from '../types';
 import { logger } from '../utils/logger';
 
@@ -294,6 +300,41 @@ export const api = {
       }),
   },
 
+  // Taxes
+  tax: {
+    listYears: () => fetchJson<{ years: number[] }>(`${API_BASE}/tax/years`),
+
+    getYear: (year: number) => fetchJson<TaxYearDetail>(`${API_BASE}/tax/years/${year}`),
+
+    saveYearSettings: (year: number, settings: TaxYearSettings) =>
+      fetchJson<{ status: string }>(`${API_BASE}/tax/years/${year}`, {
+        method: 'PUT',
+        body: JSON.stringify(settings),
+      }),
+
+    deleteYear: (year: number) =>
+      fetchJson<{ status: string }>(`${API_BASE}/tax/years/${year}`, {
+        method: 'DELETE',
+      }),
+
+    createJob: (year: number, job: Omit<TaxJob, 'id'>) =>
+      fetchJson<TaxJob>(`${API_BASE}/tax/years/${year}/jobs`, {
+        method: 'POST',
+        body: JSON.stringify(job),
+      }),
+
+    updateJob: (year: number, jobId: number, job: Omit<TaxJob, 'id'>) =>
+      fetchJson<TaxJob>(`${API_BASE}/tax/years/${year}/jobs/${jobId}`, {
+        method: 'PUT',
+        body: JSON.stringify(job),
+      }),
+
+    deleteJob: (year: number, jobId: number) =>
+      fetchJson<{ status: string }>(`${API_BASE}/tax/years/${year}/jobs/${jobId}`, {
+        method: 'DELETE',
+      }),
+  },
+
   // Stocks
   stocks: {
     quote: (symbol: string) =>
@@ -409,22 +450,53 @@ export const api = {
       }),
   },
 
+  // Import sources (labeled CSV import history + gap detection)
+  importSources: {
+    list: () => fetchJson<ImportSource[]>(`${API_BASE}/import-sources`),
+
+    create: (name: string, sourceType: string) =>
+      fetchJson<ImportSource>(`${API_BASE}/import-sources`, {
+        method: 'POST',
+        body: JSON.stringify({ name, source_type: sourceType }),
+      }),
+
+    history: (sourceId: number) =>
+      fetchJson<ImportHistoryEntry[]>(`${API_BASE}/import-sources/${sourceId}/history`),
+
+    gaps: (sourceId: number) =>
+      fetchJson<{ gaps: ImportGap[] }>(`${API_BASE}/import-sources/${sourceId}/gaps`),
+  },
+
   // Import/Export
   import: {
-    preview: async (file: File) => {
+    preview: async (file: File, sourceId?: number) => {
       const formData = new FormData();
       formData.append('file', file);
+      if (sourceId !== undefined) formData.append('source_id', String(sourceId));
       const response = await fetch(`${API_BASE}/import/csv`, {
         method: 'POST',
         body: formData,
       });
-      return response.json();
+      return response.json() as Promise<{
+        transactions: Array<TransactionCreate & { is_duplicate: boolean }>;
+        total: number;
+        file_hash: string;
+        date_range_start?: string;
+        date_range_end?: string;
+        duplicate_import?: { filename: string; source_name: string; created_at: string } | null;
+        gap_warning?: { previous_import_end: string; this_import_start: string } | null;
+      }>;
     },
 
-    confirm: (transactions: TransactionCreate[]) =>
-      fetchJson<{ imported: number }>(`${API_BASE}/import/csv/confirm`, {
+    confirm: (transactions: TransactionCreate[], sourceId?: number, filename?: string, fileHash?: string) =>
+      fetchJson<{ imported: number; total: number }>(`${API_BASE}/import/csv/confirm`, {
         method: 'POST',
-        body: JSON.stringify(transactions),
+        body: JSON.stringify({
+          transactions,
+          source_id: sourceId,
+          filename,
+          file_hash: fileHash,
+        }),
       }),
   },
 

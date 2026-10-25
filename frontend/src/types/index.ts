@@ -162,3 +162,152 @@ export interface Asset {
   current_value: number;
   notes?: string;
 }
+
+export interface TaxYearSettings {
+  filing_status: string;
+  dependents: number;
+  deduction_type: 'standard' | 'itemized';
+  other_credits: number;
+}
+
+export interface TaxJob {
+  id: number;
+  label: string;
+  state: string;
+  city: string;
+  start_date?: string | null;
+  end_date?: string | null;
+  salary: number;
+  bonus: number;
+  other_income: number;
+  retirement_contrib: number;
+  hsa_contrib: number;
+  ira_contrib: number;
+  other_pretax: number;
+  mortgage_interest: number;
+  salt: number;
+  charitable: number;
+  medical: number;
+  other_itemized: number;
+}
+
+export interface TaxBracket {
+  limit: number | null;
+  rate: number;
+}
+
+export interface StateRateInfo {
+  flat_rate: number | null;
+  brackets: TaxBracket[];
+}
+
+export interface TaxJobBreakdown {
+  id: number;
+  label: string;
+  state: string;
+  city: string;
+  gross_income: number;
+  allocated_federal_fica: number;
+  state_tax: number;
+  city_tax: number;
+  total_tax: number;
+  take_home: number;
+  state_rate: StateRateInfo;
+}
+
+export interface FederalBracketDetail {
+  bracket_start: number;
+  bracket_end: number | null;
+  rate: number;
+  taxed_amount: number;
+  tax: number;
+}
+
+export interface BonusTaxDetail {
+  amount_under_1m: number;
+  rate_under_1m: number;
+  tax_under_1m: number;
+  amount_over_1m: number;
+  rate_over_1m: number;
+  tax_over_1m: number;
+}
+
+export interface FederalTaxDetail {
+  brackets: FederalBracketDetail[];
+  regular_tax: number;
+  bonus: BonusTaxDetail | null;
+  credits: number;
+}
+
+export interface SocialSecurityDetail {
+  wage_base: number;
+  taxable_amount: number;
+  rate: number;
+  tax: number;
+  capped: boolean;
+}
+
+export interface MedicareAdditionalDetail {
+  threshold: number;
+  amount_over_threshold: number;
+  rate: number;
+  tax: number;
+}
+
+export interface MedicareDetail {
+  taxable_amount: number;
+  rate: number;
+  tax: number;
+  additional: MedicareAdditionalDetail | null;
+}
+
+export interface TaxCalculation {
+  year: number;
+  gross_income: number;
+  agi: number;
+  taxable_income: number;
+  federal_tax: number;
+  state_tax: number;
+  city_tax: number;
+  social_security: number;
+  medicare: number;
+  fica: number;
+  total_tax: number;
+  credits: number;
+  take_home: number;
+  effective_rate: number;
+  jobs: TaxJobBreakdown[];
+  federal_tax_detail: FederalTaxDetail;
+  social_security_detail: SocialSecurityDetail;
+  medicare_detail: MedicareDetail;
+}
+
+export interface TaxYearDetail {
+  settings: TaxYearSettings;
+  jobs: TaxJob[];
+  calculation: TaxCalculation;
+  federal_brackets: TaxBracket[];
+}
+
+export interface ImportSource {
+  id: number;
+  name: string;
+  source_type: 'credit_card' | 'income_statement' | 'other';
+  created_at?: string;
+}
+
+export interface ImportHistoryEntry {
+  id: number;
+  import_source_id: number;
+  filename: string;
+  file_hash: string;
+  row_count: number;
+  date_range_start?: string;
+  date_range_end?: string;
+  created_at?: string;
+}
+
+export interface ImportGap {
+  gap_start: string;
+  gap_end: string;
+}

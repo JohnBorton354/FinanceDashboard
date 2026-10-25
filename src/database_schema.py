@@ -377,6 +377,9 @@ TABLES["hidden_categories"] = Table(
     ]
 )
 
+# Deprecated: superseded by tax_years/tax_jobs below (which support more than one
+# job per year). Left in place, unused, as the source for a one-time migration of
+# any previously-entered data - see TaxMixin._migrate_legacy_tax_data.
 TABLES["tax_data"] = Table(
     name="tax_data",
     columns=[
@@ -402,6 +405,100 @@ TABLES["tax_data"] = Table(
         Column("other_credits", ColumnType.REAL, default=0),
         created_at_column(),
         updated_at_column(),
+    ]
+)
+
+# Year-level tax settings: filing status, dependents, and the standard/itemized
+# choice apply once per return, not per job. The itemized dollar amounts and IRA
+# contribution used to live here too but moved to tax_jobs (see below) so they can
+# be entered per job and summed - mortgage_interest/salt/charitable/medical/
+# other_itemized/ira_contrib/other_pretax below are kept only so a fresh install's
+# CREATE TABLE matches the existing DB's columns; nothing reads/writes them anymore.
+TABLES["tax_years"] = Table(
+    name="tax_years",
+    columns=[
+        id_column(),
+        Column("year", ColumnType.INTEGER, nullable=False, unique=True),
+        Column("filing_status", ColumnType.TEXT, default="Single"),
+        Column("dependents", ColumnType.INTEGER, default=0),
+        Column("deduction_type", ColumnType.TEXT, default="standard"),
+        Column("mortgage_interest", ColumnType.REAL, default=0),
+        Column("salt", ColumnType.REAL, default=0),
+        Column("charitable", ColumnType.REAL, default=0),
+        Column("medical", ColumnType.REAL, default=0),
+        Column("other_itemized", ColumnType.REAL, default=0),
+        Column("ira_contrib", ColumnType.REAL, default=0),
+        Column("other_pretax", ColumnType.REAL, default=0),
+        Column("other_credits", ColumnType.REAL, default=0),
+        created_at_column(),
+        updated_at_column(),
+    ]
+)
+
+# One row per job held during a tax year (e.g. a mid-year move to a new state).
+# No unique constraint on year_id - that's what allows more than one per year.
+# IRA contribution and itemized-deduction amounts are entered here, per job, and
+# summed across all of a year's jobs in tax_calculator.calculate_combined_year_taxes
+# - the $10k SALT cap and 7.5%-of-AGI medical threshold apply to that combined sum,
+# not per job, matching how they actually work on a real return.
+TABLES["tax_jobs"] = Table(
+    name="tax_jobs",
+    columns=[
+        id_column(),
+        Column("year_id", ColumnType.INTEGER, nullable=False),
+        Column("label", ColumnType.TEXT, default=""),
+        Column("state", ColumnType.TEXT, default=""),
+        Column("city", ColumnType.TEXT, default=""),
+        Column("start_date", ColumnType.DATE),
+        Column("end_date", ColumnType.DATE),
+        Column("salary", ColumnType.REAL, default=0),
+        Column("bonus", ColumnType.REAL, default=0),
+        Column("other_income", ColumnType.REAL, default=0),
+        Column("retirement_contrib", ColumnType.REAL, default=0),
+        Column("hsa_contrib", ColumnType.REAL, default=0),
+        Column("ira_contrib", ColumnType.REAL, default=0),
+        Column("other_pretax", ColumnType.REAL, default=0),
+        Column("mortgage_interest", ColumnType.REAL, default=0),
+        Column("salt", ColumnType.REAL, default=0),
+        Column("charitable", ColumnType.REAL, default=0),
+        Column("medical", ColumnType.REAL, default=0),
+        Column("other_itemized", ColumnType.REAL, default=0),
+        created_at_column(),
+        updated_at_column(),
+    ],
+    foreign_keys=[
+        ForeignKey("year_id", "tax_years", on_delete="CASCADE"),
+    ]
+)
+
+# -----------------------------------------------------------------------------
+# IMPORT SOURCE TRACKING TABLES
+# -----------------------------------------------------------------------------
+
+TABLES["import_sources"] = Table(
+    name="import_sources",
+    columns=[
+        id_column(),
+        Column("name", ColumnType.TEXT, nullable=False, unique=True),
+        Column("source_type", ColumnType.TEXT, default="other"),  # 'credit_card' | 'income_statement' | 'other'
+        created_at_column(),
+    ]
+)
+
+TABLES["import_history"] = Table(
+    name="import_history",
+    columns=[
+        id_column(),
+        Column("import_source_id", ColumnType.INTEGER, nullable=False),
+        Column("filename", ColumnType.TEXT, nullable=False),
+        Column("file_hash", ColumnType.TEXT, nullable=False),
+        Column("row_count", ColumnType.INTEGER, default=0),
+        Column("date_range_start", ColumnType.DATE),
+        Column("date_range_end", ColumnType.DATE),
+        created_at_column(),
+    ],
+    foreign_keys=[
+        ForeignKey("import_source_id", "import_sources", on_delete="CASCADE"),
     ]
 )
 
@@ -630,6 +727,13 @@ INDEXES: List[Index] = [
     Index("idx_crypto_price_history_crypto_date", "crypto_price_history", ["crypto_id", "date"]),
     Index("idx_crypto_daily_metrics_crypto_date", "crypto_daily_metrics", ["crypto_id", "date"]),
     Index("idx_crypto_market_cap_history_crypto_date", "crypto_market_cap_history", ["crypto_id", "date"]),
+
+    # Tax indexes
+    Index("idx_tax_jobs_year_id", "tax_jobs", ["year_id"]),
+
+    # Import tracking indexes
+    Index("idx_import_history_source_id", "import_history", ["import_source_id"]),
+    Index("idx_import_history_file_hash", "import_history", ["file_hash"]),
 ]
 
 # =============================================================================
@@ -649,6 +753,8 @@ TABLE_CREATION_ORDER: List[str] = [
     "custom_categories",
     "hidden_categories",
     "tax_data",
+    "tax_years",
+    "import_sources",
     "subscriptions",
     "stock_cache",
     "crypto_cache",
@@ -656,6 +762,8 @@ TABLE_CREATION_ORDER: List[str] = [
 
     # Dependent tables (have foreign keys)
     "transactions",
+    "tax_jobs",
+    "import_history",
     "stock_holdings",
     "stock_transactions",
     "crypto_holdings",
@@ -701,6 +809,13 @@ MIGRATIONS: List[Migration] = [
     Migration("tax_data", "city", ColumnType.TEXT, ""),
     Migration("savings_accounts", "show_on_home", ColumnType.INTEGER, 0),
     Migration("savings_accounts", "goal_amount", ColumnType.REAL),
+    Migration("tax_jobs", "ira_contrib", ColumnType.REAL, 0),
+    Migration("tax_jobs", "other_pretax", ColumnType.REAL, 0),
+    Migration("tax_jobs", "mortgage_interest", ColumnType.REAL, 0),
+    Migration("tax_jobs", "salt", ColumnType.REAL, 0),
+    Migration("tax_jobs", "charitable", ColumnType.REAL, 0),
+    Migration("tax_jobs", "medical", ColumnType.REAL, 0),
+    Migration("tax_jobs", "other_itemized", ColumnType.REAL, 0),
 ]
 
 

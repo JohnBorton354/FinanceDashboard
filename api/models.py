@@ -355,6 +355,76 @@ class ProfileData(BaseModel):
 
 
 # =============================================================================
+# TAXES
+# =============================================================================
+
+class TaxYearSettings(BaseModel):
+    filing_status: str = "Single"
+    dependents: int = 0
+    deduction_type: str = "standard"
+    other_credits: float = 0
+
+
+class TaxJobCreate(BaseModel):
+    label: str = ""
+    state: str = ""
+    city: str = ""
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+    salary: float = 0
+    bonus: float = 0
+    other_income: float = 0
+    retirement_contrib: float = 0
+    hsa_contrib: float = 0
+    ira_contrib: float = 0
+    other_pretax: float = 0
+    mortgage_interest: float = 0
+    salt: float = 0
+    charitable: float = 0
+    medical: float = 0
+    other_itemized: float = 0
+
+
+class TaxJobResponse(TaxJobCreate):
+    id: int
+
+
+# =============================================================================
+# IMPORT SOURCE TRACKING
+# =============================================================================
+
+class ImportSourceCreate(BaseModel):
+    name: str
+    source_type: str = "other"
+
+
+class ImportSourceResponse(BaseModel):
+    id: int
+    name: str
+    source_type: str
+    created_at: Optional[str] = None
+
+
+class ImportHistoryResponse(BaseModel):
+    id: int
+    import_source_id: int
+    filename: str
+    file_hash: str
+    row_count: int
+    date_range_start: Optional[str] = None
+    date_range_end: Optional[str] = None
+    created_at: Optional[str] = None
+
+
+class ImportConfirmRequest(BaseModel):
+    transactions: List[TransactionCreate]
+    source_id: Optional[int] = None
+    filename: Optional[str] = None
+    file_hash: Optional[str] = None
+    skip_duplicates: bool = True
+
+
+# =============================================================================
 # AUTHENTICATION
 # =============================================================================
 

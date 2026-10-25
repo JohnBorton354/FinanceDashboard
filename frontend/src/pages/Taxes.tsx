@@ -1,5 +1,5 @@
-import { useState, useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   BarChart,
   Bar,
@@ -12,12 +12,21 @@ import {
   Line,
   Legend,
 } from 'recharts';
-import { Plus, Trash2, Edit2, Save } from 'lucide-react';
+import { Plus, Trash2, Settings as SettingsIcon } from 'lucide-react';
 import { api } from '../api/client';
 import { Input } from '../components/Input';
 import { Select } from '../components/Select';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
+import type {
+  TaxJob,
+  TaxYearSettings,
+  TaxBracket,
+  StateRateInfo,
+  FederalTaxDetail,
+  SocialSecurityDetail,
+  MedicareDetail,
+} from '../types';
 
 const FILING_STATUSES = [
   { value: 'Single', label: 'Single' },
@@ -26,452 +35,285 @@ const FILING_STATUSES = [
   { value: 'Head of Household', label: 'Head of Household' },
 ];
 
-// State Tax Rates (2024)
-const STATE_TAX_RATES: Record<string, { rate: number; name: string }> = {
-  'AL': { rate: 5.0, name: 'Alabama' },
-  'AK': { rate: 0, name: 'Alaska' },
-  'AZ': { rate: 2.5, name: 'Arizona' },
-  'AR': { rate: 4.4, name: 'Arkansas' },
-  'CA': { rate: 9.3, name: 'California' },
-  'CO': { rate: 4.4, name: 'Colorado' },
-  'CT': { rate: 5.0, name: 'Connecticut' },
-  'DE': { rate: 6.6, name: 'Delaware' },
-  'FL': { rate: 0, name: 'Florida' },
-  'GA': { rate: 5.49, name: 'Georgia' },
-  'HI': { rate: 8.25, name: 'Hawaii' },
-  'ID': { rate: 5.8, name: 'Idaho' },
-  'IL': { rate: 4.95, name: 'Illinois' },
-  'IN': { rate: 3.05, name: 'Indiana' },
-  'IA': { rate: 5.7, name: 'Iowa' },
-  'KS': { rate: 5.7, name: 'Kansas' },
-  'KY': { rate: 4.0, name: 'Kentucky' },
-  'LA': { rate: 4.25, name: 'Louisiana' },
-  'ME': { rate: 7.15, name: 'Maine' },
-  'MD': { rate: 5.75, name: 'Maryland' },
-  'MA': { rate: 5.0, name: 'Massachusetts' },
-  'MI': { rate: 4.25, name: 'Michigan' },
-  'MN': { rate: 7.85, name: 'Minnesota' },
-  'MS': { rate: 5.0, name: 'Mississippi' },
-  'MO': { rate: 4.8, name: 'Missouri' },
-  'MT': { rate: 5.9, name: 'Montana' },
-  'NE': { rate: 5.84, name: 'Nebraska' },
-  'NV': { rate: 0, name: 'Nevada' },
-  'NH': { rate: 0, name: 'New Hampshire' },
-  'NJ': { rate: 6.37, name: 'New Jersey' },
-  'NM': { rate: 5.9, name: 'New Mexico' },
-  'NY': { rate: 6.85, name: 'New York' },
-  'NC': { rate: 4.75, name: 'North Carolina' },
-  'ND': { rate: 1.95, name: 'North Dakota' },
-  'OH': { rate: 3.5, name: 'Ohio' },
-  'OK': { rate: 4.75, name: 'Oklahoma' },
-  'OR': { rate: 9.0, name: 'Oregon' },
-  'PA': { rate: 3.07, name: 'Pennsylvania' },
-  'RI': { rate: 5.99, name: 'Rhode Island' },
-  'SC': { rate: 6.4, name: 'South Carolina' },
-  'SD': { rate: 0, name: 'South Dakota' },
-  'TN': { rate: 0, name: 'Tennessee' },
-  'TX': { rate: 0, name: 'Texas' },
-  'UT': { rate: 4.65, name: 'Utah' },
-  'VT': { rate: 7.6, name: 'Vermont' },
-  'VA': { rate: 5.75, name: 'Virginia' },
-  'WA': { rate: 0, name: 'Washington' },
-  'WV': { rate: 5.12, name: 'West Virginia' },
-  'WI': { rate: 5.3, name: 'Wisconsin' },
-  'WY': { rate: 0, name: 'Wyoming' },
-  'DC': { rate: 8.95, name: 'Washington D.C.' },
+const US_STATES = [
+  '', 'Alabama', 'Alaska', 'Arizona', 'Arkansas', 'California', 'Colorado', 'Connecticut',
+  'Delaware', 'Florida', 'Georgia', 'Hawaii', 'Idaho', 'Illinois', 'Indiana', 'Iowa', 'Kansas',
+  'Kentucky', 'Louisiana', 'Maine', 'Maryland', 'Massachusetts', 'Michigan', 'Minnesota',
+  'Mississippi', 'Missouri', 'Montana', 'Nebraska', 'Nevada', 'New Hampshire', 'New Jersey',
+  'New Mexico', 'New York', 'North Carolina', 'North Dakota', 'Ohio', 'Oklahoma', 'Oregon',
+  'Pennsylvania', 'Rhode Island', 'South Carolina', 'South Dakota', 'Tennessee', 'Texas',
+  'Utah', 'Vermont', 'Virginia', 'Washington', 'West Virginia', 'Wisconsin', 'Wyoming',
+  'District of Columbia',
+].map((s) => ({ value: s, label: s || 'None' }));
+
+const DEFAULT_SETTINGS: TaxYearSettings = {
+  filing_status: 'Single',
+  dependents: 0,
+  deduction_type: 'standard',
+  other_credits: 0,
 };
 
-// Federal Tax Brackets by Year
-const TAX_BRACKETS_BY_YEAR: Record<number, Record<string, Array<{ limit: number; rate: number }>>> = {
-  2024: {
-    'Single': [
-      { limit: 11600, rate: 0.10 }, { limit: 47150, rate: 0.12 }, { limit: 100525, rate: 0.22 },
-      { limit: 191950, rate: 0.24 }, { limit: 243725, rate: 0.32 }, { limit: 609350, rate: 0.35 },
-      { limit: Infinity, rate: 0.37 },
-    ],
-    'Married Filing Jointly': [
-      { limit: 23200, rate: 0.10 }, { limit: 94300, rate: 0.12 }, { limit: 201050, rate: 0.22 },
-      { limit: 383900, rate: 0.24 }, { limit: 487450, rate: 0.32 }, { limit: 731200, rate: 0.35 },
-      { limit: Infinity, rate: 0.37 },
-    ],
-    'Married Filing Separately': [
-      { limit: 11600, rate: 0.10 }, { limit: 47150, rate: 0.12 }, { limit: 100525, rate: 0.22 },
-      { limit: 191950, rate: 0.24 }, { limit: 243725, rate: 0.32 }, { limit: 365600, rate: 0.35 },
-      { limit: Infinity, rate: 0.37 },
-    ],
-    'Head of Household': [
-      { limit: 16550, rate: 0.10 }, { limit: 63100, rate: 0.12 }, { limit: 100500, rate: 0.22 },
-      { limit: 191950, rate: 0.24 }, { limit: 243700, rate: 0.32 }, { limit: 609350, rate: 0.35 },
-      { limit: Infinity, rate: 0.37 },
-    ],
-  },
-  2025: {
-    'Single': [
-      { limit: 11925, rate: 0.10 }, { limit: 48475, rate: 0.12 }, { limit: 103350, rate: 0.22 },
-      { limit: 197300, rate: 0.24 }, { limit: 250525, rate: 0.32 }, { limit: 626350, rate: 0.35 },
-      { limit: Infinity, rate: 0.37 },
-    ],
-    'Married Filing Jointly': [
-      { limit: 23850, rate: 0.10 }, { limit: 96950, rate: 0.12 }, { limit: 206700, rate: 0.22 },
-      { limit: 394600, rate: 0.24 }, { limit: 501050, rate: 0.32 }, { limit: 751600, rate: 0.35 },
-      { limit: Infinity, rate: 0.37 },
-    ],
-    'Married Filing Separately': [
-      { limit: 11925, rate: 0.10 }, { limit: 48475, rate: 0.12 }, { limit: 103350, rate: 0.22 },
-      { limit: 197300, rate: 0.24 }, { limit: 250525, rate: 0.32 }, { limit: 375800, rate: 0.35 },
-      { limit: Infinity, rate: 0.37 },
-    ],
-    'Head of Household': [
-      { limit: 17000, rate: 0.10 }, { limit: 64850, rate: 0.12 }, { limit: 103350, rate: 0.22 },
-      { limit: 197300, rate: 0.24 }, { limit: 250500, rate: 0.32 }, { limit: 626350, rate: 0.35 },
-      { limit: Infinity, rate: 0.37 },
-    ],
-  },
-  2026: {
-    'Single': [
-      { limit: 12200, rate: 0.10 }, { limit: 49600, rate: 0.12 }, { limit: 105800, rate: 0.22 },
-      { limit: 201900, rate: 0.24 }, { limit: 256500, rate: 0.32 }, { limit: 641100, rate: 0.35 },
-      { limit: Infinity, rate: 0.37 },
-    ],
-    'Married Filing Jointly': [
-      { limit: 24400, rate: 0.10 }, { limit: 99200, rate: 0.12 }, { limit: 211600, rate: 0.22 },
-      { limit: 403800, rate: 0.24 }, { limit: 513000, rate: 0.32 }, { limit: 769200, rate: 0.35 },
-      { limit: Infinity, rate: 0.37 },
-    ],
-    'Married Filing Separately': [
-      { limit: 12200, rate: 0.10 }, { limit: 49600, rate: 0.12 }, { limit: 105800, rate: 0.22 },
-      { limit: 201900, rate: 0.24 }, { limit: 256500, rate: 0.32 }, { limit: 384600, rate: 0.35 },
-      { limit: Infinity, rate: 0.37 },
-    ],
-    'Head of Household': [
-      { limit: 17400, rate: 0.10 }, { limit: 66400, rate: 0.12 }, { limit: 105800, rate: 0.22 },
-      { limit: 201900, rate: 0.24 }, { limit: 256500, rate: 0.32 }, { limit: 641100, rate: 0.35 },
-      { limit: Infinity, rate: 0.37 },
-    ],
-  },
+const EMPTY_JOB: Omit<TaxJob, 'id'> = {
+  label: '',
+  state: '',
+  city: '',
+  start_date: null,
+  end_date: null,
+  salary: 0,
+  bonus: 0,
+  other_income: 0,
+  retirement_contrib: 0,
+  hsa_contrib: 0,
+  ira_contrib: 0,
+  other_pretax: 0,
+  mortgage_interest: 0,
+  salt: 0,
+  charitable: 0,
+  medical: 0,
+  other_itemized: 0,
 };
-
-const STANDARD_DEDUCTIONS_BY_YEAR: Record<number, Record<string, number>> = {
-  2024: { 'Single': 14600, 'Married Filing Jointly': 29200, 'Married Filing Separately': 14600, 'Head of Household': 21900 },
-  2025: { 'Single': 15000, 'Married Filing Jointly': 30000, 'Married Filing Separately': 15000, 'Head of Household': 22500 },
-  2026: { 'Single': 15350, 'Married Filing Jointly': 30700, 'Married Filing Separately': 15350, 'Head of Household': 23050 },
-};
-
-type FilingStatus = 'Single' | 'Married Filing Jointly' | 'Married Filing Separately' | 'Head of Household';
-type ViewMode = 'calculator' | 'history';
-
-interface TaxYearEntry {
-  id?: number;
-  year: number;
-  grossSalary: number;
-  bonusIncome: number;
-  otherIncome: number;
-  retirement401k: number;
-  hsaContribution: number;
-  otherDeductions: number;
-  filingStatus: FilingStatus;
-  state: string;
-  stateTaxRate: number;
-  cityTaxRate: number;
-  federalTaxPaid: number;
-  stateTaxPaid: number;
-  cityTaxPaid: number;
-  ficaTaxPaid: number;
-  notes: string;
-}
 
 function formatMoney(amount: number): string {
-  return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 }
 
-function calculateFederalTax(taxableIncome: number, filingStatus: FilingStatus, year: number) {
-  const brackets = TAX_BRACKETS_BY_YEAR[year]?.[filingStatus] || TAX_BRACKETS_BY_YEAR[2024][filingStatus];
-  let tax = 0;
-  let previousLimit = 0;
+function formatBracketRange(brackets: TaxBracket[]): { range: string; rate: string }[] {
+  let prev = 0;
+  return brackets.map((b) => {
+    const row = {
+      range: `${formatMoney(prev)} - ${b.limit === null ? '∞' : formatMoney(b.limit)}`,
+      rate: `${(b.rate * 100).toFixed(1)}%`,
+    };
+    prev = b.limit ?? prev;
+    return row;
+  });
+}
 
-  for (const bracket of brackets) {
-    if (taxableIncome <= previousLimit) break;
-    const taxableInBracket = Math.min(taxableIncome, bracket.limit) - previousLimit;
-    tax += taxableInBracket * bracket.rate;
-    previousLimit = bracket.limit;
+function StateRateDisplay({ info }: { info: StateRateInfo }) {
+  if (info.flat_rate !== null) {
+    return <span>{(info.flat_rate * 100).toFixed(2)}% flat</span>;
   }
-
-  return tax;
-}
-
-// Local storage for tax history (will be replaced with API when backend is updated)
-const TAX_HISTORY_KEY = 'finance_dashboard_tax_history';
-
-function loadTaxHistory(): TaxYearEntry[] {
-  try {
-    const stored = localStorage.getItem(TAX_HISTORY_KEY);
-    return stored ? JSON.parse(stored) : [];
-  } catch {
-    return [];
+  if (info.brackets.length === 0) {
+    return <span>No state tax</span>;
   }
+  return (
+    <div className="space-y-0.5">
+      {formatBracketRange(info.brackets).map((row, i) => (
+        <div key={i} className="flex justify-between gap-4 text-xs">
+          <span className="text-gray-400">{row.range}</span>
+          <span>{row.rate}</span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
-function saveTaxHistory(entries: TaxYearEntry[]) {
-  localStorage.setItem(TAX_HISTORY_KEY, JSON.stringify(entries));
+function HoverTooltip({ children, tooltip }: { children: React.ReactNode; tooltip: React.ReactNode }) {
+  return (
+    <div className="relative group/tip cursor-help">
+      {children}
+      <div className="invisible opacity-0 group-hover/tip:visible group-hover/tip:opacity-100 transition-opacity absolute z-20 left-0 top-full mt-1 w-72 bg-gray-900 border border-gray-600 rounded-lg p-3 shadow-xl text-xs">
+        {tooltip}
+      </div>
+    </div>
+  );
 }
+
+function FederalTaxTooltip({ detail }: { detail: FederalTaxDetail }) {
+  return (
+    <div className="space-y-1">
+      <div className="font-semibold text-gray-200 mb-1">Federal Tax Brackets</div>
+      {detail.brackets.map((b, i) => (
+        <div key={i} className="flex justify-between gap-3">
+          <span className="text-gray-400">
+            {formatMoney(b.bracket_start)}-{b.bracket_end === null ? '∞' : formatMoney(b.bracket_end)} @ {(b.rate * 100).toFixed(0)}%
+          </span>
+          <span>{formatMoney(b.taxed_amount)} × {(b.rate * 100).toFixed(0)}% = {formatMoney(b.tax)}</span>
+        </div>
+      ))}
+      {detail.bonus && (
+        <>
+          <div className="font-semibold text-gray-200 mt-2 pt-1 border-t border-gray-700">Bonus (supplemental rate)</div>
+          <div className="flex justify-between gap-3">
+            <span className="text-gray-400">{formatMoney(detail.bonus.amount_under_1m)} × 22%</span>
+            <span>{formatMoney(detail.bonus.tax_under_1m)}</span>
+          </div>
+          {detail.bonus.amount_over_1m > 0 && (
+            <div className="flex justify-between gap-3">
+              <span className="text-gray-400">{formatMoney(detail.bonus.amount_over_1m)} × 37%</span>
+              <span>{formatMoney(detail.bonus.tax_over_1m)}</span>
+            </div>
+          )}
+        </>
+      )}
+      {detail.credits > 0 && (
+        <div className="flex justify-between gap-3 mt-2 pt-1 border-t border-gray-700">
+          <span className="text-gray-400">− Credits</span>
+          <span>−{formatMoney(detail.credits)}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RateTooltip({ detail }: { detail: SocialSecurityDetail }) {
+  return (
+    <div className="flex justify-between gap-3">
+      <span className="text-gray-400">
+        {formatMoney(detail.taxable_amount)}{detail.capped ? ` (capped at ${formatMoney(detail.wage_base)})` : ''} × {(detail.rate * 100).toFixed(1)}%
+      </span>
+      <span>{formatMoney(detail.tax)}</span>
+    </div>
+  );
+}
+
+function MedicareTooltip({ detail }: { detail: MedicareDetail }) {
+  return (
+    <div className="space-y-1">
+      <div className="flex justify-between gap-3">
+        <span className="text-gray-400">{formatMoney(detail.taxable_amount)} × {(detail.rate * 100).toFixed(2)}%</span>
+        <span>{formatMoney(detail.tax)}</span>
+      </div>
+      {detail.additional && (
+        <div className="flex justify-between gap-3">
+          <span className="text-gray-400">
+            +{formatMoney(detail.additional.amount_over_threshold)} over {formatMoney(detail.additional.threshold)} × {(detail.additional.rate * 100).toFixed(1)}%
+          </span>
+          <span>{formatMoney(detail.additional.tax)}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+type ViewMode = 'calculator' | 'history';
 
 export default function Taxes() {
+  const queryClient = useQueryClient();
   const [viewMode, setViewMode] = useState<ViewMode>('calculator');
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
-  const [grossIncome, setGrossIncome] = useState(100000);
-  const [bonusAmount, setBonusAmount] = useState(0);
-  const [otherIncome, setOtherIncome] = useState(0);
-  const [filingStatus, setFilingStatus] = useState<FilingStatus>('Single');
-  const [additionalDeductions, setAdditionalDeductions] = useState(0);
-  const [selectedState, setSelectedState] = useState('');
-  const [customStateRate, setCustomStateRate] = useState<number | null>(null);
-  const [customCityRate, setCustomCityRate] = useState<number | null>(null);
-  const [preRetirement401k, setPreRetirement401k] = useState(0);
-  const [hsaContribution, setHsaContribution] = useState(0);
 
-  // Tax history state
-  const [taxHistory, setTaxHistory] = useState<TaxYearEntry[]>(() => loadTaxHistory());
-  const [showAddYear, setShowAddYear] = useState(false);
-  const [editingEntry, setEditingEntry] = useState<TaxYearEntry | null>(null);
-  const [newEntry, setNewEntry] = useState<Partial<TaxYearEntry>>({
-    year: new Date().getFullYear(),
-    grossSalary: 0,
-    bonusIncome: 0,
-    otherIncome: 0,
-    retirement401k: 0,
-    hsaContribution: 0,
-    otherDeductions: 0,
-    filingStatus: 'Single',
-    state: '',
-    stateTaxRate: 0,
-    cityTaxRate: 0,
-    federalTaxPaid: 0,
-    stateTaxPaid: 0,
-    cityTaxPaid: 0,
-    ficaTaxPaid: 0,
-    notes: '',
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsForm, setSettingsForm] = useState<TaxYearSettings>(DEFAULT_SETTINGS);
+
+  const [showJobModal, setShowJobModal] = useState(false);
+  const [editingJob, setEditingJob] = useState<TaxJob | null>(null);
+  const [jobForm, setJobForm] = useState<Omit<TaxJob, 'id'>>(EMPTY_JOB);
+
+  const { data: yearsData } = useQuery({ queryKey: ['tax-years'], queryFn: api.tax.listYears });
+  const years = yearsData?.years ?? [];
+
+  const yearOptions = useMemo(() => {
+    const currentCalendarYear = new Date().getFullYear();
+    const nearbyRange = Array.from({ length: 6 }, (_, i) => currentCalendarYear - 3 + i);
+    const all = Array.from(new Set([...years, ...nearbyRange])).sort((a, b) => b - a);
+    return all.map((y) => ({ value: String(y), label: String(y) }));
+  }, [years]);
+
+  const { data: yearDetail } = useQuery({
+    queryKey: ['tax-year', selectedYear],
+    queryFn: () => api.tax.getYear(selectedYear),
   });
 
-  const { data: _profile } = useQuery({
-    queryKey: ['profile'],
-    queryFn: () => api.profile.get(),
+  useEffect(() => {
+    if (yearDetail?.settings) setSettingsForm(yearDetail.settings);
+  }, [yearDetail?.settings, selectedYear]);
+
+  const jobs = yearDetail?.jobs ?? [];
+  const calc = yearDetail?.calculation;
+  const federalBrackets = yearDetail?.federal_brackets ?? [];
+
+  const invalidateYear = () => {
+    queryClient.invalidateQueries({ queryKey: ['tax-year', selectedYear] });
+    queryClient.invalidateQueries({ queryKey: ['tax-years'] });
+  };
+
+  const saveSettingsMutation = useMutation({
+    mutationFn: (settings: TaxYearSettings) => api.tax.saveYearSettings(selectedYear, settings),
+    onSuccess: () => {
+      invalidateYear();
+      setShowSettingsModal(false);
+    },
   });
 
-  // Get state options
-  const stateOptions = useMemo(() => {
-    return [
-      { value: '', label: 'Select State' },
-      ...Object.entries(STATE_TAX_RATES)
-        .sort((a, b) => a[1].name.localeCompare(b[1].name))
-        .map(([code, data]) => ({
-          value: code,
-          label: `${data.name} (${data.rate}%)`,
-        })),
-    ];
-  }, []);
-
-  // Calculate effective state and city tax rates
-  const stateTaxRate = customStateRate !== null ? customStateRate : (selectedState ? STATE_TAX_RATES[selectedState]?.rate || 0 : 0);
-  const cityTaxRate = customCityRate !== null ? customCityRate : 0;
-
-  const calculations = useMemo(() => {
-    const totalGrossIncome = grossIncome + bonusAmount + otherIncome;
-    const standardDeduction = STANDARD_DEDUCTIONS_BY_YEAR[selectedYear]?.[filingStatus] || 14600;
-    const totalDeductions = standardDeduction + additionalDeductions + preRetirement401k + hsaContribution;
-
-    // Regular income for bracket-based taxation
-    const regularTaxableIncome = Math.max(0, grossIncome + otherIncome - totalDeductions);
-
-    // Federal tax on regular income
-    const regularFederalTax = calculateFederalTax(regularTaxableIncome, filingStatus, selectedYear);
-
-    // Bonus federal tax (22% supplemental rate, 37% over $1M)
-    const bonusUnder1M = Math.min(bonusAmount, 1000000);
-    const bonusOver1M = Math.max(0, bonusAmount - 1000000);
-    const bonusFederalTax = (bonusUnder1M * 0.22) + (bonusOver1M * 0.37);
-
-    const federalTax = regularFederalTax + bonusFederalTax;
-
-    // State and city taxes
-    const totalTaxableIncome = regularTaxableIncome + bonusAmount;
-    const stateTax = totalTaxableIncome * (stateTaxRate / 100);
-    const cityTax = totalTaxableIncome * (cityTaxRate / 100);
-
-    // FICA taxes
-    const socialSecurityTax = Math.min(totalGrossIncome, 168600) * 0.062;
-    const medicareTax = totalGrossIncome * 0.0145;
-    const additionalMedicare = totalGrossIncome > 200000 ? (totalGrossIncome - 200000) * 0.009 : 0;
-    const ficaTax = socialSecurityTax + medicareTax + additionalMedicare;
-
-    const totalTax = federalTax + stateTax + cityTax + ficaTax;
-    const effectiveRate = totalGrossIncome > 0 ? (totalTax / totalGrossIncome) * 100 : 0;
-    const takeHome = totalGrossIncome - totalTax;
-    const monthlyTakeHome = takeHome / 12;
-
-    return {
-      standardDeduction,
-      totalDeductions,
-      taxableIncome: totalTaxableIncome,
-      regularTaxableIncome,
-      federalTax,
-      regularFederalTax,
-      bonusFederalTax,
-      stateTax,
-      cityTax,
-      socialSecurityTax,
-      medicareTax,
-      additionalMedicare,
-      ficaTax,
-      totalTax,
-      effectiveRate,
-      takeHome,
-      monthlyTakeHome,
-      totalGrossIncome,
-    };
-  }, [grossIncome, bonusAmount, otherIncome, filingStatus, additionalDeductions, stateTaxRate, cityTaxRate, preRetirement401k, hsaContribution, selectedYear]);
-
-  // Calculate computed taxes for an entry
-  const computeTaxes = (entry: Partial<TaxYearEntry>) => {
-    const totalGross = (entry.grossSalary || 0) + (entry.bonusIncome || 0) + (entry.otherIncome || 0);
-    const standardDeduction = STANDARD_DEDUCTIONS_BY_YEAR[entry.year || 2024]?.[entry.filingStatus || 'Single'] || 14600;
-    const totalDeductions = standardDeduction + (entry.retirement401k || 0) + (entry.hsaContribution || 0) + (entry.otherDeductions || 0);
-    const taxableIncome = Math.max(0, totalGross - totalDeductions);
-
-    const federalTax = calculateFederalTax(taxableIncome - (entry.bonusIncome || 0), entry.filingStatus as FilingStatus || 'Single', entry.year || 2024)
-      + Math.min(entry.bonusIncome || 0, 1000000) * 0.22
-      + Math.max(0, (entry.bonusIncome || 0) - 1000000) * 0.37;
-
-    const stateTax = taxableIncome * ((entry.stateTaxRate || 0) / 100);
-    const cityTax = taxableIncome * ((entry.cityTaxRate || 0) / 100);
-    const ficaTax = Math.min(totalGross, 168600) * 0.062 + totalGross * 0.0145;
-
-    return { federalTax, stateTax, cityTax, ficaTax, totalGross, taxableIncome };
-  };
-
-  const handleSaveEntry = () => {
-    const entry: TaxYearEntry = {
-      id: editingEntry?.id || Date.now(),
-      year: newEntry.year || new Date().getFullYear(),
-      grossSalary: newEntry.grossSalary || 0,
-      bonusIncome: newEntry.bonusIncome || 0,
-      otherIncome: newEntry.otherIncome || 0,
-      retirement401k: newEntry.retirement401k || 0,
-      hsaContribution: newEntry.hsaContribution || 0,
-      otherDeductions: newEntry.otherDeductions || 0,
-      filingStatus: (newEntry.filingStatus as FilingStatus) || 'Single',
-      state: newEntry.state || '',
-      stateTaxRate: newEntry.stateTaxRate || 0,
-      cityTaxRate: newEntry.cityTaxRate || 0,
-      federalTaxPaid: newEntry.federalTaxPaid || 0,
-      stateTaxPaid: newEntry.stateTaxPaid || 0,
-      cityTaxPaid: newEntry.cityTaxPaid || 0,
-      ficaTaxPaid: newEntry.ficaTaxPaid || 0,
-      notes: newEntry.notes || '',
-    };
-
-    let updated: TaxYearEntry[];
-    if (editingEntry) {
-      updated = taxHistory.map(e => e.id === editingEntry.id ? entry : e);
-    } else {
-      updated = [...taxHistory.filter(e => e.year !== entry.year), entry];
-    }
-
-    updated.sort((a, b) => b.year - a.year);
-    setTaxHistory(updated);
-    saveTaxHistory(updated);
-    setShowAddYear(false);
-    setEditingEntry(null);
-    setNewEntry({
-      year: new Date().getFullYear(),
-      grossSalary: 0,
-      bonusIncome: 0,
-      otherIncome: 0,
-      retirement401k: 0,
-      hsaContribution: 0,
-      otherDeductions: 0,
-      filingStatus: 'Single',
-      state: '',
-      stateTaxRate: 0,
-      cityTaxRate: 0,
-      federalTaxPaid: 0,
-      stateTaxPaid: 0,
-      cityTaxPaid: 0,
-      ficaTaxPaid: 0,
-      notes: '',
-    });
-  };
-
-  const handleDeleteEntry = (id: number) => {
-    if (window.confirm('Delete this tax year entry?')) {
-      const updated = taxHistory.filter(e => e.id !== id);
-      setTaxHistory(updated);
-      saveTaxHistory(updated);
-    }
-  };
-
-  const handleEditEntry = (entry: TaxYearEntry) => {
-    setEditingEntry(entry);
-    setNewEntry({ ...entry });
-    setShowAddYear(true);
-  };
-
-  const handleComputeTaxes = () => {
-    const computed = computeTaxes(newEntry);
-    setNewEntry(prev => ({
-      ...prev,
-      federalTaxPaid: Math.round(computed.federalTax * 100) / 100,
-      stateTaxPaid: Math.round(computed.stateTax * 100) / 100,
-      cityTaxPaid: Math.round(computed.cityTax * 100) / 100,
-      ficaTaxPaid: Math.round(computed.ficaTax * 100) / 100,
-    }));
-  };
-
-  // Historical chart data
-  const historicalChartData = taxHistory.map(entry => {
-    const totalGross = entry.grossSalary + entry.bonusIncome + entry.otherIncome;
-    const totalTax = entry.federalTaxPaid + entry.stateTaxPaid + entry.cityTaxPaid + entry.ficaTaxPaid;
-    return {
-      year: entry.year,
-      income: totalGross,
-      totalTax,
-      takeHome: totalGross - totalTax,
-      federalTax: entry.federalTaxPaid,
-      stateTax: entry.stateTaxPaid,
-      cityTax: entry.cityTaxPaid,
-      ficaTax: entry.ficaTaxPaid,
-      effectiveRate: totalGross > 0 ? ((totalTax / totalGross) * 100).toFixed(1) : '0',
-    };
-  }).reverse();
-
-  const chartData = [
-    { name: 'Federal Tax', value: calculations.federalTax, color: '#4a90e2' },
-    { name: 'State Tax', value: calculations.stateTax, color: '#6bcf7f' },
-    { name: 'City Tax', value: calculations.cityTax, color: '#9b59b6' },
-    { name: 'Social Security', value: calculations.socialSecurityTax, color: '#ffd93d' },
-    { name: 'Medicare', value: calculations.medicareTax + calculations.additionalMedicare, color: '#ff6b6b' },
-  ].filter(item => item.value > 0);
-
-  const brackets = TAX_BRACKETS_BY_YEAR[selectedYear]?.[filingStatus] || TAX_BRACKETS_BY_YEAR[2024][filingStatus];
-  const bracketData = brackets.map((bracket, i, arr) => {
-    const prevLimit = i === 0 ? 0 : arr[i - 1].limit;
-    return {
-      range: `$${prevLimit.toLocaleString()} - ${bracket.limit === Infinity ? '∞' : '$' + bracket.limit.toLocaleString()}`,
-      rate: bracket.rate * 100,
-    };
+  const saveJobMutation = useMutation({
+    mutationFn: (job: Omit<TaxJob, 'id'>) =>
+      editingJob ? api.tax.updateJob(selectedYear, editingJob.id, job) : api.tax.createJob(selectedYear, job),
+    onSuccess: () => {
+      invalidateYear();
+      setShowJobModal(false);
+      setEditingJob(null);
+      setJobForm(EMPTY_JOB);
+    },
   });
+
+  const deleteJobMutation = useMutation({
+    mutationFn: (jobId: number) => api.tax.deleteJob(selectedYear, jobId),
+    onSuccess: () => {
+      invalidateYear();
+      setShowJobModal(false);
+      setEditingJob(null);
+    },
+  });
+
+  const deleteYearMutation = useMutation({
+    mutationFn: (year: number) => api.tax.deleteYear(year),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tax-years'] }),
+  });
+
+  // Tax History: fetch every known year's combined calculation for the overview table/chart
+  const historyResults = useQueries({
+    queries: years.map((year) => ({
+      queryKey: ['tax-year', year],
+      queryFn: () => api.tax.getYear(year),
+    })),
+  });
+  const historyRows = historyResults
+    .map((r) => r.data)
+    .filter((d): d is NonNullable<typeof d> => !!d)
+    .sort((a, b) => b.calculation.year - a.calculation.year);
+
+  const openAddJob = () => {
+    setEditingJob(null);
+    setJobForm({ ...EMPTY_JOB, start_date: `${selectedYear}-01-01`, end_date: `${selectedYear}-12-31` });
+    setShowJobModal(true);
+  };
+
+  const openJobDetails = (job: TaxJob) => {
+    setEditingJob(job);
+    setJobForm({ ...job });
+    setShowJobModal(true);
+  };
+
+  const editingJobBreakdown = editingJob ? calc?.jobs.find((j) => j.id === editingJob.id) : undefined;
+
+  const retirementHsaTotal = jobs.reduce((sum, j) => sum + j.retirement_contrib + j.hsa_contrib, 0);
+  const otherPretaxTotal = jobs.reduce((sum, j) => sum + j.ira_contrib + j.other_pretax, 0);
+
+  const chartData = calc
+    ? [
+        { name: 'Federal Tax', value: calc.federal_tax, color: '#4a90e2' },
+        { name: 'State Tax', value: calc.state_tax, color: '#6bcf7f' },
+        { name: 'City Tax', value: calc.city_tax, color: '#9b59b6' },
+        { name: 'Social Security', value: calc.social_security, color: '#ffd93d' },
+        { name: 'Medicare', value: calc.medicare, color: '#ff6b6b' },
+      ].filter((d) => d.value > 0)
+    : [];
+
+  const settingsSummary = `${settingsForm.filing_status} · ${settingsForm.dependents} dependent${settingsForm.dependents === 1 ? '' : 's'} · ${settingsForm.deduction_type === 'itemized' ? 'Itemized' : 'Standard'} deduction`;
 
   return (
     <div className="p-6 space-y-6">
       <div className="flex justify-between items-center">
-        <h1 className="text-2xl font-bold">Tax Calculator</h1>
+        <h1 className="text-2xl font-bold">Taxes</h1>
         <Select
           value={String(selectedYear)}
-          onChange={(e) => setSelectedYear(parseInt(e.target.value))}
-          options={[2024, 2025, 2026].map(y => ({ value: String(y), label: `Tax Year ${y}` }))}
+          onChange={(e) => setSelectedYear(parseInt(e.target.value, 10))}
+          options={yearOptions}
+          className="w-28"
         />
       </div>
 
-      {/* View Mode Tabs */}
       <div className="flex gap-2 border-b border-gray-700 pb-2">
         <button
           className={`px-4 py-2 rounded-t font-medium ${viewMode === 'calculator' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}
@@ -488,201 +330,157 @@ export default function Taxes() {
       </div>
 
       {viewMode === 'calculator' && (
-        <div className="grid grid-cols-3 gap-6">
-          {/* Left: Inputs */}
-          <div className="space-y-4">
-            <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-              <h2 className="text-lg font-semibold mb-4">Income</h2>
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-sm text-gray-400 mb-1">Gross Annual Salary</label>
-                  <Input
-                    type="number"
-                    value={grossIncome}
-                    onChange={(e) => setGrossIncome(parseFloat(e.target.value) || 0)}
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm text-gray-400 mb-1">Bonus Amount</label>
-                  <Input
-                    type="number"
-                    value={bonusAmount}
-                    onChange={(e) => setBonusAmount(parseFloat(e.target.value) || 0)}
-                  />
-                  <div className="text-xs text-gray-500 mt-1">Taxed at 22% federal supplemental rate</div>
-                </div>
-                <div>
-                  <label className="block text-sm text-gray-400 mb-1">Other Income</label>
-                  <Input
-                    type="number"
-                    value={otherIncome}
-                    onChange={(e) => setOtherIncome(parseFloat(e.target.value) || 0)}
-                  />
-                </div>
-                <Select
-                  label="Filing Status"
-                  value={filingStatus}
-                  onChange={(e) => setFilingStatus(e.target.value as FilingStatus)}
-                  options={FILING_STATUSES}
-                />
-              </div>
-            </div>
-
-            <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-              <h2 className="text-lg font-semibold mb-4">Deductions</h2>
-              <div className="space-y-3">
-                <div className="text-sm text-gray-400">
-                  Standard Deduction: {formatMoney(calculations.standardDeduction)}
-                </div>
-                <div>
-                  <label className="block text-sm text-gray-400 mb-1">401(k) Contribution</label>
-                  <Input
-                    type="number"
-                    value={preRetirement401k}
-                    onChange={(e) => setPreRetirement401k(parseFloat(e.target.value) || 0)}
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm text-gray-400 mb-1">HSA Contribution</label>
-                  <Input
-                    type="number"
-                    value={hsaContribution}
-                    onChange={(e) => setHsaContribution(parseFloat(e.target.value) || 0)}
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm text-gray-400 mb-1">Other Deductions</label>
-                  <Input
-                    type="number"
-                    value={additionalDeductions}
-                    onChange={(e) => setAdditionalDeductions(parseFloat(e.target.value) || 0)}
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-              <h2 className="text-lg font-semibold mb-4">State & City Tax</h2>
-              <div className="space-y-3">
-                <Select
-                  label="State"
-                  value={selectedState}
-                  onChange={(e) => {
-                    setSelectedState(e.target.value);
-                    setCustomStateRate(STATE_TAX_RATES[e.target.value]?.rate || null);
-                  }}
-                  options={stateOptions}
-                />
-                <div>
-                  <label className="block text-sm text-gray-400 mb-1">State Tax Rate (%)</label>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    value={stateTaxRate}
-                    onChange={(e) => setCustomStateRate(parseFloat(e.target.value) || 0)}
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm text-gray-400 mb-1">City Tax Rate (%)</label>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    value={cityTaxRate}
-                    onChange={(e) => setCustomCityRate(parseFloat(e.target.value) || 0)}
-                  />
-                </div>
-              </div>
-            </div>
+        <div className="space-y-4">
+          {/* Compact settings bar */}
+          <div className="bg-gray-800 rounded-lg px-4 py-3 border border-gray-700 flex justify-between items-center">
+            <span className="text-sm text-gray-300">{settingsSummary}</span>
+            <Button variant="secondary" size="sm" onClick={() => setShowSettingsModal(true)}>
+              <SettingsIcon size={14} className="mr-1" />
+              Edit Settings
+            </Button>
           </div>
 
-          {/* Middle: Results */}
-          <div className="space-y-4">
-            <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-              <h2 className="text-lg font-semibold mb-4">Tax Summary</h2>
-              <div className="space-y-2">
-                <div className="flex justify-between">
-                  <span className="text-gray-400">Salary</span>
-                  <span className="font-semibold">{formatMoney(grossIncome)}</span>
-                </div>
-                {bonusAmount > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-gray-400">Bonus</span>
-                    <span className="font-semibold">{formatMoney(bonusAmount)}</span>
-                  </div>
-                )}
-                {otherIncome > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-gray-400">Other Income</span>
-                    <span className="font-semibold">{formatMoney(otherIncome)}</span>
-                  </div>
-                )}
-                <div className="flex justify-between border-t border-gray-700 pt-2">
-                  <span className="text-gray-400">Total Gross Income</span>
-                  <span className="font-semibold">{formatMoney(calculations.totalGrossIncome)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-gray-400">Total Deductions</span>
-                  <span className="font-semibold text-green-400">-{formatMoney(calculations.totalDeductions)}</span>
-                </div>
-                <div className="flex justify-between border-t border-gray-700 pt-2">
-                  <span className="text-gray-400">Taxable Income</span>
-                  <span className="font-semibold">{formatMoney(calculations.taxableIncome)}</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-              <h2 className="text-lg font-semibold mb-4">Tax Breakdown</h2>
-              <div className="space-y-2">
-                <div className="flex justify-between">
-                  <span className="text-gray-400">Federal Tax</span>
-                  <span className="font-semibold text-red-400">{formatMoney(calculations.federalTax)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-gray-400">State Tax ({stateTaxRate}%)</span>
-                  <span className="font-semibold text-red-400">{formatMoney(calculations.stateTax)}</span>
-                </div>
-                {calculations.cityTax > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-gray-400">City Tax ({cityTaxRate}%)</span>
-                    <span className="font-semibold text-red-400">{formatMoney(calculations.cityTax)}</span>
-                  </div>
-                )}
-                <div className="flex justify-between">
-                  <span className="text-gray-400">FICA</span>
-                  <span className="font-semibold text-red-400">{formatMoney(calculations.ficaTax)}</span>
-                </div>
-                <div className="flex justify-between border-t border-gray-700 pt-2">
-                  <span className="text-gray-400 font-semibold">Total Tax</span>
-                  <span className="font-bold text-red-400">{formatMoney(calculations.totalTax)}</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-green-900/30 rounded-lg p-4 border border-green-700">
-              <h2 className="text-lg font-semibold mb-4 text-green-400">Take Home</h2>
-              <div className="space-y-2">
-                <div className="flex justify-between">
-                  <span className="text-gray-300">Annual</span>
-                  <span className="font-bold text-2xl text-green-400">{formatMoney(calculations.takeHome)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-gray-300">Monthly</span>
-                  <span className="font-semibold text-green-400">{formatMoney(calculations.monthlyTakeHome)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-gray-300">Effective Tax Rate</span>
-                  <span className="font-semibold">{calculations.effectiveRate.toFixed(2)}%</span>
-                </div>
-              </div>
-            </div>
+          {/* Jobs strip */}
+          <div className="flex gap-3 overflow-x-auto pb-1">
+            {jobs.map((job) => (
+              <button
+                key={job.id}
+                onClick={() => openJobDetails(job)}
+                className="flex-shrink-0 w-48 text-left bg-gray-800 hover:bg-gray-700 rounded-lg p-3 border border-gray-700 transition-colors"
+              >
+                <div className="font-medium truncate">{job.label || 'Untitled job'}</div>
+                <div className="text-xs text-gray-400 mt-1">{job.state || 'No state'}{job.city ? `, ${job.city}` : ''}</div>
+                <div className="text-sm text-green-400 mt-1">{formatMoney(job.salary + job.bonus + job.other_income)}</div>
+              </button>
+            ))}
+            <button
+              onClick={openAddJob}
+              className="flex-shrink-0 w-48 flex flex-col items-center justify-center gap-1 border-2 border-dashed border-gray-600 hover:border-primary rounded-lg p-3 text-gray-400 hover:text-white transition-colors"
+            >
+              <Plus size={20} />
+              <span className="text-sm">Add Job</span>
+            </button>
           </div>
 
-          {/* Right: Charts */}
-          <div className="space-y-4">
+          {/* Annual results - majority of the screen */}
+          <div className="grid grid-cols-3 gap-6">
+            <div className="space-y-4">
+              <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+                <h2 className="text-lg font-semibold mb-4">Combined Summary</h2>
+                <div className="space-y-2">
+                  <div className="flex justify-between">
+                    <span className="text-gray-400">Gross Income</span>
+                    <span className="font-semibold">{formatMoney(calc?.gross_income ?? 0)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-400">AGI</span>
+                    <span className="font-semibold">{formatMoney(calc?.agi ?? 0)}</span>
+                  </div>
+                  <div className="flex justify-between border-t border-gray-700 pt-2">
+                    <span className="text-gray-400">Taxable Income</span>
+                    <span className="font-semibold">{formatMoney(calc?.taxable_income ?? 0)}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+                <h2 className="text-lg font-semibold mb-4">Federal Brackets ({settingsForm.filing_status})</h2>
+                <div className="space-y-1">
+                  {formatBracketRange(federalBrackets).map((row, i) => (
+                    <div key={i} className="flex justify-between text-sm">
+                      <span className="text-gray-400">{row.range}</span>
+                      <span>{row.rate}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+                <h2 className="text-lg font-semibold mb-4">Tax Breakdown</h2>
+                <div className="space-y-2">
+                  <HoverTooltip
+                    tooltip={calc && <FederalTaxTooltip detail={calc.federal_tax_detail} />}
+                  >
+                    <div className="flex justify-between">
+                      <span className="text-gray-400 underline decoration-dotted">Federal Tax</span>
+                      <span className="font-semibold text-red-400">{formatMoney(calc?.federal_tax ?? 0)}</span>
+                    </div>
+                  </HoverTooltip>
+                  <div className="flex justify-between">
+                    <span className="text-gray-400">State Tax</span>
+                    <span className="font-semibold text-red-400">{formatMoney(calc?.state_tax ?? 0)}</span>
+                  </div>
+                  {!!calc?.city_tax && (
+                    <div className="flex justify-between">
+                      <span className="text-gray-400">City Tax</span>
+                      <span className="font-semibold text-red-400">{formatMoney(calc.city_tax)}</span>
+                    </div>
+                  )}
+                  <HoverTooltip
+                    tooltip={calc && <RateTooltip detail={calc.social_security_detail} />}
+                  >
+                    <div className="flex justify-between">
+                      <span className="text-gray-400 underline decoration-dotted">Social Security</span>
+                      <span className="font-semibold text-red-400">{formatMoney(calc?.social_security ?? 0)}</span>
+                    </div>
+                  </HoverTooltip>
+                  <HoverTooltip
+                    tooltip={calc && <MedicareTooltip detail={calc.medicare_detail} />}
+                  >
+                    <div className="flex justify-between">
+                      <span className="text-gray-400 underline decoration-dotted">Medicare</span>
+                      <span className="font-semibold text-red-400">{formatMoney(calc?.medicare ?? 0)}</span>
+                    </div>
+                  </HoverTooltip>
+                  <div className="flex justify-between border-t border-gray-700 pt-2">
+                    <span className="text-gray-400 font-semibold">Total Tax</span>
+                    <span className="font-bold text-red-400">{formatMoney(calc?.total_tax ?? 0)}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-green-900/30 rounded-lg p-4 border border-green-700">
+                <h2 className="text-lg font-semibold mb-4 text-green-400">Take Home</h2>
+                <div className="space-y-1 text-sm mb-3 pb-3 border-b border-green-800">
+                  <div className="flex justify-between">
+                    <span className="text-gray-300">Gross Income</span>
+                    <span>{formatMoney(calc?.gross_income ?? 0)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-300">− Other Pre-Tax (IRA + other)</span>
+                    <span className="text-red-300">−{formatMoney(otherPretaxTotal)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-300">− Retirement + HSA</span>
+                    <span className="text-red-300">−{formatMoney(retirementHsaTotal)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-300">− Total Tax</span>
+                    <span className="text-red-300">−{formatMoney(calc?.total_tax ?? 0)}</span>
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex justify-between">
+                    <span className="text-gray-300">Annual</span>
+                    <span className="font-bold text-2xl text-green-400">{formatMoney(calc?.take_home ?? 0)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-300">Monthly</span>
+                    <span className="font-semibold text-green-400">{formatMoney((calc?.take_home ?? 0) / 12)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-300">Effective Tax Rate</span>
+                    <span className="font-semibold">{(calc?.effective_rate ?? 0).toFixed(2)}%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
               <h2 className="text-lg font-semibold mb-4">Tax Distribution</h2>
-              <ResponsiveContainer width="100%" height={200}>
+              <ResponsiveContainer width="100%" height={240}>
                 <BarChart data={chartData} layout="vertical">
                   <XAxis type="number" hide />
                   <YAxis type="category" dataKey="name" stroke="#888" tick={{ fill: '#888', fontSize: 12 }} width={100} />
@@ -698,63 +496,39 @@ export default function Taxes() {
                 </BarChart>
               </ResponsiveContainer>
             </div>
-
-            <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-              <h2 className="text-lg font-semibold mb-4">{selectedYear} Tax Brackets ({filingStatus})</h2>
-              <div className="space-y-2 text-sm">
-                {bracketData.map((bracket, i) => (
-                  <div key={i} className="flex justify-between">
-                    <span className="text-gray-400">{bracket.range}</span>
-                    <span className="font-semibold">{bracket.rate}%</span>
-                  </div>
-                ))}
-              </div>
-            </div>
           </div>
         </div>
       )}
 
       {viewMode === 'history' && (
         <>
-          <div className="flex justify-end mb-4">
-            <Button onClick={() => setShowAddYear(true)}>
-              <Plus size={20} className="mr-2" />
-              Add Tax Year
-            </Button>
-          </div>
-
-          {/* Historical Chart */}
-          {historicalChartData.length > 0 && (
+          {historyRows.length > 0 && (
             <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
               <h2 className="text-lg font-semibold mb-4">Income & Taxes Over Time</h2>
               <ResponsiveContainer width="100%" height={300}>
-                <LineChart data={historicalChartData}>
+                <LineChart data={historyRows.map((r) => r.calculation).slice().reverse()}>
                   <XAxis dataKey="year" stroke="#888" />
-                  <YAxis stroke="#888" tickFormatter={(v) => `$${(v/1000).toFixed(0)}k`} />
+                  <YAxis stroke="#888" tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} />
                   <Tooltip
                     contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
                     formatter={(value: number) => [formatMoney(value)]}
                   />
                   <Legend />
-                  <Line type="monotone" dataKey="income" name="Gross Income" stroke="#4a90e2" strokeWidth={2} />
-                  <Line type="monotone" dataKey="takeHome" name="Take Home" stroke="#6bcf7f" strokeWidth={2} />
-                  <Line type="monotone" dataKey="totalTax" name="Total Tax" stroke="#ff6b6b" strokeWidth={2} />
+                  <Line type="monotone" dataKey="gross_income" name="Gross Income" stroke="#4a90e2" strokeWidth={2} />
+                  <Line type="monotone" dataKey="take_home" name="Take Home" stroke="#6bcf7f" strokeWidth={2} />
+                  <Line type="monotone" dataKey="total_tax" name="Total Tax" stroke="#ff6b6b" strokeWidth={2} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
           )}
 
-          {/* Historical Table */}
           <div className="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
             <table className="w-full">
               <thead className="bg-gray-700">
                 <tr>
                   <th className="text-left p-3">Year</th>
+                  <th className="text-right p-3">Jobs</th>
                   <th className="text-right p-3">Gross Income</th>
-                  <th className="text-right p-3">Federal Tax</th>
-                  <th className="text-right p-3">State Tax</th>
-                  <th className="text-right p-3">City Tax</th>
-                  <th className="text-right p-3">FICA</th>
                   <th className="text-right p-3">Total Tax</th>
                   <th className="text-right p-3">Take Home</th>
                   <th className="text-right p-3">Eff. Rate</th>
@@ -762,219 +536,271 @@ export default function Taxes() {
                 </tr>
               </thead>
               <tbody>
-                {taxHistory.length === 0 ? (
+                {historyRows.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="p-4 text-center text-gray-400">
-                      No tax history. Click "Add Tax Year" to enter your first year.
+                    <td colSpan={7} className="p-4 text-center text-gray-400">
+                      No tax years yet. Use "Tax Calculator" to add one.
                     </td>
                   </tr>
                 ) : (
-                  taxHistory.map((entry) => {
-                    const totalGross = entry.grossSalary + entry.bonusIncome + entry.otherIncome;
-                    const totalTax = entry.federalTaxPaid + entry.stateTaxPaid + entry.cityTaxPaid + entry.ficaTaxPaid;
-                    const takeHome = totalGross - totalTax;
-                    const effectiveRate = totalGross > 0 ? ((totalTax / totalGross) * 100).toFixed(1) : '0';
-
-                    return (
-                      <tr key={entry.id} className="border-t border-gray-700 hover:bg-gray-700/50">
-                        <td className="p-3 font-semibold">{entry.year}</td>
-                        <td className="p-3 text-right">{formatMoney(totalGross)}</td>
-                        <td className="p-3 text-right text-red-400">{formatMoney(entry.federalTaxPaid)}</td>
-                        <td className="p-3 text-right text-red-400">{formatMoney(entry.stateTaxPaid)}</td>
-                        <td className="p-3 text-right text-red-400">{formatMoney(entry.cityTaxPaid)}</td>
-                        <td className="p-3 text-right text-red-400">{formatMoney(entry.ficaTaxPaid)}</td>
-                        <td className="p-3 text-right text-red-400 font-semibold">{formatMoney(totalTax)}</td>
-                        <td className="p-3 text-right text-green-400 font-semibold">{formatMoney(takeHome)}</td>
-                        <td className="p-3 text-right">{effectiveRate}%</td>
-                        <td className="p-3 text-center">
-                          <button className="p-1 hover:bg-gray-600 rounded mr-1" onClick={() => handleEditEntry(entry)}>
-                            <Edit2 size={16} />
-                          </button>
-                          <button className="p-1 hover:bg-red-600 rounded" onClick={() => handleDeleteEntry(entry.id!)}>
-                            <Trash2 size={16} />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })
+                  historyRows.map(({ calculation }) => (
+                    <tr key={calculation.year} className="border-t border-gray-700 hover:bg-gray-700/50">
+                      <td className="p-3 font-semibold">{calculation.year}</td>
+                      <td className="p-3 text-right">{calculation.jobs.length}</td>
+                      <td className="p-3 text-right">{formatMoney(calculation.gross_income)}</td>
+                      <td className="p-3 text-right text-red-400">{formatMoney(calculation.total_tax)}</td>
+                      <td className="p-3 text-right text-green-400 font-semibold">{formatMoney(calculation.take_home)}</td>
+                      <td className="p-3 text-right">{calculation.effective_rate.toFixed(1)}%</td>
+                      <td className="p-3 text-center">
+                        <button
+                          className="px-2 py-1 text-xs bg-gray-600 hover:bg-gray-500 rounded mr-1"
+                          onClick={() => { setSelectedYear(calculation.year); setViewMode('calculator'); }}
+                        >
+                          View
+                        </button>
+                        <button
+                          className="p-1 hover:bg-red-600 rounded"
+                          onClick={() => deleteYearMutation.mutate(calculation.year)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))
                 )}
               </tbody>
             </table>
           </div>
-
-          {/* Tax Breakdown by Year */}
-          {historicalChartData.length > 0 && (
-            <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-              <h2 className="text-lg font-semibold mb-4">Tax Breakdown by Year</h2>
-              <ResponsiveContainer width="100%" height={250}>
-                <BarChart data={historicalChartData}>
-                  <XAxis dataKey="year" stroke="#888" />
-                  <YAxis stroke="#888" tickFormatter={(v) => `$${(v/1000).toFixed(0)}k`} />
-                  <Tooltip
-                    contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
-                    formatter={(value: number) => [formatMoney(value)]}
-                  />
-                  <Legend />
-                  <Bar dataKey="federalTax" name="Federal" stackId="tax" fill="#4a90e2" />
-                  <Bar dataKey="stateTax" name="State" stackId="tax" fill="#6bcf7f" />
-                  <Bar dataKey="cityTax" name="City" stackId="tax" fill="#9b59b6" />
-                  <Bar dataKey="ficaTax" name="FICA" stackId="tax" fill="#ffd93d" />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
         </>
       )}
 
-      {/* Add/Edit Tax Year Modal */}
+      {/* Settings popup */}
       <Modal
-        isOpen={showAddYear}
-        onClose={() => {
-          setShowAddYear(false);
-          setEditingEntry(null);
-        }}
-        title={editingEntry ? `Edit Tax Year ${editingEntry.year}` : 'Add Tax Year'}
+        isOpen={showSettingsModal}
+        onClose={() => setShowSettingsModal(false)}
+        title={`${selectedYear} Settings`}
+      >
+        <div className="space-y-3">
+          <Select
+            label="Filing Status"
+            value={settingsForm.filing_status}
+            onChange={(e) => setSettingsForm((s) => ({ ...s, filing_status: e.target.value }))}
+            options={FILING_STATUSES}
+          />
+          <Input
+            label="Dependents (children under 17)"
+            type="number"
+            value={settingsForm.dependents}
+            onChange={(e) => setSettingsForm((s) => ({ ...s, dependents: parseInt(e.target.value) || 0 }))}
+          />
+          <div>
+            <label className="block text-sm text-gray-300 mb-1">Deduction</label>
+            <div className="flex gap-4 text-sm">
+              <label className="flex items-center gap-1">
+                <input
+                  type="radio"
+                  checked={settingsForm.deduction_type === 'standard'}
+                  onChange={() => setSettingsForm((s) => ({ ...s, deduction_type: 'standard' }))}
+                />
+                Standard
+              </label>
+              <label className="flex items-center gap-1">
+                <input
+                  type="radio"
+                  checked={settingsForm.deduction_type === 'itemized'}
+                  onChange={() => setSettingsForm((s) => ({ ...s, deduction_type: 'itemized' }))}
+                />
+                Itemized
+              </label>
+            </div>
+            {settingsForm.deduction_type === 'itemized' && (
+              <p className="text-xs text-gray-400 mt-1">
+                Enter each job's mortgage interest, SALT, charitable, medical, and other itemized
+                amounts on that job's card - they're summed automatically for the year.
+              </p>
+            )}
+          </div>
+          <Input
+            label="Other Tax Credits"
+            type="number"
+            value={settingsForm.other_credits}
+            onChange={(e) => setSettingsForm((s) => ({ ...s, other_credits: parseFloat(e.target.value) || 0 }))}
+          />
+          <Button className="w-full" onClick={() => saveSettingsMutation.mutate(settingsForm)}>
+            Save Settings
+          </Button>
+        </div>
+      </Modal>
+
+      {/* Add/Edit/View Job popup */}
+      <Modal
+        isOpen={showJobModal}
+        onClose={() => { setShowJobModal(false); setEditingJob(null); }}
+        title={editingJob ? `${editingJob.label || 'Job'}` : `Add Job for ${selectedYear}`}
         size="lg"
       >
         <div className="space-y-4">
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-2 gap-4">
             <Input
-              label="Tax Year"
-              type="number"
-              value={newEntry.year}
-              onChange={(e) => setNewEntry(prev => ({ ...prev, year: parseInt(e.target.value) }))}
-            />
-            <Select
-              label="Filing Status"
-              value={newEntry.filingStatus || 'Single'}
-              onChange={(e) => setNewEntry(prev => ({ ...prev, filingStatus: e.target.value as FilingStatus }))}
-              options={FILING_STATUSES}
+              label="Label (e.g. employer name)"
+              value={jobForm.label}
+              onChange={(e) => setJobForm((f) => ({ ...f, label: e.target.value }))}
             />
             <Select
               label="State"
-              value={newEntry.state || ''}
-              onChange={(e) => setNewEntry(prev => ({
-                ...prev,
-                state: e.target.value,
-                stateTaxRate: STATE_TAX_RATES[e.target.value]?.rate || prev.stateTaxRate
-              }))}
-              options={stateOptions}
+              value={jobForm.state}
+              onChange={(e) => setJobForm((f) => ({ ...f, state: e.target.value }))}
+              options={US_STATES}
+            />
+          </div>
+          <Input
+            label="City/Locality (optional)"
+            value={jobForm.city}
+            onChange={(e) => setJobForm((f) => ({ ...f, city: e.target.value }))}
+          />
+          <div className="grid grid-cols-2 gap-4">
+            <Input
+              label="Start Date"
+              type="date"
+              value={jobForm.start_date ?? ''}
+              onChange={(e) => setJobForm((f) => ({ ...f, start_date: e.target.value || null }))}
+            />
+            <Input
+              label="End Date"
+              type="date"
+              value={jobForm.end_date ?? ''}
+              onChange={(e) => setJobForm((f) => ({ ...f, end_date: e.target.value || null }))}
+            />
+          </div>
+          <div className="grid grid-cols-3 gap-4">
+            <Input
+              label="Salary"
+              type="number"
+              value={jobForm.salary}
+              onChange={(e) => setJobForm((f) => ({ ...f, salary: parseFloat(e.target.value) || 0 }))}
+            />
+            <Input
+              label="Bonus"
+              type="number"
+              value={jobForm.bonus}
+              onChange={(e) => setJobForm((f) => ({ ...f, bonus: parseFloat(e.target.value) || 0 }))}
+            />
+            <Input
+              label="Other Income"
+              type="number"
+              value={jobForm.other_income}
+              onChange={(e) => setJobForm((f) => ({ ...f, other_income: parseFloat(e.target.value) || 0 }))}
             />
           </div>
 
-          <div className="border-t border-gray-700 pt-4">
-            <h3 className="font-semibold mb-3">Income</h3>
-            <div className="grid grid-cols-3 gap-4">
+          <div className="border-t border-gray-700 pt-3">
+            <h3 className="font-semibold text-sm mb-2">Pre-Tax Deductions</h3>
+            <div className="grid grid-cols-2 gap-4">
               <Input
-                label="Gross Salary"
+                label="401(k)/403(b) Contributions"
                 type="number"
-                value={newEntry.grossSalary}
-                onChange={(e) => setNewEntry(prev => ({ ...prev, grossSalary: parseFloat(e.target.value) || 0 }))}
-              />
-              <Input
-                label="Bonus Income"
-                type="number"
-                value={newEntry.bonusIncome}
-                onChange={(e) => setNewEntry(prev => ({ ...prev, bonusIncome: parseFloat(e.target.value) || 0 }))}
-              />
-              <Input
-                label="Other Income"
-                type="number"
-                value={newEntry.otherIncome}
-                onChange={(e) => setNewEntry(prev => ({ ...prev, otherIncome: parseFloat(e.target.value) || 0 }))}
-              />
-            </div>
-          </div>
-
-          <div className="border-t border-gray-700 pt-4">
-            <h3 className="font-semibold mb-3">Deductions</h3>
-            <div className="grid grid-cols-3 gap-4">
-              <Input
-                label="401(k) Contributions"
-                type="number"
-                value={newEntry.retirement401k}
-                onChange={(e) => setNewEntry(prev => ({ ...prev, retirement401k: parseFloat(e.target.value) || 0 }))}
+                value={jobForm.retirement_contrib}
+                onChange={(e) => setJobForm((f) => ({ ...f, retirement_contrib: parseFloat(e.target.value) || 0 }))}
               />
               <Input
                 label="HSA Contributions"
                 type="number"
-                value={newEntry.hsaContribution}
-                onChange={(e) => setNewEntry(prev => ({ ...prev, hsaContribution: parseFloat(e.target.value) || 0 }))}
+                value={jobForm.hsa_contrib}
+                onChange={(e) => setJobForm((f) => ({ ...f, hsa_contrib: parseFloat(e.target.value) || 0 }))}
               />
               <Input
-                label="Other Deductions"
+                label="Traditional IRA Contributions"
                 type="number"
-                value={newEntry.otherDeductions}
-                onChange={(e) => setNewEntry(prev => ({ ...prev, otherDeductions: parseFloat(e.target.value) || 0 }))}
+                value={jobForm.ira_contrib}
+                onChange={(e) => setJobForm((f) => ({ ...f, ira_contrib: parseFloat(e.target.value) || 0 }))}
+              />
+              <Input
+                label="Other Pre-Tax Deductions"
+                type="number"
+                value={jobForm.other_pretax}
+                onChange={(e) => setJobForm((f) => ({ ...f, other_pretax: parseFloat(e.target.value) || 0 }))}
               />
             </div>
           </div>
 
-          <div className="border-t border-gray-700 pt-4">
-            <div className="flex justify-between items-center mb-3">
-              <h3 className="font-semibold">Taxes Paid</h3>
-              <Button variant="secondary" size="sm" onClick={handleComputeTaxes}>
-                Compute Taxes
-              </Button>
+          {settingsForm.deduction_type === 'itemized' && (
+            <div className="border-t border-gray-700 pt-3">
+              <h3 className="font-semibold text-sm mb-2">Itemized Deductions (this job's share)</h3>
+              <div className="grid grid-cols-2 gap-4">
+                <Input
+                  label="Mortgage Interest"
+                  type="number"
+                  value={jobForm.mortgage_interest}
+                  onChange={(e) => setJobForm((f) => ({ ...f, mortgage_interest: parseFloat(e.target.value) || 0 }))}
+                />
+                <Input
+                  label="State/Local Taxes (SALT)"
+                  type="number"
+                  value={jobForm.salt}
+                  onChange={(e) => setJobForm((f) => ({ ...f, salt: parseFloat(e.target.value) || 0 }))}
+                />
+                <Input
+                  label="Charitable Donations"
+                  type="number"
+                  value={jobForm.charitable}
+                  onChange={(e) => setJobForm((f) => ({ ...f, charitable: parseFloat(e.target.value) || 0 }))}
+                />
+                <Input
+                  label="Medical Expenses"
+                  type="number"
+                  value={jobForm.medical}
+                  onChange={(e) => setJobForm((f) => ({ ...f, medical: parseFloat(e.target.value) || 0 }))}
+                />
+                <Input
+                  label="Other Itemized"
+                  type="number"
+                  value={jobForm.other_itemized}
+                  onChange={(e) => setJobForm((f) => ({ ...f, other_itemized: parseFloat(e.target.value) || 0 }))}
+                />
+              </div>
+              <p className="text-xs text-gray-400 mt-1">
+                Combined across all jobs this year, with the $10k SALT cap and the 7.5%-of-AGI
+                medical threshold applied once to the total - not per job.
+              </p>
             </div>
-            <div className="grid grid-cols-4 gap-4">
-              <Input
-                label="Federal Tax Paid"
-                type="number"
-                value={newEntry.federalTaxPaid}
-                onChange={(e) => setNewEntry(prev => ({ ...prev, federalTaxPaid: parseFloat(e.target.value) || 0 }))}
-              />
-              <Input
-                label="State Tax Paid"
-                type="number"
-                value={newEntry.stateTaxPaid}
-                onChange={(e) => setNewEntry(prev => ({ ...prev, stateTaxPaid: parseFloat(e.target.value) || 0 }))}
-              />
-              <Input
-                label="City Tax Paid"
-                type="number"
-                value={newEntry.cityTaxPaid}
-                onChange={(e) => setNewEntry(prev => ({ ...prev, cityTaxPaid: parseFloat(e.target.value) || 0 }))}
-              />
-              <Input
-                label="FICA Paid"
-                type="number"
-                value={newEntry.ficaTaxPaid}
-                onChange={(e) => setNewEntry(prev => ({ ...prev, ficaTaxPaid: parseFloat(e.target.value) || 0 }))}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-4 mt-3">
-              <Input
-                label="State Tax Rate (%)"
-                type="number"
-                step="0.01"
-                value={newEntry.stateTaxRate}
-                onChange={(e) => setNewEntry(prev => ({ ...prev, stateTaxRate: parseFloat(e.target.value) || 0 }))}
-              />
-              <Input
-                label="City Tax Rate (%)"
-                type="number"
-                step="0.01"
-                value={newEntry.cityTaxRate}
-                onChange={(e) => setNewEntry(prev => ({ ...prev, cityTaxRate: parseFloat(e.target.value) || 0 }))}
-              />
-            </div>
-          </div>
+          )}
 
-          <div className="border-t border-gray-700 pt-4">
-            <Input
-              label="Notes"
-              value={newEntry.notes}
-              onChange={(e) => setNewEntry(prev => ({ ...prev, notes: e.target.value }))}
-            />
-          </div>
+          {editingJob && editingJobBreakdown && (
+            <div className="border-t border-gray-700 pt-3 bg-gray-700/30 -mx-1 px-1 rounded">
+              <h3 className="font-semibold text-sm mb-2">Computed for {selectedYear}</h3>
+              <div className="space-y-1 text-sm mb-3">
+                <div className="flex justify-between">
+                  <span className="text-gray-400">Gross</span>
+                  <span>{formatMoney(editingJobBreakdown.gross_income)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-400">Federal + FICA share</span>
+                  <span>{formatMoney(editingJobBreakdown.allocated_federal_fica)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-400">State / City tax</span>
+                  <span>{formatMoney(editingJobBreakdown.state_tax + editingJobBreakdown.city_tax)}</span>
+                </div>
+                <div className="flex justify-between font-semibold text-green-400">
+                  <span>Take Home</span>
+                  <span>{formatMoney(editingJobBreakdown.take_home)}</span>
+                </div>
+              </div>
+              <h4 className="text-xs font-semibold text-gray-400 mb-1">State Rate ({editingJob.state || 'none'})</h4>
+              <StateRateDisplay info={editingJobBreakdown.state_rate} />
+            </div>
+          )}
 
-          <div className="flex gap-2 pt-4">
-            <Button variant="success" className="flex-1" onClick={handleSaveEntry}>
-              <Save size={20} className="mr-2" />
-              {editingEntry ? 'Save Changes' : 'Add Tax Year'}
+          <div className="flex gap-2 pt-2">
+            <Button className="flex-1" onClick={() => saveJobMutation.mutate(jobForm)}>
+              {editingJob ? 'Save Changes' : 'Add Job'}
             </Button>
-            <Button variant="secondary" onClick={() => { setShowAddYear(false); setEditingEntry(null); }}>
+            {editingJob && (
+              <Button variant="danger" onClick={() => deleteJobMutation.mutate(editingJob.id)}>
+                <Trash2 size={16} />
+              </Button>
+            )}
+            <Button variant="secondary" onClick={() => { setShowJobModal(false); setEditingJob(null); }}>
               Cancel
             </Button>
           </div>

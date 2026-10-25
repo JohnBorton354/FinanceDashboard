@@ -48,6 +48,7 @@ from repositories.tax import TaxMixin
 from repositories.stock_price_cache import StockPriceCacheMixin
 import technical_indicators
 from repositories.crypto_price_cache import CryptoPriceCacheMixin
+from repositories.import_history import ImportHistoryMixin
 
 # Valid date range options
 
@@ -101,7 +102,7 @@ class DataManager(
     PossessionsMixin, LegacyInvestmentsMixin, SavingsMixin, LoansMixin,
     SubscriptionsMixin, StockHoldingsMixin, CryptoHoldingsMixin, PortfoliosMixin,
     CategoriesMixin, TransactionsMixin, NetWorthMixin,
-    StockPriceCacheMixin, CryptoPriceCacheMixin,
+    StockPriceCacheMixin, CryptoPriceCacheMixin, ImportHistoryMixin,
 ):
     """Manages transaction data using SQLite database"""
 
@@ -162,6 +163,10 @@ class DataManager(
 
             # Add monthly_contribution columns for forecast planning
             self._add_monthly_contribution_columns(conn)
+
+        # One-time migration of legacy single-job-per-year tax data (no-ops
+        # once tax_years already has rows)
+        self.migrate_legacy_tax_data()
 
     def _apply_schema_migrations(self, conn):
         """Apply schema migrations to add missing columns to existing tables"""

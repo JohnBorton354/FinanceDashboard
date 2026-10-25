@@ -3,7 +3,7 @@ Finance Dashboard API - FastAPI backend
 Wraps the existing DataManager for REST API access
 """
 
-from fastapi import FastAPI, HTTPException, Query, UploadFile, File
+from fastapi import FastAPI, HTTPException, Query, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from typing import Optional, List
@@ -12,6 +12,7 @@ import sys
 import os
 import io
 import csv
+import hashlib
 
 # Add src to path for imports
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
@@ -21,6 +22,7 @@ from Logger import Logger
 Logger.initialize()
 
 from data_manager import DataManager
+import tax_calculator
 from models import (
     TransactionCreate, TransactionUpdate, TransactionResponse,
     SavingsAccountCreate, SavingsAccountUpdate, SavingsAccountResponse,
@@ -32,7 +34,9 @@ from models import (
     CryptoHoldingCreate, CryptoHoldingResponse,
     BudgetCreate, BudgetResponse,
     DashboardSummary, NetWorthDataPoint, SpendingByCategory,
-    CategoryList, ProfileData
+    CategoryList, ProfileData,
+    TaxYearSettings, TaxJobCreate, TaxJobResponse,
+    ImportSourceCreate, ImportSourceResponse, ImportHistoryResponse, ImportConfirmRequest,
 )
 
 app = FastAPI(
@@ -51,7 +55,7 @@ app.add_middleware(
 )
 
 # Initialize data manager with the correct database path (absolute path to root db)
-db_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'finance_data.db'))
+db_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'Database', 'finance_data.db'))
 print(f"[API] Using database: {db_path}")
 print(f"[API] Database exists: {os.path.exists(db_path)}")
 data_manager = DataManager(db_file=db_path)
@@ -815,14 +819,115 @@ def update_profile(profile: ProfileData):
 
 
 # =============================================================================
+# TAXES
+# =============================================================================
+
+@app.get("/api/tax/years")
+def list_tax_years():
+    """List every year that has tax settings saved"""
+    return {"years": data_manager.list_tax_years()}
+
+
+@app.get("/api/tax/years/{year}")
+def get_tax_year(year: int):
+    """Get a tax year's settings, jobs, and computed combined + per-job breakdown"""
+    year_settings = data_manager.get_tax_year(year) or {}
+    jobs = data_manager.list_jobs_for_year(year)
+
+    year_data = {
+        'year': year,
+        'filing_status': year_settings.get('filing_status', 'Single'),
+        'dependents': year_settings.get('dependents', 0),
+        'deduction_type': year_settings.get('deduction_type', 'standard'),
+        'other_credits': year_settings.get('other_credits', 0),
+    }
+    calculation = tax_calculator.calculate_combined_year_taxes(year_data, jobs)
+    federal_brackets = tax_calculator.get_federal_brackets_formatted(year, year_data['filing_status'])
+
+    return {
+        "settings": year_data,
+        "jobs": jobs,
+        "calculation": calculation,
+        "federal_brackets": federal_brackets,
+    }
+
+
+@app.put("/api/tax/years/{year}")
+def save_tax_year_settings(year: int, settings: TaxYearSettings):
+    """Create or update a tax year's year-level settings"""
+    data_manager.save_tax_year(year, settings.model_dump())
+    return {"status": "saved"}
+
+
+@app.delete("/api/tax/years/{year}")
+def delete_tax_year(year: int):
+    """Delete a tax year and all of its jobs"""
+    success = data_manager.delete_tax_year(year)
+    if not success:
+        raise HTTPException(status_code=404, detail="Tax year not found")
+    return {"status": "deleted"}
+
+
+@app.post("/api/tax/years/{year}/jobs", response_model=TaxJobResponse)
+def create_tax_job(year: int, job: TaxJobCreate):
+    """Add a job to a tax year"""
+    job_id = data_manager.save_tax_job(year, None, job.model_dump(mode='json'))
+    return {**job.model_dump(), "id": job_id}
+
+
+@app.put("/api/tax/years/{year}/jobs/{job_id}", response_model=TaxJobResponse)
+def update_tax_job(year: int, job_id: int, job: TaxJobCreate):
+    """Update a job within a tax year"""
+    data_manager.save_tax_job(year, job_id, job.model_dump(mode='json'))
+    return {**job.model_dump(), "id": job_id}
+
+
+@app.delete("/api/tax/years/{year}/jobs/{job_id}")
+def delete_tax_job(year: int, job_id: int):
+    """Remove a job from a tax year"""
+    success = data_manager.delete_tax_job(job_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Tax job not found")
+    return {"status": "deleted"}
+
+
+# =============================================================================
 # IMPORT/EXPORT
 # =============================================================================
 
+@app.get("/api/import-sources", response_model=List[ImportSourceResponse])
+def list_import_sources():
+    """List labeled import sources (e.g. 'Capital One')"""
+    return data_manager.list_import_sources()
+
+
+@app.post("/api/import-sources", response_model=ImportSourceResponse)
+def create_import_source(source: ImportSourceCreate):
+    """Create a new import source (or return the existing one if the name is taken)"""
+    source_id = data_manager.create_import_source(source.name, source.source_type)
+    return {"id": source_id, "name": source.name, "source_type": source.source_type, "created_at": None}
+
+
+@app.get("/api/import-sources/{source_id}/history", response_model=List[ImportHistoryResponse])
+def get_import_source_history(source_id: int):
+    """Import history for a source, oldest first"""
+    return data_manager.list_import_history(source_id)
+
+
+@app.get("/api/import-sources/{source_id}/gaps")
+def get_import_source_gaps(source_id: int):
+    """Date-coverage gaps (>1 day) between consecutive imports for a source"""
+    return {"gaps": data_manager.get_import_gaps(source_id)}
+
+
 @app.post("/api/import/csv")
-async def import_csv_preview(file: UploadFile = File(...)):
-    """Parse CSV and return preview with duplicate detection"""
+async def import_csv_preview(file: UploadFile = File(...), source_id: Optional[int] = Form(None)):
+    """Parse CSV and return preview with duplicate detection, a content hash for
+    re-import detection, the file's derived date range, and (if a source is
+    given) a warning if that range doesn't line up with the source's last import."""
     contents = await file.read()
     decoded = contents.decode('utf-8')
+    file_hash = hashlib.sha256(contents).hexdigest()
 
     reader = csv.DictReader(io.StringIO(decoded))
     transactions = []
@@ -853,26 +958,63 @@ async def import_csv_preview(file: UploadFile = File(...)):
         tx['is_duplicate'] = is_duplicate
         transactions.append(tx)
 
-    return {"transactions": transactions, "total": len(transactions)}
+    dates = sorted(tx['date'] for tx in transactions if tx['date'])
+    date_range_start = dates[0] if dates else None
+    date_range_end = dates[-1] if dates else None
+
+    duplicate_import = data_manager.find_import_by_hash(file_hash)
+
+    gap_warning = None
+    if source_id and date_range_start:
+        last_import = data_manager.get_last_import_for_source(source_id)
+        if last_import and last_import['date_range_end']:
+            prev_end = datetime.fromisoformat(last_import['date_range_end']).date()
+            this_start = datetime.fromisoformat(date_range_start).date()
+            if (this_start - prev_end).days > 1:
+                gap_warning = {
+                    "previous_import_end": last_import['date_range_end'],
+                    "this_import_start": date_range_start,
+                }
+
+    return {
+        "transactions": transactions,
+        "total": len(transactions),
+        "file_hash": file_hash,
+        "date_range_start": date_range_start,
+        "date_range_end": date_range_end,
+        "duplicate_import": duplicate_import,
+        "gap_warning": gap_warning,
+    }
 
 
 @app.post("/api/import/csv/confirm")
-def confirm_csv_import(transactions: List[TransactionCreate], skip_duplicates: bool = True):
-    """Import transactions from CSV"""
+def confirm_csv_import(request: ImportConfirmRequest):
+    """Import transactions from CSV, and record the import in history if a source was given"""
     imported = 0
-    for tx in transactions:
-        new_id = data_manager.add_transaction(
+    for tx in request.transactions:
+        success = data_manager.add_transaction(
             date=str(tx.date),
             amount=tx.amount,
             description=tx.description,
-            trans_type=tx.type,
+            type=tx.type,
             category=tx.category,
             subcategory=tx.subcategory
         )
-        if new_id:
+        if success:
             imported += 1
 
-    return {"imported": imported, "total": len(transactions)}
+    if request.source_id and request.transactions:
+        dates = sorted(str(tx.date) for tx in request.transactions)
+        data_manager.record_import(
+            source_id=request.source_id,
+            filename=request.filename or "",
+            file_hash=request.file_hash or "",
+            row_count=imported,
+            date_range_start=dates[0],
+            date_range_end=dates[-1],
+        )
+
+    return {"imported": imported, "total": len(request.transactions)}
 
 
 @app.get("/api/export/csv")
