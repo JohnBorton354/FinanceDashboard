@@ -402,6 +402,12 @@ def get_federal_brackets_formatted(year: int, filing_status: str) -> list:
     return _brackets_to_dicts(get_federal_brackets(year, filing_status))
 
 
+def _job_pct_dollars(job: Dict, pct_key: str) -> float:
+    """Dollar amount a percent-of-salary contribution field computes to for
+    one job (e.g. retirement_pct_traditional=10 on a $120k salary -> $12,000)."""
+    return job.get('salary', 0) * job.get(pct_key, 0) / 100
+
+
 def _bracket_tax(taxable_income: float, brackets: list) -> float:
     tax = 0
     prev_bracket = 0
@@ -488,8 +494,25 @@ def calculate_combined_year_taxes(year_data: Dict, jobs: List[Dict]) -> Dict:
     year_data: filing_status, dependents, deduction_type ('standard'/'itemized'),
         other_credits, year
     jobs: list of dicts with id/label, state, city, salary, bonus, other_income,
-        retirement_contrib, hsa_contrib, ira_contrib, other_pretax,
-        mortgage_interest, salt, charitable, medical, other_itemized
+        retirement_pct_traditional, retirement_pct_roth, employer_match_pct,
+        hsa_contrib, ira_contrib, other_pretax, mortgage_interest, salt,
+        charitable, medical, other_itemized, hsa_employer_contrib
+
+    retirement_pct_traditional/retirement_pct_roth/employer_match_pct are each
+    a percent of that job's own salary (10 means 10%) - dollar amounts are
+    computed here as job salary * pct/100. Traditional and Roth can both be
+    nonzero on the same job (a split contribution).
+
+    employer_match_pct and hsa_employer_contrib are never part of the
+    employee's gross pay, so the dollars they compute to are deliberately
+    excluded from pretax_deductions/AGI/taxable income below - they only feed
+    the separate `retirement_contributions`/`hsa_contributions` stats, never
+    the tax math.
+
+    Only the traditional share of retirement_pct reduces AGI. The roth share
+    is taxed as ordinary income now (no AGI reduction) - it still leaves the
+    paycheck like any other contribution, so it's excluded from
+    pretax_deductions but still subtracted in the take_home figure below.
 
     Federal tax, FICA, and credits apply once to combined income across all jobs
     (tax liability depends on total income, not employer count - the Social
@@ -510,14 +533,21 @@ def calculate_combined_year_taxes(year_data: Dict, jobs: List[Dict]) -> Dict:
     combined_salary = sum(j.get('salary', 0) for j in jobs)
     combined_bonus = sum(j.get('bonus', 0) for j in jobs)
     combined_other_income = sum(j.get('other_income', 0) for j in jobs)
-    combined_retirement = sum(j.get('retirement_contrib', 0) for j in jobs)
+    combined_retirement_traditional = sum(_job_pct_dollars(j, 'retirement_pct_traditional') for j in jobs)
+    combined_retirement_roth = sum(_job_pct_dollars(j, 'retirement_pct_roth') for j in jobs)
+    combined_retirement_total = combined_retirement_traditional + combined_retirement_roth
     combined_hsa = sum(j.get('hsa_contrib', 0) for j in jobs)
     combined_ira = sum(j.get('ira_contrib', 0) for j in jobs)
     combined_other_pretax = sum(j.get('other_pretax', 0) for j in jobs)
+    combined_employer_match = sum(_job_pct_dollars(j, 'employer_match_pct') for j in jobs)
+    combined_hsa_employer = sum(j.get('hsa_employer_contrib', 0) for j in jobs)
     gross_income = combined_salary + combined_bonus + combined_other_income
 
+    # Only traditional retirement contributions reduce AGI - Roth contributions
+    # are taxed as ordinary income now, so they're left out here but still
+    # counted in paycheck_deductions below (they still leave the paycheck).
     pretax_deductions = (
-        combined_retirement + combined_hsa + combined_ira + combined_other_pretax
+        combined_retirement_traditional + combined_hsa + combined_ira + combined_other_pretax
     )
     agi = gross_income - pretax_deductions
 
@@ -610,11 +640,19 @@ def calculate_combined_year_taxes(year_data: Dict, jobs: List[Dict]) -> Dict:
         city_tax += job_city_tax
 
         job_federal_fica_share = (federal_tax_after_credits + fica) * job_share
-        job_pretax_deductions = (
-            job.get('retirement_contrib', 0) + job.get('hsa_contrib', 0) +
+        job_retirement_traditional = _job_pct_dollars(job, 'retirement_pct_traditional')
+        job_retirement_roth = _job_pct_dollars(job, 'retirement_pct_roth')
+        job_retirement_employee = job_retirement_traditional + job_retirement_roth
+        # Everything that actually leaves this job's paycheck, regardless of
+        # tax treatment - a Roth 401k contribution still isn't take-home cash
+        # even though (unlike traditional) it doesn't reduce taxable income.
+        job_paycheck_deductions = (
+            job_retirement_employee + job.get('hsa_contrib', 0) +
             job.get('ira_contrib', 0) + job.get('other_pretax', 0)
         )
         job_total_tax = job_federal_fica_share + job_state_tax + job_city_tax
+        job_employer_match = _job_pct_dollars(job, 'employer_match_pct')
+        job_hsa_employer_contrib = job.get('hsa_employer_contrib', 0)
         job_breakdowns.append({
             'id': job.get('id'),
             'label': job.get('label', ''),
@@ -625,16 +663,35 @@ def calculate_combined_year_taxes(year_data: Dict, jobs: List[Dict]) -> Dict:
             'state_tax': job_state_tax,
             'city_tax': job_city_tax,
             'total_tax': job_total_tax,
-            'take_home': job_gross - job_total_tax - job_pretax_deductions,
+            'take_home': job_gross - job_total_tax - job_paycheck_deductions,
             'state_rate': get_state_rate_info(job.get('state', '')),
+            'retirement_traditional_dollars': job_retirement_traditional,
+            'retirement_roth_dollars': job_retirement_roth,
+            'employer_match': job_employer_match,
+            'total_retirement_contribution': job_retirement_employee + job_employer_match,
+            'hsa_employer_contrib': job_hsa_employer_contrib,
+            'total_hsa_contribution': job.get('hsa_contrib', 0) + job_hsa_employer_contrib,
         })
 
     total_tax = federal_tax_after_credits + state_tax + city_tax + fica
 
-    # All pretax deductions reduce take-home, not just taxable income - money
-    # put into a 401k/HSA/IRA/other pretax account isn't take-home cash either
-    # way, it's just not taxed going in.
-    take_home = gross_income - total_tax - pretax_deductions
+    # Everything that actually leaves the paycheck, not just what reduces
+    # taxable income - a Roth 401k contribution isn't take-home cash either,
+    # it just doesn't get the AGI reduction a traditional contribution does.
+    paycheck_deductions = (
+        combined_retirement_total + combined_hsa + combined_ira + combined_other_pretax
+    )
+    take_home = gross_income - total_tax - paycheck_deductions
+
+    # Total economic value retained for the year, regardless of which
+    # "account" it ends up in (take-home cash, a pretax retirement/HSA
+    # balance, or an employer contribution that was never part of pay at
+    # all): everything earned minus taxes, plus whatever the employer added
+    # on top. Equivalent to take_home + every pretax contribution (employee
+    # and employer) added back - gross_income - total_tax is just the
+    # simpler way to derive the same number without re-summing every
+    # deduction bucket by hand.
+    net_worth_increase = gross_income - total_tax + combined_employer_match + combined_hsa_employer
 
     return {
         'year': year,
@@ -650,8 +707,25 @@ def calculate_combined_year_taxes(year_data: Dict, jobs: List[Dict]) -> Dict:
         'total_tax': total_tax,
         'credits': total_credits,
         'take_home': take_home,
+        'net_worth_increase': net_worth_increase,
         'effective_rate': (total_tax / gross_income * 100) if gross_income > 0 else 0,
         'jobs': job_breakdowns,
+        # Informational only - employer_match/hsa_employer_contrib are excluded
+        # from pretax_deductions/agi/taxable_income above since they were never
+        # part of the employee's pay (and combined_retirement_roth is excluded
+        # from pretax_deductions specifically because Roth is taxed now).
+        'retirement_contributions': {
+            'employee': combined_retirement_total,
+            'employee_traditional': combined_retirement_traditional,
+            'employee_roth': combined_retirement_roth,
+            'employer_match': combined_employer_match,
+            'total': combined_retirement_total + combined_employer_match,
+        },
+        'hsa_contributions': {
+            'employee': combined_hsa,
+            'employer': combined_hsa_employer,
+            'total': combined_hsa + combined_hsa_employer,
+        },
         'federal_tax_detail': {
             'brackets': federal_bracket_breakdown,
             'regular_tax': federal_tax_regular,

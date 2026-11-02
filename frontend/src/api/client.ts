@@ -4,21 +4,35 @@ import type {
   SavingsAccount,
   Loan,
   Subscription,
+  SubscriptionSpendingPoint,
+  SubscriptionPriceChange,
+  RecurringChargeSuggestion,
   Portfolio,
   StockHolding,
   CryptoHolding,
   Budget,
   DashboardSummary,
-  NetWorthDataPoint,
   SpendingByCategory,
   Profile,
   Asset,
   TaxYearSettings,
+  TaxCalculation,
   TaxJob,
   TaxYearDetail,
   ImportSource,
   ImportHistoryEntry,
   ImportGap,
+  ImportSourceStats,
+  AccountTransaction,
+  AccountTransactionCreate,
+  AccountActivityType,
+  AssetValueEvent,
+  AssetValueEventCreate,
+  StockTransactionCreate,
+  CryptoTransactionCreate,
+  HistoryPoint,
+  NetWorthHistoryPoint,
+  RealizedGainsResponse,
 } from '../types';
 import { logger } from '../utils/logger';
 
@@ -118,6 +132,8 @@ export const api = {
       fetchJson<{ status: string }>(`${API_BASE}/savings-accounts/${id}`, {
         method: 'DELETE',
       }),
+
+    history: (id: number) => fetchJson<HistoryPoint[]>(`${API_BASE}/savings-accounts/${id}/history`),
   },
 
   // Loans
@@ -140,6 +156,31 @@ export const api = {
       fetchJson<{ status: string }>(`${API_BASE}/loans/${id}`, {
         method: 'DELETE',
       }),
+
+    history: (id: number) => fetchJson<HistoryPoint[]>(`${API_BASE}/loans/${id}/history`),
+  },
+
+  // Account Activity (contributions/withdrawals/interest/payments against
+  // savings accounts and loans - kept separate from the general Transactions
+  // table but formatted the same way: date, account, amount)
+  accountTransactions: {
+    list: (accountType?: AccountActivityType, accountId?: number) => {
+      const params = new URLSearchParams();
+      if (accountType) params.set('account_type', accountType);
+      if (accountId !== undefined) params.set('account_id', String(accountId));
+      return fetchJson<AccountTransaction[]>(`${API_BASE}/account-transactions?${params}`);
+    },
+
+    create: (data: AccountTransactionCreate) =>
+      fetchJson<AccountTransaction>(`${API_BASE}/account-transactions`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+
+    delete: (id: number) =>
+      fetchJson<{ status: string }>(`${API_BASE}/account-transactions/${id}`, {
+        method: 'DELETE',
+      }),
   },
 
   // Assets (Possessions)
@@ -160,6 +201,21 @@ export const api = {
 
     delete: (id: number) =>
       fetchJson<{ status: string }>(`${API_BASE}/assets/${id}`, {
+        method: 'DELETE',
+      }),
+
+    history: (id: number) => fetchJson<HistoryPoint[]>(`${API_BASE}/assets/${id}/history`),
+
+    valueEvents: (id: number) => fetchJson<AssetValueEvent[]>(`${API_BASE}/assets/${id}/value-events`),
+
+    addValueEvent: (id: number, data: AssetValueEventCreate) =>
+      fetchJson<AssetValueEvent>(`${API_BASE}/assets/${id}/value-events`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+
+    deleteValueEvent: (eventId: number) =>
+      fetchJson<{ status: string }>(`${API_BASE}/assets/value-events/${eventId}`, {
         method: 'DELETE',
       }),
   },
@@ -188,6 +244,18 @@ export const api = {
     generate: () =>
       fetchJson<{ generated_count: number }>(`${API_BASE}/subscriptions/generate`, {
         method: 'POST',
+      }),
+
+    spendingHistory: () => fetchJson<SubscriptionSpendingPoint[]>(`${API_BASE}/subscriptions/spending-history`),
+
+    priceChanges: () => fetchJson<SubscriptionPriceChange[]>(`${API_BASE}/subscriptions/price-changes`),
+
+    recurringUntracked: () => fetchJson<RecurringChargeSuggestion[]>(`${API_BASE}/subscriptions/recurring-untracked`),
+
+    dismissSuggestion: (description: string) =>
+      fetchJson<{ status: string }>(`${API_BASE}/subscriptions/recurring-untracked/dismiss`, {
+        method: 'POST',
+        body: JSON.stringify({ description }),
       }),
   },
 
@@ -224,6 +292,25 @@ export const api = {
       fetchJson<{ status: string }>(`${API_BASE}/stock-holdings/${id}`, {
         method: 'DELETE',
       }),
+
+    buy: (id: number, data: StockTransactionCreate) =>
+      fetchJson<{ status: string }>(`${API_BASE}/stock-holdings/${id}/buy`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+
+    sell: (id: number, data: StockTransactionCreate) =>
+      fetchJson<{ status: string }>(`${API_BASE}/stock-holdings/${id}/sell`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+
+    transactions: (id: number) => fetchJson<Array<{
+      id: number; symbol: string; transaction_type: string; shares: number;
+      price_per_share: number; transaction_date: string; notes?: string;
+    }>>(`${API_BASE}/stock-holdings/${id}/transactions`),
+
+    history: (id: number) => fetchJson<HistoryPoint[]>(`${API_BASE}/stock-holdings/${id}/history`),
   },
 
   // Crypto Holdings
@@ -243,14 +330,39 @@ export const api = {
       fetchJson<{ status: string }>(`${API_BASE}/crypto-holdings/${id}`, {
         method: 'DELETE',
       }),
+
+    buy: (id: number, data: CryptoTransactionCreate) =>
+      fetchJson<{ status: string }>(`${API_BASE}/crypto-holdings/${id}/buy`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+
+    sell: (id: number, data: CryptoTransactionCreate) =>
+      fetchJson<{ status: string }>(`${API_BASE}/crypto-holdings/${id}/sell`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+
+    transactions: (id: number) => fetchJson<Array<{
+      id: number; coin_id: string; symbol: string; transaction_type: string; amount: number;
+      price_per_unit: number; transaction_date: string; notes?: string;
+    }>>(`${API_BASE}/crypto-holdings/${id}/transactions`),
+
+    history: (id: number) => fetchJson<HistoryPoint[]>(`${API_BASE}/crypto-holdings/${id}/history`),
+  },
+
+  // Investments (cross-cutting, not specific to stocks or crypto)
+  investments: {
+    realizedGains: () => fetchJson<RealizedGainsResponse>(`${API_BASE}/investments/realized-gains`),
   },
 
   // Budgets
   budgets: {
-    list: () => fetchJson<Budget[]>(`${API_BASE}/budgets`),
+    list: (year?: number) =>
+      fetchJson<Budget[]>(`${API_BASE}/budgets${year ? `?year=${year}` : ''}`),
 
-    save: (budgets: Budget[]) =>
-      fetchJson<{ status: string }>(`${API_BASE}/budgets`, {
+    save: (budgets: Budget[], year?: number) =>
+      fetchJson<{ status: string }>(`${API_BASE}/budgets${year ? `?year=${year}` : ''}`, {
         method: 'POST',
         body: JSON.stringify(budgets),
       }),
@@ -274,18 +386,18 @@ export const api = {
       return fetchJson<DashboardSummary>(`${API_BASE}/dashboard/summary?${params}`);
     },
 
-    netWorthHistory: (startDate?: string, endDate?: string) => {
-      const params = new URLSearchParams();
-      if (startDate) params.set('start_date', startDate);
-      if (endDate) params.set('end_date', endDate);
-      return fetchJson<NetWorthDataPoint[]>(`${API_BASE}/dashboard/net-worth-history?${params}`);
-    },
-
     spendingByCategory: (startDate?: string, endDate?: string) => {
       const params = new URLSearchParams();
       if (startDate) params.set('start_date', startDate);
       if (endDate) params.set('end_date', endDate);
       return fetchJson<SpendingByCategory[]>(`${API_BASE}/dashboard/spending-by-category?${params}`);
+    },
+
+    netWorthHistory: (startDate?: string, endDate?: string) => {
+      const params = new URLSearchParams();
+      if (startDate) params.set('start_date', startDate);
+      if (endDate) params.set('end_date', endDate);
+      return fetchJson<NetWorthHistoryPoint[]>(`${API_BASE}/dashboard/net-worth-history?${params}`);
     },
   },
 
@@ -332,6 +444,12 @@ export const api = {
     deleteJob: (year: number, jobId: number) =>
       fetchJson<{ status: string }>(`${API_BASE}/tax/years/${year}/jobs/${jobId}`, {
         method: 'DELETE',
+      }),
+
+    calculateScenario: (year: number, settings: TaxYearSettings, job: Omit<TaxJob, 'id'>) =>
+      fetchJson<TaxCalculation>(`${API_BASE}/tax/calculate`, {
+        method: 'POST',
+        body: JSON.stringify({ year, settings, job }),
       }),
   },
 
@@ -465,6 +583,9 @@ export const api = {
 
     gaps: (sourceId: number) =>
       fetchJson<{ gaps: ImportGap[] }>(`${API_BASE}/import-sources/${sourceId}/gaps`),
+
+    stats: (sourceId: number) =>
+      fetchJson<ImportSourceStats>(`${API_BASE}/import-sources/${sourceId}/stats`),
   },
 
   // Import/Export
@@ -478,7 +599,7 @@ export const api = {
         body: formData,
       });
       return response.json() as Promise<{
-        transactions: Array<TransactionCreate & { is_duplicate: boolean }>;
+        transactions: Array<TransactionCreate & { is_duplicate: boolean; source_name: string | null }>;
         total: number;
         file_hash: string;
         date_range_start?: string;
@@ -488,8 +609,17 @@ export const api = {
       }>;
     },
 
-    confirm: (transactions: TransactionCreate[], sourceId?: number, filename?: string, fileHash?: string) =>
-      fetchJson<{ imported: number; total: number }>(`${API_BASE}/import/csv/confirm`, {
+    // Sends every previewed row, not just the ones left checked - duplicate
+    // rows (selected=false, is_duplicate=true) still need to reach the backend
+    // so the already-existing transaction gets associated with sourceId. Each
+    // row's own source_name is used server-side when sourceId is undefined.
+    confirm: (
+      transactions: Array<TransactionCreate & { selected: boolean; is_duplicate: boolean; source_name: string | null }>,
+      sourceId?: number,
+      filename?: string,
+      fileHash?: string
+    ) =>
+      fetchJson<{ imported: number; associated: number; total: number }>(`${API_BASE}/import/csv/confirm`, {
         method: 'POST',
         body: JSON.stringify({
           transactions,

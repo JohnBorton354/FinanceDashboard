@@ -5,6 +5,12 @@ Pydantic models for API request/response validation
 from pydantic import BaseModel
 from typing import Optional, List
 from datetime import date
+# Aliased for use in annotations on fields literally named `date` (e.g.
+# TransactionUpdate.date) - `field: Optional[date] = None` with a field also
+# named `date` makes CPython's class-body evaluation order resolve the
+# annotation's `date` reference to the just-assigned default (None) instead
+# of this import, silently collapsing the type to NoneType.
+from datetime import date as _date
 from enum import Enum
 
 
@@ -25,15 +31,17 @@ class TransactionCreate(BaseModel):
     type: str
     category: str
     subcategory: Optional[str] = None
+    import_source_id: Optional[int] = None
 
 
 class TransactionUpdate(BaseModel):
-    date: Optional[date] = None
+    date: Optional[_date] = None
     amount: Optional[float] = None
     description: Optional[str] = None
     type: Optional[str] = None
     category: Optional[str] = None
     subcategory: Optional[str] = None
+    import_source_id: Optional[int] = None
 
 
 class TransactionResponse(BaseModel):
@@ -44,6 +52,8 @@ class TransactionResponse(BaseModel):
     type: str
     category: str
     subcategory: Optional[str] = None
+    import_source_id: Optional[int] = None
+    source: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -135,6 +145,89 @@ class LoanResponse(BaseModel):
 
 
 # =============================================================================
+# NET WORTH HISTORY (account activity ledger, asset value events, investment
+# buy/sell, combined net-worth-over-time)
+# =============================================================================
+
+class AccountTransactionCreate(BaseModel):
+    account_type: str  # 'savings' | 'loan'
+    account_id: int
+    date: date
+    event_type: str  # 'contribution' | 'withdrawal' | 'interest' | 'payment' | 'adjustment'
+    amount: float
+    notes: Optional[str] = None
+
+
+class AccountTransactionResponse(BaseModel):
+    id: int
+    account_type: str
+    account_id: int
+    date: str
+    event_type: str
+    amount: float
+    notes: Optional[str] = None
+    created_at: Optional[str] = None
+
+
+class AssetValueEventCreate(BaseModel):
+    date: date
+    value: float
+    notes: Optional[str] = None
+
+
+class AssetValueEventResponse(BaseModel):
+    id: int
+    possession_id: int
+    date: str
+    value: float
+    notes: Optional[str] = None
+    created_at: Optional[str] = None
+
+
+class StockTransactionCreate(BaseModel):
+    shares: float
+    price_per_share: float
+    date: date
+    notes: Optional[str] = None
+
+
+class CryptoTransactionCreate(BaseModel):
+    amount: float
+    price_per_unit: float
+    date: date
+    notes: Optional[str] = None
+
+
+class HistoryPoint(BaseModel):
+    date: str
+    value: float
+
+
+class NetWorthHistoryPoint(BaseModel):
+    date: str
+    value: float
+    savings: float
+    assets: float
+    investments: float
+    debt: float
+
+
+class RealizedGain(BaseModel):
+    id: int
+    asset_type: str  # 'stock' | 'crypto'
+    symbol: str
+    quantity: float
+    price: float
+    date: str
+    realized_gain: float
+
+
+class RealizedGainsResponse(BaseModel):
+    total: float
+    gains: List[RealizedGain]
+
+
+# =============================================================================
 # SUBSCRIPTIONS
 # =============================================================================
 
@@ -180,6 +273,32 @@ class SubscriptionResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class SubscriptionSpendingPoint(BaseModel):
+    month: str
+    total: float
+
+
+class SubscriptionPriceChange(BaseModel):
+    subscription_id: int
+    description: str
+    date: str
+    old_amount: float
+    new_amount: float
+
+
+class RecurringChargeSuggestion(BaseModel):
+    description: str
+    category: str
+    subcategory: Optional[str] = None
+    avg_amount: float
+    occurrences: int
+    last_date: str
+
+
+class DismissSuggestionRequest(BaseModel):
+    description: str
 
 
 # =============================================================================
@@ -298,6 +417,7 @@ class BudgetCreate(BaseModel):
 class BudgetResponse(BaseModel):
     category: str
     amount: float
+    year: Optional[int] = None
 
     class Config:
         from_attributes = True
@@ -313,13 +433,9 @@ class DashboardSummary(BaseModel):
     net_savings: float
     net_worth: float
     total_savings: float
+    total_assets: float
     total_investments: float
     total_debt: float
-
-
-class NetWorthDataPoint(BaseModel):
-    date: str
-    value: float
 
 
 class SpendingByCategory(BaseModel):
@@ -374,7 +490,11 @@ class TaxJobCreate(BaseModel):
     salary: float = 0
     bonus: float = 0
     other_income: float = 0
-    retirement_contrib: float = 0
+    # Percent of this job's salary - traditional and roth can both be nonzero
+    # at once (split contribution between pretax and post-tax).
+    retirement_pct_traditional: float = 0
+    retirement_pct_roth: float = 0
+    employer_match_pct: float = 0
     hsa_contrib: float = 0
     ira_contrib: float = 0
     other_pretax: float = 0
@@ -383,10 +503,22 @@ class TaxJobCreate(BaseModel):
     charitable: float = 0
     medical: float = 0
     other_itemized: float = 0
+    federal_withholding: float = 0
+    state_withholding: float = 0
+    hsa_employer_contrib: float = 0
 
 
 class TaxJobResponse(TaxJobCreate):
     id: int
+
+
+class TaxScenarioRequest(BaseModel):
+    """A single hypothetical job, evaluated statelessly - never persisted to
+    tax_jobs. Powers the Taxes tab's "Compare Jobs" tool (e.g. comparing two
+    job offers) without polluting real tax history with scratch entries."""
+    year: int
+    settings: TaxYearSettings
+    job: TaxJobCreate
 
 
 # =============================================================================
@@ -416,12 +548,28 @@ class ImportHistoryResponse(BaseModel):
     created_at: Optional[str] = None
 
 
+class ImportSourceStats(BaseModel):
+    count: int
+    min_date: Optional[str] = None
+    max_date: Optional[str] = None
+
+
+class ImportConfirmTransaction(TransactionCreate):
+    # Full preview row, not just the ones the user left checked - duplicates
+    # (selected=False, is_duplicate=True) still need to reach confirm so the
+    # already-existing transaction can be associated with the chosen source.
+    selected: bool = True
+    is_duplicate: bool = False
+    # From the row's own "source"/"Source" column, if any - used when the user
+    # doesn't pick a source from the dropdown (source_id is None on the request).
+    source_name: Optional[str] = None
+
+
 class ImportConfirmRequest(BaseModel):
-    transactions: List[TransactionCreate]
+    transactions: List[ImportConfirmTransaction]
     source_id: Optional[int] = None
     filename: Optional[str] = None
     file_hash: Optional[str] = None
-    skip_duplicates: bool = True
 
 
 # =============================================================================

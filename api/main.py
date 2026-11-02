@@ -28,15 +28,22 @@ from models import (
     SavingsAccountCreate, SavingsAccountUpdate, SavingsAccountResponse,
     LoanCreate, LoanUpdate, LoanResponse,
     AssetCreate, AssetUpdate, AssetResponse,
+    AccountTransactionCreate, AccountTransactionResponse,
+    AssetValueEventCreate, AssetValueEventResponse,
+    StockTransactionCreate, CryptoTransactionCreate, HistoryPoint, NetWorthHistoryPoint,
+    RealizedGainsResponse,
     SubscriptionCreate, SubscriptionUpdate, SubscriptionResponse,
+    SubscriptionSpendingPoint, SubscriptionPriceChange, RecurringChargeSuggestion,
+    DismissSuggestionRequest,
     PortfolioCreate, PortfolioResponse,
     StockHoldingCreate, StockHoldingResponse,
     CryptoHoldingCreate, CryptoHoldingResponse,
     BudgetCreate, BudgetResponse,
-    DashboardSummary, NetWorthDataPoint, SpendingByCategory,
+    DashboardSummary, SpendingByCategory,
     CategoryList, ProfileData,
-    TaxYearSettings, TaxJobCreate, TaxJobResponse,
+    TaxYearSettings, TaxJobCreate, TaxJobResponse, TaxScenarioRequest,
     ImportSourceCreate, ImportSourceResponse, ImportHistoryResponse, ImportConfirmRequest,
+    ImportSourceStats,
 )
 
 app = FastAPI(
@@ -133,7 +140,7 @@ def get_transaction(transaction_id: int):
     row = df[df['id'] == transaction_id]
     if row.empty:
         raise HTTPException(status_code=404, detail="Transaction not found")
-    return row.iloc[0].to_dict()
+    return clean_df_for_json(row)[0]
 
 
 @app.post("/api/transactions", response_model=TransactionResponse)
@@ -143,16 +150,17 @@ def create_transaction(transaction: TransactionCreate):
         date=str(transaction.date),
         amount=transaction.amount,
         description=transaction.description,
-        trans_type=transaction.type,
+        type=transaction.type,
         category=transaction.category,
-        subcategory=transaction.subcategory
+        subcategory=transaction.subcategory,
+        import_source_id=transaction.import_source_id,
     )
     if not new_id:
         raise HTTPException(status_code=400, detail="Failed to create transaction")
 
     return {
         "id": new_id,
-        **transaction.model_dump()
+        **{**transaction.model_dump(), "date": str(transaction.date)}
     }
 
 
@@ -162,8 +170,14 @@ def update_transaction(transaction_id: int, transaction: TransactionUpdate):
     update_data = transaction.model_dump(exclude_unset=True)
     if 'date' in update_data:
         update_data['date'] = str(update_data['date'])
+    # Distinguish "source not included in the request" (leave unchanged) from
+    # "source explicitly sent as null" (clear it) - both come through as
+    # import_source_id=None otherwise, since that's also the "not set" default.
+    import_source_id_set = 'import_source_id' in update_data
 
-    success = data_manager.update_transaction(transaction_id, **update_data)
+    success = data_manager.update_transaction(
+        transaction_id, _import_source_id_set=import_source_id_set, **update_data
+    )
     if not success:
         raise HTTPException(status_code=404, detail="Transaction not found")
     return {"status": "updated", "id": transaction_id}
@@ -306,6 +320,57 @@ def delete_loan(loan_id: int):
 
 
 # =============================================================================
+# ACCOUNT ACTIVITY (savings + loan contribution/withdrawal/payment ledger)
+# =============================================================================
+
+@app.get("/api/account-transactions", response_model=List[AccountTransactionResponse])
+def get_account_transactions(account_type: Optional[str] = None, account_id: Optional[int] = None):
+    """List logged account activity, optionally scoped to an account type or a single account"""
+    return data_manager.get_account_transactions(account_type=account_type, account_id=account_id)
+
+
+@app.post("/api/account-transactions", response_model=AccountTransactionResponse)
+def create_account_transaction(entry: AccountTransactionCreate):
+    """Log a contribution/withdrawal/interest/payment/adjustment against a savings account or loan"""
+    if entry.account_type not in ('savings', 'loan'):
+        raise HTTPException(status_code=400, detail="account_type must be 'savings' or 'loan'")
+    new_id = data_manager.add_account_transaction(
+        account_type=entry.account_type,
+        account_id=entry.account_id,
+        date=str(entry.date),
+        event_type=entry.event_type,
+        amount=entry.amount,
+        notes=entry.notes,
+    )
+    if not new_id:
+        raise HTTPException(status_code=400, detail="Failed to log account activity")
+    return {"id": new_id, **{**entry.model_dump(), "date": str(entry.date)}}
+
+
+@app.delete("/api/account-transactions/{transaction_id}")
+def delete_account_transaction(transaction_id: int):
+    """Delete a logged account activity entry and reverse its effect on the account's balance"""
+    success = data_manager.delete_account_transaction(transaction_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Account activity entry not found")
+    return {"status": "deleted", "id": transaction_id}
+
+
+@app.get("/api/savings-accounts/{account_id}/history", response_model=List[HistoryPoint])
+def get_savings_account_history(account_id: int):
+    """Balance-over-time for one savings account, derived from its logged activity"""
+    history = data_manager.get_account_balance_history('savings', account_id)
+    return [{"date": h["date"], "value": h["balance"]} for h in history]
+
+
+@app.get("/api/loans/{loan_id}/history", response_model=List[HistoryPoint])
+def get_loan_history(loan_id: int):
+    """Remaining-balance-over-time for one loan, derived from its logged payments"""
+    history = data_manager.get_account_balance_history('loan', loan_id)
+    return [{"date": h["date"], "value": h["balance"]} for h in history]
+
+
+# =============================================================================
 # ASSETS (POSSESSIONS)
 # =============================================================================
 
@@ -351,6 +416,39 @@ def delete_asset(asset_id: int):
     if not success:
         raise HTTPException(status_code=404, detail="Asset not found")
     return {"status": "deleted", "id": asset_id}
+
+
+@app.get("/api/assets/{asset_id}/value-events", response_model=List[AssetValueEventResponse])
+def get_asset_value_events(asset_id: int):
+    """List value snapshots (appraisals, depreciation, etc) for one asset"""
+    return data_manager.get_possession_value_events(asset_id)
+
+
+@app.post("/api/assets/{asset_id}/value-events", response_model=AssetValueEventResponse)
+def create_asset_value_event(asset_id: int, event: AssetValueEventCreate):
+    """Log a value snapshot for an asset; updates current_value if this is the most recent one"""
+    new_id = data_manager.add_possession_value_event(
+        possession_id=asset_id, date=str(event.date), value=event.value, notes=event.notes
+    )
+    if not new_id:
+        raise HTTPException(status_code=400, detail="Failed to log value event")
+    return {"id": new_id, "possession_id": asset_id, **{**event.model_dump(), "date": str(event.date)}}
+
+
+@app.delete("/api/assets/value-events/{event_id}")
+def delete_asset_value_event(event_id: int):
+    """Delete a value snapshot and recompute current_value from what remains"""
+    success = data_manager.delete_possession_value_event(event_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Value event not found")
+    return {"status": "deleted", "id": event_id}
+
+
+@app.get("/api/assets/{asset_id}/history", response_model=List[HistoryPoint])
+def get_asset_history(asset_id: int):
+    """Value-over-time for one asset, derived from its logged value events"""
+    events = data_manager.get_possession_value_events(asset_id)
+    return [{"date": e["date"], "value": e["value"]} for e in sorted(events, key=lambda e: e["date"])]
 
 
 # =============================================================================
@@ -413,6 +511,31 @@ def generate_subscription_transactions():
     """Generate due subscription transactions"""
     generated = data_manager.process_all_due_subscriptions()
     return {"generated_count": len(generated) if generated else 0, "transaction_ids": generated or []}
+
+
+@app.get("/api/subscriptions/spending-history", response_model=List[SubscriptionSpendingPoint])
+def get_subscription_spending_history():
+    """Total subscription spend per month, across all subscriptions"""
+    return data_manager.get_subscription_spending_history()
+
+
+@app.get("/api/subscriptions/price-changes", response_model=List[SubscriptionPriceChange])
+def get_subscription_price_changes():
+    """Detected amount changes between consecutive charges of the same subscription"""
+    return data_manager.get_subscription_price_changes()
+
+
+@app.get("/api/subscriptions/recurring-untracked", response_model=List[RecurringChargeSuggestion])
+def get_recurring_untracked_charges():
+    """Expense transactions that repeat monthly at a similar amount but aren't linked to a subscription"""
+    return data_manager.detect_recurring_untracked_charges()
+
+
+@app.post("/api/subscriptions/recurring-untracked/dismiss")
+def dismiss_recurring_untracked_charge(request: DismissSuggestionRequest):
+    """Hide a "Recurring Charges Found" suggestion so it stops reappearing"""
+    data_manager.dismiss_subscription_suggestion(request.description)
+    return {"status": "dismissed"}
 
 
 # =============================================================================
@@ -481,6 +604,50 @@ def delete_stock_holding(holding_id: int):
     return {"status": "deleted", "id": holding_id}
 
 
+@app.post("/api/stock-holdings/{holding_id}/buy")
+def buy_more_stock(holding_id: int, transaction: StockTransactionCreate):
+    """Add shares to an existing holding"""
+    success = data_manager.buy_more_stock(
+        holding_id=holding_id, shares=transaction.shares, price_per_share=transaction.price_per_share,
+        date=str(transaction.date), notes=transaction.notes
+    )
+    if not success:
+        raise HTTPException(status_code=404, detail="Holding not found")
+    return {"status": "updated", "id": holding_id}
+
+
+@app.post("/api/stock-holdings/{holding_id}/sell")
+def sell_stock(holding_id: int, transaction: StockTransactionCreate):
+    """Sell shares from an existing holding"""
+    success = data_manager.sell_stock_holding(
+        holding_id=holding_id, shares_to_sell=transaction.shares, price_per_share=transaction.price_per_share,
+        sell_date=str(transaction.date)
+    )
+    if not success:
+        raise HTTPException(status_code=400, detail="Failed to sell - holding not found or insufficient shares")
+    return {"status": "updated", "id": holding_id}
+
+
+@app.get("/api/stock-holdings/{holding_id}/transactions")
+def get_stock_holding_transactions(holding_id: int):
+    """Buy/sell history for one stock holding"""
+    holding = data_manager.get_stock_holding(holding_id)
+    if not holding:
+        raise HTTPException(status_code=404, detail="Holding not found")
+    df = data_manager.get_stock_transactions(symbol=holding['symbol'])
+    return clean_df_for_json(df)
+
+
+@app.get("/api/stock-holdings/{holding_id}/history", response_model=List[HistoryPoint])
+def get_stock_holding_history(holding_id: int):
+    """Share-count-over-time for one stock holding's symbol"""
+    holding = data_manager.get_stock_holding(holding_id)
+    if not holding:
+        raise HTTPException(status_code=404, detail="Holding not found")
+    history = data_manager.get_stock_shares_history(holding['symbol'])
+    return [{"date": h["date"], "value": h["shares"]} for h in history]
+
+
 # =============================================================================
 # CRYPTO HOLDINGS
 # =============================================================================
@@ -516,6 +683,74 @@ def delete_crypto_holding(holding_id: int):
     if not success:
         raise HTTPException(status_code=404, detail="Holding not found")
     return {"status": "deleted", "id": holding_id}
+
+
+@app.post("/api/crypto-holdings/{holding_id}/buy")
+def buy_more_crypto(holding_id: int, transaction: CryptoTransactionCreate):
+    """Add to an existing crypto holding"""
+    success = data_manager.buy_more_crypto(
+        holding_id=holding_id, amount=transaction.amount, price_per_unit=transaction.price_per_unit,
+        date=str(transaction.date), notes=transaction.notes
+    )
+    if not success:
+        raise HTTPException(status_code=404, detail="Holding not found")
+    return {"status": "updated", "id": holding_id}
+
+
+@app.post("/api/crypto-holdings/{holding_id}/sell")
+def sell_crypto(holding_id: int, transaction: CryptoTransactionCreate):
+    """Sell from an existing crypto holding"""
+    success = data_manager.sell_crypto_holding(
+        holding_id=holding_id, amount_to_sell=transaction.amount, price_per_unit=transaction.price_per_unit,
+        sell_date=str(transaction.date)
+    )
+    if not success:
+        raise HTTPException(status_code=400, detail="Failed to sell - holding not found or insufficient amount")
+    return {"status": "updated", "id": holding_id}
+
+
+@app.get("/api/crypto-holdings/{holding_id}/transactions")
+def get_crypto_holding_transactions(holding_id: int):
+    """Buy/sell history for one crypto holding"""
+    holding = data_manager.get_crypto_holding(holding_id)
+    if not holding:
+        raise HTTPException(status_code=404, detail="Holding not found")
+    df = data_manager.get_crypto_transactions(coin_id=holding['coin_id'])
+    return clean_df_for_json(df)
+
+
+@app.get("/api/crypto-holdings/{holding_id}/history", response_model=List[HistoryPoint])
+def get_crypto_holding_history(holding_id: int):
+    """Amount-held-over-time for one crypto holding's coin"""
+    holding = data_manager.get_crypto_holding(holding_id)
+    if not holding:
+        raise HTTPException(status_code=404, detail="Holding not found")
+    history = data_manager.get_crypto_amount_history(holding['coin_id'])
+    return [{"date": h["date"], "value": h["amount"]} for h in history]
+
+
+@app.get("/api/investments/realized-gains", response_model=RealizedGainsResponse)
+def get_realized_gains():
+    """Every logged stock/crypto sale with its realized gain/loss, combined and sorted by date"""
+    stock_gains = [
+        {
+            "id": g["id"], "asset_type": "stock", "symbol": g["symbol"],
+            "quantity": g["shares"], "price": g["price_per_share"],
+            "date": g["transaction_date"], "realized_gain": g["realized_gain"],
+        }
+        for g in data_manager.get_stock_realized_gains()
+    ]
+    crypto_gains = [
+        {
+            "id": g["id"], "asset_type": "crypto", "symbol": g["symbol"],
+            "quantity": g["amount"], "price": g["price_per_unit"],
+            "date": g["transaction_date"], "realized_gain": g["realized_gain"],
+        }
+        for g in data_manager.get_crypto_realized_gains()
+    ]
+    combined = sorted(stock_gains + crypto_gains, key=lambda g: g["date"], reverse=True)
+    total = data_manager.get_total_stock_realized_gains() + data_manager.get_total_crypto_realized_gains()
+    return {"total": total, "gains": combined}
 
 
 @app.get("/api/crypto/cached")
@@ -631,17 +866,17 @@ def get_crypto_history(coin_id: str, period: str = "1y"):
 # =============================================================================
 
 @app.get("/api/budgets", response_model=List[BudgetResponse])
-def get_budgets():
-    """Get all budgets"""
-    budgets = data_manager.get_budgets()
+def get_budgets(year: Optional[int] = None):
+    """Get all budgets for a year (defaults to the current calendar year)"""
+    budgets = data_manager.get_budgets(year=year)
     return budgets if budgets else []
 
 
 @app.post("/api/budgets")
-def save_budgets(budgets: List[BudgetCreate]):
-    """Save budgets (replaces existing)"""
+def save_budgets(budgets: List[BudgetCreate], year: Optional[int] = None):
+    """Save budgets for a year (replaces existing budgets for that year)"""
     budget_dict = {b.category: b.amount for b in budgets}
-    success = data_manager.save_budgets(budget_dict)
+    success = data_manager.save_budgets(budget_dict, year=year)
     if not success:
         raise HTTPException(status_code=400, detail="Failed to save budgets")
     return {"status": "saved", "count": len(budgets)}
@@ -688,9 +923,30 @@ def get_dashboard_summary(
     total_income = df[df['type'] == 'Income']['amount'].sum() if not df.empty else 0
     total_expenses = df[df['type'] == 'Expense']['amount'].sum() if not df.empty else 0
 
-    # Get asset totals
+    # Net worth tracks actual current balances - savings, physical assets,
+    # and investments, minus debt - not a running total of transactions
+    # (which may be missing history and would misstate the real total).
     total_savings = data_manager.get_total_savings_balance()
-    total_investments = data_manager.get_total_investments_value() or 0
+    total_assets = data_manager.get_total_possessions_value() or 0
+
+    # Real investment value from the live stock/crypto holdings (market
+    # price if cached, else cost basis) - NOT the legacy `investments` table
+    # (401k/IRA placeholders with no live UI, unrelated to actual holdings).
+    stock_holdings_df = data_manager.get_stock_holdings_df()
+    stock_prices = {s['symbol']: s['price'] for s in data_manager.get_all_securities_with_data() if s.get('price')}
+    stock_value = sum(
+        h['shares'] * (stock_prices.get(h['symbol']) or h['purchase_price'] or 0)
+        for _, h in stock_holdings_df.iterrows()
+    ) if not stock_holdings_df.empty else 0.0
+
+    crypto_holdings_df = data_manager.get_crypto_holdings_df()
+    crypto_prices = {c['coin_id']: c['price'] for c in data_manager.get_all_crypto_with_data() if c.get('price')}
+    crypto_value = sum(
+        h['amount'] * (crypto_prices.get(h['coin_id']) or h['purchase_price'] or 0)
+        for _, h in crypto_holdings_df.iterrows()
+    ) if not crypto_holdings_df.empty else 0.0
+
+    total_investments = stock_value + crypto_value
 
     # Calculate total debt from loans
     loans_df = data_manager.get_loans_df()
@@ -701,8 +957,7 @@ def get_dashboard_summary(
             if remaining is not None:
                 total_debt += remaining
 
-    # Net worth calculation
-    net_worth = total_savings + total_investments - total_debt
+    net_worth = total_savings + total_assets + total_investments - total_debt
 
     return {
         "total_income": total_income,
@@ -710,65 +965,25 @@ def get_dashboard_summary(
         "net_savings": total_income - total_expenses,
         "net_worth": net_worth,
         "total_savings": total_savings,
+        "total_assets": total_assets,
         "total_investments": total_investments,
         "total_debt": total_debt
     }
 
 
-@app.get("/api/dashboard/net-worth-history", response_model=List[NetWorthDataPoint])
+@app.get("/api/dashboard/net-worth-history", response_model=List[NetWorthHistoryPoint])
 def get_net_worth_history(
     start_date: Optional[date] = None,
     end_date: Optional[date] = None
 ):
-    """Get net worth over time for charting"""
-    df = data_manager.get_transactions_df()
-    if df.empty:
-        return []
-
-    # Convert date column
-    df['date'] = pd.to_datetime(df['date'])
-    df = df.sort_values('date')
-
-    # Apply filters
-    if start_date:
-        df = df[df['date'] >= pd.to_datetime(start_date)]
-    if end_date:
-        df = df[df['date'] <= pd.to_datetime(end_date)]
-
-    if df.empty:
-        return []
-
-    # Calculate cumulative net worth by date
-    df['signed_amount'] = df.apply(
-        lambda r: r['amount'] if r['type'] == 'Income' else -r['amount'] if r['type'] == 'Expense' else 0,
-        axis=1
+    """Net worth over time, combining each component's own real history
+    (savings/loan activity, asset value events, investment buy/sell ledger)
+    rather than deriving it from day-to-day transactions. Each point also
+    carries the per-category breakdown for the composition chart."""
+    return data_manager.get_net_worth_history(
+        start_date=str(start_date) if start_date else None,
+        end_date=str(end_date) if end_date else None,
     )
-
-    # Group by date and sum
-    daily = df.groupby(df['date'].dt.date)['signed_amount'].sum().cumsum()
-
-    # Add current asset values to final point
-    total_savings = data_manager.get_total_savings_balance()
-    total_investments = data_manager.get_total_investments_value() or 0
-
-    # Calculate total debt from loans
-    loans_df = data_manager.get_loans_df()
-    total_debt = 0.0
-    if not loans_df.empty:
-        for _, loan in loans_df.iterrows():
-            remaining = data_manager.get_loan_remaining_balance(loan['id'])
-            if remaining is not None:
-                total_debt += remaining
-    asset_adjustment = total_savings + total_investments - total_debt
-
-    result = []
-    for d, value in daily.items():
-        result.append({
-            "date": str(d),
-            "value": value + asset_adjustment
-        })
-
-    return result
 
 
 @app.get("/api/dashboard/spending-by-category", response_model=List[SpendingByCategory])
@@ -792,7 +1007,10 @@ def get_spending_by_category(
     if df.empty:
         return []
 
-    # Group by category
+    # Group by category - blank/missing categories (uncategorized imports)
+    # collapse into one labeled bucket instead of an unlabeled chart slice
+    df = df.copy()
+    df['category'] = df['category'].replace('', 'Uncategorized').fillna('Uncategorized')
     by_category = df.groupby('category')['amount'].sum().sort_values(ascending=False)
 
     return [{"category": cat, "amount": amt} for cat, amt in by_category.items()]
@@ -891,6 +1109,23 @@ def delete_tax_job(year: int, job_id: int):
     return {"status": "deleted"}
 
 
+@app.post("/api/tax/calculate")
+def calculate_tax_scenario(request: TaxScenarioRequest):
+    """Stateless tax calculation for one hypothetical job - never written to
+    tax_jobs. Used by the Taxes tab's "Compare Jobs" tool to evaluate a job
+    offer (or any other what-if) without persisting a scratch entry into
+    real tax history."""
+    year_data = {
+        'year': request.year,
+        'filing_status': request.settings.filing_status,
+        'dependents': request.settings.dependents,
+        'deduction_type': request.settings.deduction_type,
+        'other_credits': request.settings.other_credits,
+    }
+    job_dict = request.job.model_dump(mode='json')
+    return tax_calculator.calculate_combined_year_taxes(year_data, [job_dict])
+
+
 # =============================================================================
 # IMPORT/EXPORT
 # =============================================================================
@@ -920,6 +1155,38 @@ def get_import_source_gaps(source_id: int):
     return {"gaps": data_manager.get_import_gaps(source_id)}
 
 
+@app.get("/api/import-sources/{source_id}/stats", response_model=ImportSourceStats)
+def get_import_source_stats(source_id: int):
+    """Actual transaction-level coverage for a source (count + date span),
+    including transactions associated via duplicate-matching on a re-import."""
+    return data_manager.get_source_transaction_stats(source_id)
+
+
+def _parse_csv_amount(row: dict) -> Optional[float]:
+    """Amount for a CSV row, or None if the row should be skipped entirely.
+
+    Some credit card exports (e.g. Capital One) use separate Debit/Credit
+    columns instead of one signed Amount column: Debit holds purchases
+    (real expenses), Credit holds payments/refunds (e.g. your own payment
+    back to the card issuer) - those aren't expenses, so rows with a Credit
+    value and no Debit value are skipped rather than imported.
+    """
+    if 'Debit' in row or 'Credit' in row:
+        debit = (row.get('Debit') or '').strip()
+        if not debit:
+            return None
+        try:
+            return float(debit.replace(',', ''))
+        except ValueError:
+            return None
+
+    raw = row.get('amount', row.get('Amount', 0))
+    try:
+        return float(str(raw).replace(',', '') or 0)
+    except ValueError:
+        return None
+
+
 @app.post("/api/import/csv")
 async def import_csv_preview(file: UploadFile = File(...), source_id: Optional[int] = Form(None)):
     """Parse CSV and return preview with duplicate detection, a content hash for
@@ -935,14 +1202,22 @@ async def import_csv_preview(file: UploadFile = File(...), source_id: Optional[i
     existing_df = data_manager.get_transactions_df()
 
     for row in reader:
+        amount = _parse_csv_amount(row)
+        if amount is None:
+            continue
+
         # Basic parsing - adjust based on your CSV format
         tx = {
-            "date": row.get('date', row.get('Date', '')),
-            "amount": float(row.get('amount', row.get('Amount', 0))),
+            "date": row.get('date', row.get('Date', row.get('Transaction Date', row.get('Posted Date', '')))),
+            "amount": amount,
             "description": row.get('description', row.get('Description', '')),
             "type": row.get('type', row.get('Type', 'Expense')),
             "category": row.get('category', row.get('Category', '')),
             "subcategory": row.get('subcategory', row.get('Subcategory', '')),
+            # Carried through so confirm can fall back to it when the user
+            # doesn't pick a source from the dropdown (e.g. re-importing a
+            # file this app exported, which already has a source column).
+            "source_name": (row.get('source') or row.get('Source') or '').strip() or None,
         }
 
         # Check for duplicates
@@ -989,19 +1264,55 @@ async def import_csv_preview(file: UploadFile = File(...), source_id: Optional[i
 
 @app.post("/api/import/csv/confirm")
 def confirm_csv_import(request: ImportConfirmRequest):
-    """Import transactions from CSV, and record the import in history if a source was given"""
+    """Import transactions from CSV, and record the import in history if a source was given.
+
+    Rows the user left checked (selected=True) are inserted as new transactions,
+    tagged with the chosen source. Rows recognized as duplicates and left
+    unchecked (selected=False, is_duplicate=True) are NOT re-inserted, but the
+    already-existing transaction they matched is still associated with the
+    chosen source - re-importing a statement under "Capital One" should make
+    its coverage reflect those transactions even though they already existed.
+
+    If no source was picked from the dropdown (source_id is None), each row's
+    own "source" column (if the CSV has one - e.g. a file this app exported)
+    is used instead, resolved per row rather than forcing one source for the
+    whole file, so a consolidated multi-source export can round-trip correctly.
+    """
+    resolved_source_cache: dict = {}
+
+    def resolve_source_id(source_name: Optional[str]) -> Optional[int]:
+        if request.source_id:
+            return request.source_id
+        if not source_name:
+            return None
+        if source_name not in resolved_source_cache:
+            resolved_source_cache[source_name] = data_manager.create_import_source(source_name, 'other')
+        return resolved_source_cache[source_name]
+
     imported = 0
+    associated = 0
     for tx in request.transactions:
-        success = data_manager.add_transaction(
-            date=str(tx.date),
-            amount=tx.amount,
-            description=tx.description,
-            type=tx.type,
-            category=tx.category,
-            subcategory=tx.subcategory
-        )
-        if success:
-            imported += 1
+        effective_source_id = resolve_source_id(tx.source_name)
+        if tx.selected:
+            success = data_manager.add_transaction(
+                date=str(tx.date),
+                amount=tx.amount,
+                description=tx.description,
+                type=tx.type,
+                category=tx.category,
+                subcategory=tx.subcategory,
+                import_source_id=effective_source_id,
+            )
+            if success:
+                imported += 1
+        elif tx.is_duplicate and effective_source_id:
+            updated = data_manager.associate_transaction_with_source(
+                date=str(tx.date),
+                amount=tx.amount,
+                description=tx.description,
+                import_source_id=effective_source_id,
+            )
+            associated += updated
 
     if request.source_id and request.transactions:
         dates = sorted(str(tx.date) for tx in request.transactions)
@@ -1014,7 +1325,7 @@ def confirm_csv_import(request: ImportConfirmRequest):
             date_range_end=dates[-1],
         )
 
-    return {"imported": imported, "total": len(request.transactions)}
+    return {"imported": imported, "associated": associated, "total": len(request.transactions)}
 
 
 @app.get("/api/export/csv")

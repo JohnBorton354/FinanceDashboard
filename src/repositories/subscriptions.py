@@ -7,6 +7,12 @@ transaction-generation logic.
 import pandas as pd
 from typing import Dict, List, Optional
 
+# Sentinel distinguishing "caller didn't pass this field" from "caller passed
+# None to explicitly clear it" - update_subscription's keyword args can't use
+# None for the latter since optional fields (subcategory/end_date/notes) are
+# cleared by writing SQL NULL.
+_UNSET = object()
+
 
 class SubscriptionsMixin:
 
@@ -38,13 +44,17 @@ class SubscriptionsMixin:
             self.logger.error(f"Error adding subscription: {e}")
             return None
 
-    def update_subscription(self, subscription_id: int, description: str = None,
-                            amount: float = None, type: str = None,
-                            category: str = None, subcategory: str = None,
-                            frequency: str = None, start_date: str = None,
-                            end_date: str = None, is_active: int = None,
-                            notes: str = None) -> bool:
-        """Update an existing subscription."""
+    def update_subscription(self, subscription_id: int, description=_UNSET,
+                            amount=_UNSET, type=_UNSET,
+                            category=_UNSET, subcategory=_UNSET,
+                            frequency=_UNSET, start_date=_UNSET,
+                            end_date=_UNSET, is_active=_UNSET,
+                            notes=_UNSET) -> bool:
+        """Update an existing subscription. Every field defaults to the _UNSET
+        sentinel (not None) so a caller can explicitly pass None for a nullable
+        field (subcategory/end_date/notes) to clear it - a bare None default
+        would make "clear this field" indistinguishable from "field not
+        provided, leave as-is"."""
         self.logger.debug(f"Updating subscription id={subscription_id}")
         try:
             with self.get_connection() as conn:
@@ -54,39 +64,39 @@ class SubscriptionsMixin:
                 updates = []
                 params = []
 
-                if description is not None:
+                if description is not _UNSET:
                     updates.append("description = ?")
                     params.append(description)
-                if amount is not None:
+                if amount is not _UNSET:
                     updates.append("amount = ?")
                     params.append(amount)
-                if type is not None:
+                if type is not _UNSET:
                     updates.append("type = ?")
                     params.append(type)
-                if category is not None:
+                if category is not _UNSET:
                     updates.append("category = ?")
                     params.append(category)
-                if subcategory is not None:
+                if subcategory is not _UNSET:
                     updates.append("subcategory = ?")
                     params.append(subcategory)
-                if frequency is not None:
+                if frequency is not _UNSET:
                     updates.append("frequency = ?")
                     params.append(frequency)
                     # Reset last_generated_date when frequency changes
                     updates.append("last_generated_date = NULL")
-                if start_date is not None:
+                if start_date is not _UNSET:
                     updates.append("start_date = ?")
                     params.append(start_date)
                     # Reset last_generated_date when start_date changes
                     # so next due is recalculated from the new start date
                     updates.append("last_generated_date = NULL")
-                if end_date is not None:
+                if end_date is not _UNSET:
                     updates.append("end_date = ?")
                     params.append(end_date)
-                if is_active is not None:
+                if is_active is not _UNSET:
                     updates.append("is_active = ?")
                     params.append(is_active)
-                if notes is not None:
+                if notes is not _UNSET:
                     updates.append("notes = ?")
                     params.append(notes)
 
@@ -392,3 +402,145 @@ class SubscriptionsMixin:
         except Exception as e:
             self.logger.error(f"Error getting subscription transactions: {e}")
             return pd.DataFrame()
+
+    def get_subscription_spending_history(self) -> List[Dict]:
+        """Total subscription spend per month, summed across every subscription's
+        generated transactions (identified by the subscription_id FK, not by
+        category text matching)."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT strftime('%Y-%m', date) as month, SUM(amount) as total
+                    FROM transactions
+                    WHERE subscription_id IS NOT NULL
+                    GROUP BY month
+                    ORDER BY month
+                ''')
+                return [{'month': r[0], 'total': r[1]} for r in cursor.fetchall()]
+        except Exception as e:
+            self.logger.error(f"Error getting subscription spending history: {e}")
+            return []
+
+    def get_subscription_price_changes(self) -> List[Dict]:
+        """Detects amount changes between consecutive generated transactions
+        for the same subscription - i.e. actual logged price increases/decreases,
+        not just the subscription's current `amount` field."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT t.subscription_id, s.description, t.date, t.amount
+                    FROM transactions t
+                    JOIN subscriptions s ON s.id = t.subscription_id
+                    WHERE t.subscription_id IS NOT NULL
+                    ORDER BY t.subscription_id, t.date
+                ''')
+                rows = cursor.fetchall()
+
+            changes = []
+            last_amount: Dict[int, float] = {}
+            last_description: Dict[int, str] = {}
+            for subscription_id, description, date, amount in rows:
+                if subscription_id in last_amount and abs(amount - last_amount[subscription_id]) > 0.01:
+                    changes.append({
+                        'subscription_id': subscription_id,
+                        'description': description,
+                        'date': date,
+                        'old_amount': last_amount[subscription_id],
+                        'new_amount': amount,
+                    })
+                last_amount[subscription_id] = amount
+                last_description[subscription_id] = description
+            changes.sort(key=lambda c: c['date'], reverse=True)
+            return changes
+        except Exception as e:
+            self.logger.error(f"Error getting subscription price changes: {e}")
+            return []
+
+    def detect_recurring_untracked_charges(self) -> List[Dict]:
+        """Finds expense transactions that repeat roughly monthly at a similar
+        amount but aren't linked to any subscription - likely bills/subscriptions
+        never added to the Subscriptions tab. Excludes descriptions the user has
+        already dismissed via dismiss_subscription_suggestion."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT tt.description, tt.category, tt.subcategory, t.date, t.amount
+                    FROM transactions t
+                    JOIN transaction_types tt ON t.transaction_type_id = tt.id
+                    WHERE t.subscription_id IS NULL AND tt.type = 'Expense'
+                    ORDER BY tt.description, t.date
+                ''')
+                rows = cursor.fetchall()
+                dismissed = set(self.list_dismissed_subscription_suggestions())
+
+            by_description: Dict[str, List[Dict]] = {}
+            for description, category, subcategory, date, amount in rows:
+                by_description.setdefault(description, []).append(
+                    {'category': category, 'subcategory': subcategory, 'date': date, 'amount': amount}
+                )
+
+            from datetime import datetime
+            suggestions = []
+            for description, occurrences in by_description.items():
+                if description in dismissed:
+                    continue
+                if len(occurrences) < 3:
+                    continue
+                amounts = [o['amount'] for o in occurrences]
+                avg_amount = sum(amounts) / len(amounts)
+                # All occurrences within 10% of the average - a "similar amount" bar
+                if any(abs(a - avg_amount) > avg_amount * 0.1 + 0.5 for a in amounts):
+                    continue
+                dates = sorted(datetime.strptime(o['date'], '%Y-%m-%d') for o in occurrences)
+                gaps = [(dates[i + 1] - dates[i]).days for i in range(len(dates) - 1)]
+                # Roughly monthly cadence, allowing some missed/skipped months
+                if not gaps or not all(20 <= g <= 95 for g in gaps):
+                    continue
+                suggestions.append({
+                    'description': description,
+                    'category': occurrences[-1]['category'],
+                    'subcategory': occurrences[-1]['subcategory'],
+                    'avg_amount': round(avg_amount, 2),
+                    'occurrences': len(occurrences),
+                    'last_date': dates[-1].strftime('%Y-%m-%d'),
+                })
+            suggestions.sort(key=lambda s: s['last_date'], reverse=True)
+            return suggestions
+        except Exception as e:
+            self.logger.error(f"Error detecting recurring untracked charges: {e}")
+            return []
+
+    def dismiss_subscription_suggestion(self, description: str) -> bool:
+        """Mark a "Recurring Charges Found" suggestion as dismissed so it stops
+        reappearing. Idempotent - dismissing an already-dismissed description
+        is a no-op, not an error."""
+        self.logger.debug(f"Dismissing subscription suggestion: {description}")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    'INSERT OR IGNORE INTO dismissed_subscription_suggestions (description) VALUES (?)',
+                    (description,)
+                )
+                return True
+        except Exception as e:
+            self.logger.error(f"Error dismissing subscription suggestion: {e}")
+            return False
+
+    def list_dismissed_subscription_suggestions(self) -> List[str]:
+        """All descriptions dismissed from the recurring-charge suggestion list."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT description FROM dismissed_subscription_suggestions')
+                return [row[0] for row in cursor.fetchall()]
+        except Exception as e:
+            self.logger.error(f"Error listing dismissed subscription suggestions: {e}")
+            return []

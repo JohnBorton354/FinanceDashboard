@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2, Pencil } from 'lucide-react';
-import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
+import { Plus, Trash2, Pencil, TrendingUp, Zap } from 'lucide-react';
+import { AreaChart, Area, LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { api } from '../api/client';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
@@ -9,6 +9,7 @@ import { Input } from '../components/Input';
 import { Select } from '../components/Select';
 import { ProgressBar } from '../components/ProgressBar';
 import type { Loan } from '../types';
+import { formatDate, parseLocalDate } from '../utils/date';
 
 interface AmortizationPoint {
   month: number;
@@ -54,6 +55,77 @@ function formatPayoffTime(months: number): string {
   if (years === 0) return `${remainingMonths}mo`;
   if (remainingMonths === 0) return `${years}y`;
   return `${years}y ${remainingMonths}mo`;
+}
+
+interface PayoffStrategyLoan {
+  id: number;
+  name: string;
+  balance: number;
+  rate: number;
+  minPayment: number;
+}
+
+interface PayoffStrategyResult {
+  totalMonths: number;
+  totalInterest: number;
+  payoffOrder: { id: number; name: string; month: number }[];
+  history: { month: number; totalBalance: number }[];
+}
+
+// Simulates paying off multiple loans at once with a shared pool of "extra"
+// money beyond everyone's minimum payment. Avalanche sends the extra to the
+// highest-rate loan first (minimizes total interest); snowball sends it to
+// the smallest-balance loan first (clears individual loans faster, which is
+// often easier to stick with). As each loan is paid off, its minimum payment
+// joins the pool for whichever loan is targeted next.
+function simulatePayoffStrategy(
+  loans: PayoffStrategyLoan[],
+  extraPerMonth: number,
+  strategy: 'avalanche' | 'snowball'
+): PayoffStrategyResult {
+  const remaining = loans.map((l) => ({ ...l }));
+  const payoffOrder: { id: number; name: string; month: number }[] = [];
+  const history: { month: number; totalBalance: number }[] = [
+    { month: 0, totalBalance: remaining.reduce((s, l) => s + l.balance, 0) },
+  ];
+  let totalInterest = 0;
+  let month = 0;
+
+  while (remaining.some((l) => l.balance > 0.01) && month < 600) {
+    month += 1;
+    const active = remaining.filter((l) => l.balance > 0.01);
+    const paidOff = remaining.filter((l) => l.balance <= 0.01);
+    const freedMinimums = paidOff.reduce((s, l) => s + l.minPayment, 0);
+
+    // Accrue interest, then pay each active loan's own minimum.
+    active.forEach((l) => {
+      const interest = l.balance * (l.rate / 100 / 12);
+      totalInterest += interest;
+      l.balance += interest;
+      l.balance -= Math.min(l.minPayment, l.balance);
+    });
+
+    // Send the shared pool (extra budget + freed-up minimums) to the
+    // priority loan, cascading to the next if it gets paid off mid-month.
+    let pool = extraPerMonth + freedMinimums;
+    const sorted = [...active].sort((a, b) => strategy === 'avalanche' ? b.rate - a.rate : a.balance - b.balance);
+    for (const l of sorted) {
+      if (pool <= 0 || l.balance <= 0) continue;
+      const payment = Math.min(pool, l.balance);
+      l.balance -= payment;
+      pool -= payment;
+    }
+
+    active.forEach((l) => {
+      if (l.balance <= 0.01 && !payoffOrder.some((p) => p.id === l.id)) {
+        payoffOrder.push({ id: l.id, name: l.name, month });
+      }
+    });
+
+    history.push({ month, totalBalance: remaining.reduce((s, l) => s + Math.max(0, l.balance), 0) });
+  }
+
+  return { totalMonths: month, totalInterest, payoffOrder, history };
 }
 
 function AmortizationChart({ balance, rate, monthlyPayment }: { balance: number; rate: number; monthlyPayment: number }) {
@@ -142,7 +214,7 @@ function calculateRequiredPayment(balance: number, annualRate: number, months: n
 
 function getMonthsUntilDate(targetDate: string): number {
   if (!targetDate) return 0;
-  const target = new Date(targetDate);
+  const target = parseLocalDate(targetDate);
   const now = new Date();
   const months = (target.getFullYear() - now.getFullYear()) * 12 + (target.getMonth() - now.getMonth());
   return Math.max(0, months);
@@ -308,10 +380,21 @@ export default function Loans() {
   const queryClient = useQueryClient();
   const [showModal, setShowModal] = useState(false);
   const [editingLoan, setEditingLoan] = useState<Loan | null>(null);
+  const [historyLoan, setHistoryLoan] = useState<Loan | null>(null);
+  const [showStrategyModal, setShowStrategyModal] = useState(false);
+  const [extraPayment, setExtraPayment] = useState(200);
+  const [whatIfLoan, setWhatIfLoan] = useState<Loan | null>(null);
+  const [whatIfExtra, setWhatIfExtra] = useState(100);
 
   const { data: loans, isLoading } = useQuery({
     queryKey: ['loans'],
     queryFn: () => api.loans.list(),
+  });
+
+  const { data: historyData = [] } = useQuery({
+    queryKey: ['loan-history', historyLoan?.id],
+    queryFn: () => api.loans.history(historyLoan!.id),
+    enabled: !!historyLoan,
   });
 
   const createMutation = useMutation({
@@ -378,6 +461,77 @@ export default function Loans() {
 
   const totalDebt = loans?.reduce((sum, loan) => sum + loan.remaining_balance, 0) || 0;
 
+  // Only loans that actually have a rate and minimum payment can be meaningfully
+  // simulated - a loan missing either would otherwise always "win" every
+  // priority comparison for the wrong reason.
+  const strategyLoans: PayoffStrategyLoan[] = useMemo(
+    () => (loans ?? [])
+      .filter((l) => l.remaining_balance > 0 && l.monthly_payment && l.monthly_payment > 0)
+      .map((l) => ({ id: l.id, name: l.name, balance: l.remaining_balance, rate: l.interest_rate || 0, minPayment: l.monthly_payment! })),
+    [loans]
+  );
+
+  const avalancheResult = useMemo(
+    () => simulatePayoffStrategy(strategyLoans, extraPayment, 'avalanche'),
+    [strategyLoans, extraPayment]
+  );
+  const snowballResult = useMemo(
+    () => simulatePayoffStrategy(strategyLoans, extraPayment, 'snowball'),
+    [strategyLoans, extraPayment]
+  );
+
+  const strategyChartData = useMemo(() => {
+    const maxMonth = Math.max(avalancheResult.totalMonths, snowballResult.totalMonths);
+    const avalancheByMonth = new Map(avalancheResult.history.map((h) => [h.month, h.totalBalance]));
+    const snowballByMonth = new Map(snowballResult.history.map((h) => [h.month, h.totalBalance]));
+    const points = [];
+    for (let m = 0; m <= maxMonth; m++) {
+      points.push({
+        month: m,
+        avalanche: avalancheByMonth.get(m) ?? 0,
+        snowball: snowballByMonth.get(m) ?? 0,
+      });
+    }
+    return points;
+  }, [avalancheResult, snowballResult]);
+
+  // Single-loan "what if I paid extra" - a narrower, more common question
+  // than the multi-loan strategy comparison above: not "what's the best
+  // priority across all my loans" but "what does extra on this one loan
+  // actually buy me". Reuses the same calculateAmortization used by each
+  // card's own mini payoff chart, just run twice (current payment vs
+  // current + extra) so the two can be compared directly.
+  const whatIfMonthlyRate = (whatIfLoan?.interest_rate || 0) / 100 / 12;
+  const whatIfMinPayment = (whatIfLoan?.remaining_balance || 0) * whatIfMonthlyRate;
+  const whatIfValid = !!whatIfLoan && !!whatIfLoan.monthly_payment && whatIfLoan.monthly_payment > whatIfMinPayment;
+
+  const whatIfBaseline = useMemo(
+    () => (whatIfValid ? calculateAmortization(whatIfLoan!.remaining_balance, whatIfLoan!.interest_rate || 0, whatIfLoan!.monthly_payment!) : []),
+    [whatIfLoan, whatIfValid]
+  );
+  const whatIfWithExtra = useMemo(
+    () => (whatIfValid ? calculateAmortization(whatIfLoan!.remaining_balance, whatIfLoan!.interest_rate || 0, whatIfLoan!.monthly_payment! + whatIfExtra) : []),
+    [whatIfLoan, whatIfValid, whatIfExtra]
+  );
+
+  const whatIfBaselineMonths = whatIfBaseline.length - 1;
+  const whatIfBaselineInterest = whatIfBaseline.reduce((sum, p) => sum + p.interest, 0);
+  const whatIfExtraMonths = whatIfWithExtra.length - 1;
+  const whatIfExtraInterest = whatIfWithExtra.reduce((sum, p) => sum + p.interest, 0);
+
+  const whatIfChartData = useMemo(() => {
+    const maxMonth = Math.max(whatIfBaseline.length, whatIfWithExtra.length) - 1;
+    const points = [];
+    for (let m = 0; m <= maxMonth; m++) {
+      points.push({
+        month: m,
+        current: whatIfBaseline[m]?.balance ?? 0,
+        withExtra: whatIfWithExtra[m]?.balance ?? 0,
+      });
+    }
+    return points;
+  }, [whatIfBaseline, whatIfWithExtra]);
+
   return (
     <div className="p-6">
       <div className="flex justify-between items-center mb-6">
@@ -387,10 +541,17 @@ export default function Loans() {
             Total Debt: <span className="text-red-400 font-semibold">{formatMoney(totalDebt)}</span>
           </p>
         </div>
-        <Button onClick={openAddModal}>
-          <Plus size={20} className="mr-2" />
-          Add Loan
-        </Button>
+        <div className="flex gap-2">
+          {strategyLoans.length >= 2 && (
+            <Button variant="secondary" onClick={() => setShowStrategyModal(true)}>
+              Compare Payoff Strategies
+            </Button>
+          )}
+          <Button onClick={openAddModal}>
+            <Plus size={20} className="mr-2" />
+            Add Loan
+          </Button>
+        </div>
       </div>
 
       {/* Loans Grid */}
@@ -419,6 +580,20 @@ export default function Loans() {
                       <div className="text-sm text-gray-400">{loan.type}</div>
                     </div>
                     <div className="flex gap-1">
+                      <button
+                        className="p-1 hover:bg-gray-600 rounded"
+                        onClick={() => { setWhatIfLoan(loan); setWhatIfExtra(100); }}
+                        title="Extra payment what-if"
+                      >
+                        <Zap size={16} />
+                      </button>
+                      <button
+                        className="p-1 hover:bg-gray-600 rounded"
+                        onClick={() => setHistoryLoan(loan)}
+                        title="Payment history"
+                      >
+                        <TrendingUp size={16} />
+                      </button>
                       <button
                         className="p-1 hover:bg-blue-600 rounded"
                         onClick={() => openEditModal(loan)}
@@ -493,6 +668,208 @@ export default function Loans() {
           onCancel={closeModal}
           isPending={createMutation.isPending || updateMutation.isPending}
         />
+      </Modal>
+
+      {/* Extra Payment What-If Modal */}
+      <Modal
+        isOpen={!!whatIfLoan}
+        onClose={() => setWhatIfLoan(null)}
+        title={`${whatIfLoan?.name ?? ''} - Extra Payment What-If`}
+        size="lg"
+        confirmOnClose={false}
+      >
+        {whatIfLoan && whatIfLoan.remaining_balance <= 0 ? (
+          <p className="text-green-400 text-sm">This loan is already paid off - nothing to project.</p>
+        ) : !whatIfLoan?.monthly_payment || !whatIfLoan?.interest_rate ? (
+          <p className="text-gray-400 text-sm">
+            Add a monthly payment and interest rate to this loan first to see what extra payments would do.
+          </p>
+        ) : !whatIfValid ? (
+          <p className="text-red-400 text-sm">
+            This loan's current monthly payment doesn't even cover the interest it's accruing, so it can never pay
+            itself off as-is - raise the payment (or add extra below) before this comparison means anything.
+          </p>
+        ) : (
+          <div className="space-y-6">
+            <div className="max-w-xs">
+              <Input
+                label="Extra Payment per Month"
+                type="number"
+                step="10"
+                min="0"
+                value={whatIfExtra}
+                onChange={(e) => setWhatIfExtra(Math.max(0, parseFloat(e.target.value) || 0))}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="bg-gray-700/50 rounded-lg p-4 border border-gray-600">
+                <h3 className="font-semibold text-gray-300 mb-2">Current Plan</h3>
+                <div className="text-sm text-gray-300 space-y-1">
+                  <div>{formatMoney(whatIfLoan.monthly_payment)}/mo</div>
+                  <div>Debt-free in <span className="text-white font-medium">{formatPayoffTime(whatIfBaselineMonths)}</span></div>
+                  <div>Total interest: <span className="text-white font-medium">{formatMoney(whatIfBaselineInterest)}</span></div>
+                </div>
+              </div>
+              <div className="bg-gray-700/50 rounded-lg p-4 border border-green-700">
+                <h3 className="font-semibold text-green-400 mb-2">With Extra</h3>
+                <div className="text-sm text-gray-300 space-y-1">
+                  <div>{formatMoney(whatIfLoan.monthly_payment + whatIfExtra)}/mo</div>
+                  <div>Debt-free in <span className="text-white font-medium">{formatPayoffTime(whatIfExtraMonths)}</span></div>
+                  <div>Total interest: <span className="text-white font-medium">{formatMoney(whatIfExtraInterest)}</span></div>
+                </div>
+              </div>
+            </div>
+
+            {whatIfExtra > 0 && (
+              <p className="text-sm text-center text-gray-400">
+                ${whatIfExtra.toLocaleString()} extra a month pays this off{' '}
+                <span className="text-white font-medium">{formatPayoffTime(whatIfBaselineMonths - whatIfExtraMonths)} sooner</span>
+                {' '}and saves{' '}
+                <span className="text-white font-medium">{formatMoney(whatIfBaselineInterest - whatIfExtraInterest)}</span>
+                {' '}in interest.
+              </p>
+            )}
+
+            <ResponsiveContainer width="100%" height={240}>
+              <LineChart data={whatIfChartData}>
+                <XAxis dataKey="month" stroke="#888" tick={{ fill: '#888', fontSize: 12 }} label={{ value: 'Months', position: 'insideBottom', offset: -5, fill: '#888' }} />
+                <YAxis stroke="#888" tick={{ fill: '#888', fontSize: 12 }} tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
+                  formatter={(value: number, name: string) => [formatMoney(value), name]}
+                  labelFormatter={(label) => `Month ${label}`}
+                />
+                <Line type="monotone" dataKey="current" name="Current Plan" stroke="#9ca3af" strokeWidth={2} dot={false} />
+                <Line type="monotone" dataKey="withExtra" name="With Extra" stroke="#6bcf7f" strokeWidth={2} dot={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </Modal>
+
+      {/* Payment History Modal */}
+      <Modal
+        isOpen={!!historyLoan}
+        onClose={() => setHistoryLoan(null)}
+        title={`${historyLoan?.name ?? ''} - Actual Payment History`}
+        size="lg"
+      >
+        {historyData.length > 0 ? (
+          <>
+            <ResponsiveContainer width="100%" height={280}>
+              <LineChart data={historyData}>
+                <XAxis
+                  dataKey="date"
+                  stroke="#888"
+                  tick={{ fill: '#888', fontSize: 12 }}
+                  tickFormatter={(val) => parseLocalDate(val).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}
+                />
+                <YAxis stroke="#888" tick={{ fill: '#888', fontSize: 12 }} tickFormatter={(val) => `$${(val / 1000).toFixed(1)}k`} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
+                  formatter={(value: number) => [formatMoney(value), 'Remaining Balance']}
+                  labelFormatter={(label) => formatDate(label)}
+                />
+                <Line type="stepAfter" dataKey="value" stroke="#ff6b6b" strokeWidth={2} dot={{ r: 3 }} />
+              </LineChart>
+            </ResponsiveContainer>
+            {historyData[historyData.length - 1].value === 0 && (
+              <p className="text-center text-green-400 text-sm mt-2">
+                Paid off as of {formatDate(historyData[historyData.length - 1].date)}
+              </p>
+            )}
+          </>
+        ) : (
+          <p className="text-gray-400 text-sm">
+            No payments logged for this loan yet. Use "Log Activity" on the Account Activity tab to record payments.
+          </p>
+        )}
+      </Modal>
+
+      {/* Payoff Strategy Comparison Modal */}
+      <Modal
+        isOpen={showStrategyModal}
+        onClose={() => setShowStrategyModal(false)}
+        title="Compare Payoff Strategies"
+        size="xl"
+        confirmOnClose={false}
+      >
+        <div className="space-y-6">
+          <p className="text-sm text-gray-400">
+            Avalanche sends extra payments to your highest-interest loan first (minimizes total interest paid).
+            Snowball sends it to your smallest-balance loan first (clears individual loans faster). Both assume
+            every loan's current minimum payment continues, and that a paid-off loan's minimum rolls into the next target.
+          </p>
+
+          <div className="max-w-xs">
+            <Input
+              label="Extra Payment per Month (beyond minimums)"
+              type="number"
+              step="10"
+              min="0"
+              value={extraPayment}
+              onChange={(e) => setExtraPayment(Math.max(0, parseFloat(e.target.value) || 0))}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div className="bg-gray-700/50 rounded-lg p-4 border border-blue-700">
+              <h3 className="font-semibold text-blue-400 mb-2">Avalanche (highest rate first)</h3>
+              <div className="text-sm text-gray-300 space-y-1">
+                <div>Debt-free in <span className="text-white font-medium">{formatPayoffTime(avalancheResult.totalMonths)}</span></div>
+                <div>Total interest: <span className="text-white font-medium">{formatMoney(avalancheResult.totalInterest)}</span></div>
+              </div>
+              <div className="mt-3 space-y-1">
+                {avalancheResult.payoffOrder.map((p, i) => (
+                  <div key={p.id} className="text-xs text-gray-400 flex justify-between">
+                    <span>{i + 1}. {p.name}</span>
+                    <span>{formatPayoffTime(p.month)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="bg-gray-700/50 rounded-lg p-4 border border-green-700">
+              <h3 className="font-semibold text-green-400 mb-2">Snowball (smallest balance first)</h3>
+              <div className="text-sm text-gray-300 space-y-1">
+                <div>Debt-free in <span className="text-white font-medium">{formatPayoffTime(snowballResult.totalMonths)}</span></div>
+                <div>Total interest: <span className="text-white font-medium">{formatMoney(snowballResult.totalInterest)}</span></div>
+              </div>
+              <div className="mt-3 space-y-1">
+                {snowballResult.payoffOrder.map((p, i) => (
+                  <div key={p.id} className="text-xs text-gray-400 flex justify-between">
+                    <span>{i + 1}. {p.name}</span>
+                    <span>{formatPayoffTime(p.month)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {Math.abs(avalancheResult.totalInterest - snowballResult.totalInterest) > 1 && (
+            <p className="text-sm text-center text-gray-400">
+              Avalanche saves{' '}
+              <span className="text-white font-medium">
+                {formatMoney(Math.abs(avalancheResult.totalInterest - snowballResult.totalInterest))}
+              </span>{' '}
+              in interest over snowball{avalancheResult.totalInterest > snowballResult.totalInterest ? ' (snowball wins here)' : ''}.
+            </p>
+          )}
+
+          <ResponsiveContainer width="100%" height={260}>
+            <LineChart data={strategyChartData}>
+              <XAxis dataKey="month" stroke="#888" tick={{ fill: '#888', fontSize: 12 }} label={{ value: 'Months', position: 'insideBottom', offset: -5, fill: '#888' }} />
+              <YAxis stroke="#888" tick={{ fill: '#888', fontSize: 12 }} tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} />
+              <Tooltip
+                contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
+                formatter={(value: number, name: string) => [formatMoney(value), name]}
+                labelFormatter={(label) => `Month ${label}`}
+              />
+              <Line type="monotone" dataKey="avalanche" name="Avalanche" stroke="#4a90e2" strokeWidth={2} dot={false} />
+              <Line type="monotone" dataKey="snowball" name="Snowball" stroke="#6bcf7f" strokeWidth={2} dot={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
       </Modal>
     </div>
   );

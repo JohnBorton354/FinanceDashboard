@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueries, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import {
   BarChart,
   Bar,
@@ -11,6 +11,8 @@ import {
   LineChart,
   Line,
   Legend,
+  AreaChart,
+  Area,
 } from 'recharts';
 import { Plus, Trash2, Settings as SettingsIcon } from 'lucide-react';
 import { api } from '../api/client';
@@ -62,7 +64,9 @@ const EMPTY_JOB: Omit<TaxJob, 'id'> = {
   salary: 0,
   bonus: 0,
   other_income: 0,
-  retirement_contrib: 0,
+  retirement_pct_traditional: 0,
+  retirement_pct_roth: 0,
+  employer_match_pct: 0,
   hsa_contrib: 0,
   ira_contrib: 0,
   other_pretax: 0,
@@ -71,10 +75,25 @@ const EMPTY_JOB: Omit<TaxJob, 'id'> = {
   charitable: 0,
   medical: 0,
   other_itemized: 0,
+  federal_withholding: 0,
+  state_withholding: 0,
+  hsa_employer_contrib: 0,
 };
 
 function formatMoney(amount: number): string {
   return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+}
+
+// Delays committing a fast-changing value (e.g. live form state) until it's
+// stopped changing for delayMs - used to keep the Compare Jobs "what-if"
+// queries from firing a network request on every single keystroke.
+function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
 }
 
 function formatBracketRange(brackets: TaxBracket[]): { range: string; rate: string }[] {
@@ -186,7 +205,60 @@ function MedicareTooltip({ detail }: { detail: MedicareDetail }) {
   );
 }
 
-type ViewMode = 'calculator' | 'history';
+function JobScenarioForm({
+  job,
+  onChange,
+}: {
+  job: Omit<TaxJob, 'id'>;
+  onChange: React.Dispatch<React.SetStateAction<Omit<TaxJob, 'id'>>>;
+}) {
+  return (
+    <div className="space-y-3">
+      <Input label="Label" value={job.label} onChange={(e) => onChange((f) => ({ ...f, label: e.target.value }))} />
+      <div className="grid grid-cols-2 gap-3">
+        <Select label="State" value={job.state} onChange={(e) => onChange((f) => ({ ...f, state: e.target.value }))} options={US_STATES} />
+        <Input label="City (optional)" value={job.city} onChange={(e) => onChange((f) => ({ ...f, city: e.target.value }))} />
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Input label="Salary" type="number" value={job.salary} onChange={(e) => onChange((f) => ({ ...f, salary: parseFloat(e.target.value) || 0 }))} />
+        <Input label="Bonus" type="number" value={job.bonus} onChange={(e) => onChange((f) => ({ ...f, bonus: parseFloat(e.target.value) || 0 }))} />
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Input
+          label="Traditional 401(k) %"
+          type="number"
+          step="0.1"
+          value={job.retirement_pct_traditional}
+          onChange={(e) => onChange((f) => ({ ...f, retirement_pct_traditional: parseFloat(e.target.value) || 0 }))}
+        />
+        <Input
+          label="Roth 401(k) %"
+          type="number"
+          step="0.1"
+          value={job.retirement_pct_roth}
+          onChange={(e) => onChange((f) => ({ ...f, retirement_pct_roth: parseFloat(e.target.value) || 0 }))}
+        />
+      </div>
+      <Input
+        label="Employer Match %"
+        type="number"
+        step="0.1"
+        value={job.employer_match_pct}
+        onChange={(e) => onChange((f) => ({ ...f, employer_match_pct: parseFloat(e.target.value) || 0 }))}
+      />
+      <div className="grid grid-cols-2 gap-3">
+        <Input label="My HSA" type="number" value={job.hsa_contrib} onChange={(e) => onChange((f) => ({ ...f, hsa_contrib: parseFloat(e.target.value) || 0 }))} />
+        <Input label="Employer HSA" type="number" value={job.hsa_employer_contrib} onChange={(e) => onChange((f) => ({ ...f, hsa_employer_contrib: parseFloat(e.target.value) || 0 }))} />
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Input label="IRA Contribution" type="number" value={job.ira_contrib} onChange={(e) => onChange((f) => ({ ...f, ira_contrib: parseFloat(e.target.value) || 0 }))} />
+        <Input label="Other Pre-Tax" type="number" value={job.other_pretax} onChange={(e) => onChange((f) => ({ ...f, other_pretax: parseFloat(e.target.value) || 0 }))} />
+      </div>
+    </div>
+  );
+}
+
+type ViewMode = 'calculator' | 'history' | 'contributions' | 'compare';
 
 export default function Taxes() {
   const queryClient = useQueryClient();
@@ -199,6 +271,18 @@ export default function Taxes() {
   const [showJobModal, setShowJobModal] = useState(false);
   const [editingJob, setEditingJob] = useState<TaxJob | null>(null);
   const [jobForm, setJobForm] = useState<Omit<TaxJob, 'id'>>(EMPTY_JOB);
+  const [confirmDeleteJob, setConfirmDeleteJob] = useState(false);
+
+  const pctDollars = (pct: number) => (jobForm.salary * pct) / 100;
+
+  // Compare Jobs: two hypothetical job scenarios, evaluated statelessly via
+  // /api/tax/calculate (never persisted as a real tax_jobs row) so comparing
+  // offers doesn't pollute real tax history with scratch entries. Filing
+  // status/dependents/credits are shared (they don't change based on which
+  // job you take) and default from the currently-selected year's settings.
+  const [compareSettings, setCompareSettings] = useState<TaxYearSettings>(DEFAULT_SETTINGS);
+  const [jobA, setJobA] = useState<Omit<TaxJob, 'id'>>({ ...EMPTY_JOB, label: 'Job A' });
+  const [jobB, setJobB] = useState<Omit<TaxJob, 'id'>>({ ...EMPTY_JOB, label: 'Job B' });
 
   const { data: yearsData } = useQuery({ queryKey: ['tax-years'], queryFn: api.tax.listYears });
   const years = yearsData?.years ?? [];
@@ -213,15 +297,40 @@ export default function Taxes() {
   const { data: yearDetail } = useQuery({
     queryKey: ['tax-year', selectedYear],
     queryFn: () => api.tax.getYear(selectedYear),
+    // Keep showing the previous year's numbers while the new one loads
+    // instead of flashing every stat to blank/zero on each year switch.
+    placeholderData: keepPreviousData,
   });
 
   useEffect(() => {
     if (yearDetail?.settings) setSettingsForm(yearDetail.settings);
   }, [yearDetail?.settings, selectedYear]);
 
+  useEffect(() => {
+    if (yearDetail?.settings) setCompareSettings(yearDetail.settings);
+  }, [yearDetail?.settings, selectedYear]);
+
   const jobs = yearDetail?.jobs ?? [];
   const calc = yearDetail?.calculation;
   const federalBrackets = yearDetail?.federal_brackets ?? [];
+
+  // Debounced so typing in any Compare Jobs field doesn't fire a network
+  // request - and flash the comparison table to empty while it's in
+  // flight - on every single keystroke.
+  const debouncedCompareSettings = useDebouncedValue(compareSettings, 400);
+  const debouncedJobA = useDebouncedValue(jobA, 400);
+  const debouncedJobB = useDebouncedValue(jobB, 400);
+
+  const { data: calcA } = useQuery({
+    queryKey: ['tax-compare', selectedYear, debouncedCompareSettings, debouncedJobA],
+    queryFn: () => api.tax.calculateScenario(selectedYear, debouncedCompareSettings, debouncedJobA),
+    placeholderData: keepPreviousData,
+  });
+  const { data: calcB } = useQuery({
+    queryKey: ['tax-compare', selectedYear, debouncedCompareSettings, debouncedJobB],
+    queryFn: () => api.tax.calculateScenario(selectedYear, debouncedCompareSettings, debouncedJobB),
+    placeholderData: keepPreviousData,
+  });
 
   const invalidateYear = () => {
     queryClient.invalidateQueries({ queryKey: ['tax-year', selectedYear] });
@@ -253,6 +362,7 @@ export default function Taxes() {
       invalidateYear();
       setShowJobModal(false);
       setEditingJob(null);
+      setConfirmDeleteJob(false);
     },
   });
 
@@ -273,21 +383,67 @@ export default function Taxes() {
     .filter((d): d is NonNullable<typeof d> => !!d)
     .sort((a, b) => b.calculation.year - a.calculation.year);
 
+  // Years with no jobs entered yet (gross_income === 0) clutter the trend
+  // line at zero - keep them in the table (so they're still manageable) but
+  // leave them out of the plot.
+  const chartHistoryRows = historyRows.filter(
+    (r) => r.calculation.jobs.length > 0 && r.calculation.gross_income > 0
+  );
+
+  const contributionsChartData = chartHistoryRows
+    .map((r) => r.calculation)
+    .slice()
+    .reverse()
+    .map((c) => ({
+      year: c.year,
+      'My Traditional 401(k)': c.retirement_contributions.employee_traditional,
+      'My Roth 401(k)': c.retirement_contributions.employee_roth,
+      'Employer 401(k) Match': c.retirement_contributions.employer_match,
+      'My HSA': c.hsa_contributions.employee,
+      'Employer HSA': c.hsa_contributions.employer,
+    }));
+  const contributionsTotals = chartHistoryRows.reduce(
+    (totals, r) => ({
+      traditional: totals.traditional + r.calculation.retirement_contributions.employee_traditional,
+      roth: totals.roth + r.calculation.retirement_contributions.employee_roth,
+      employerMatch: totals.employerMatch + r.calculation.retirement_contributions.employer_match,
+      hsaEmployee: totals.hsaEmployee + r.calculation.hsa_contributions.employee,
+      hsaEmployer: totals.hsaEmployer + r.calculation.hsa_contributions.employer,
+    }),
+    { traditional: 0, roth: 0, employerMatch: 0, hsaEmployee: 0, hsaEmployer: 0 }
+  );
+  const retirement401kTotal = contributionsTotals.traditional + contributionsTotals.roth + contributionsTotals.employerMatch;
+  const hsaTotal = contributionsTotals.hsaEmployee + contributionsTotals.hsaEmployer;
+
   const openAddJob = () => {
     setEditingJob(null);
     setJobForm({ ...EMPTY_JOB, start_date: `${selectedYear}-01-01`, end_date: `${selectedYear}-12-31` });
+    setConfirmDeleteJob(false);
     setShowJobModal(true);
   };
 
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+
   const openJobDetails = (job: TaxJob) => {
     setEditingJob(job);
-    setJobForm({ ...job });
+    setJobForm({
+      ...job,
+      // Round percents for display - values migrated from an old dollar
+      // amount divide out to long floats (e.g. 13000/120000*100).
+      retirement_pct_traditional: round2(job.retirement_pct_traditional),
+      retirement_pct_roth: round2(job.retirement_pct_roth),
+      employer_match_pct: round2(job.employer_match_pct),
+    });
+    setConfirmDeleteJob(false);
     setShowJobModal(true);
   };
 
   const editingJobBreakdown = editingJob ? calc?.jobs.find((j) => j.id === editingJob.id) : undefined;
 
-  const retirementHsaTotal = jobs.reduce((sum, j) => sum + j.retirement_contrib + j.hsa_contrib, 0);
+  const retirementHsaTotal = jobs.reduce(
+    (sum, j) => sum + (j.salary * (j.retirement_pct_traditional + j.retirement_pct_roth)) / 100 + j.hsa_contrib,
+    0
+  );
   const otherPretaxTotal = jobs.reduce((sum, j) => sum + j.ira_contrib + j.other_pretax, 0);
 
   const chartData = calc
@@ -326,6 +482,18 @@ export default function Taxes() {
           onClick={() => setViewMode('history')}
         >
           Tax History
+        </button>
+        <button
+          className={`px-4 py-2 rounded-t font-medium ${viewMode === 'contributions' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}
+          onClick={() => setViewMode('contributions')}
+        >
+          Contributions Over Time
+        </button>
+        <button
+          className={`px-4 py-2 rounded-t font-medium ${viewMode === 'compare' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}
+          onClick={() => setViewMode('compare')}
+        >
+          Compare Jobs
         </button>
       </div>
 
@@ -381,6 +549,44 @@ export default function Taxes() {
                     <span className="font-semibold">{formatMoney(calc?.taxable_income ?? 0)}</span>
                   </div>
                 </div>
+              </div>
+
+              <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+                <h2 className="text-lg font-semibold mb-4">Retirement &amp; HSA Contributions</h2>
+                <div className="space-y-2">
+                  <div className="flex justify-between">
+                    <span className="text-gray-400">My 401(k)/403(b)</span>
+                    <span className="font-semibold">{formatMoney(calc?.retirement_contributions.employee ?? 0)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-400">Employer Match</span>
+                    <span className="font-semibold text-green-400">{formatMoney(calc?.retirement_contributions.employer_match ?? 0)}</span>
+                  </div>
+                  <div className="flex justify-between border-t border-gray-700 pt-2">
+                    <span className="text-gray-400 font-semibold">Total Retirement</span>
+                    <span className="font-bold text-green-400">{formatMoney(calc?.retirement_contributions.total ?? 0)}</span>
+                  </div>
+                </div>
+                <div className="space-y-2 mt-4 pt-3 border-t border-gray-700">
+                  <div className="flex justify-between">
+                    <span className="text-gray-400">My HSA</span>
+                    <span className="font-semibold">{formatMoney(calc?.hsa_contributions.employee ?? 0)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-400">Employer HSA</span>
+                    <span className="font-semibold text-green-400">{formatMoney(calc?.hsa_contributions.employer ?? 0)}</span>
+                  </div>
+                  <div className="flex justify-between border-t border-gray-700 pt-2">
+                    <span className="text-gray-400 font-semibold">Total HSA</span>
+                    <span className="font-bold text-green-400">{formatMoney(calc?.hsa_contributions.total ?? 0)}</span>
+                  </div>
+                </div>
+                {(calc?.retirement_contributions.employee_roth ?? 0) > 0 && (
+                  <p className="text-xs text-gray-500 mt-2">
+                    Includes {formatMoney(calc!.retirement_contributions.employee_roth)} Roth (taxed as
+                    ordinary income now, not part of the pretax/AGI reduction above).
+                  </p>
+                )}
               </div>
 
               <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
@@ -502,11 +708,11 @@ export default function Taxes() {
 
       {viewMode === 'history' && (
         <>
-          {historyRows.length > 0 && (
+          {chartHistoryRows.length > 0 && (
             <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
               <h2 className="text-lg font-semibold mb-4">Income & Taxes Over Time</h2>
               <ResponsiveContainer width="100%" height={300}>
-                <LineChart data={historyRows.map((r) => r.calculation).slice().reverse()}>
+                <LineChart data={chartHistoryRows.map((r) => r.calculation).slice().reverse()}>
                   <XAxis dataKey="year" stroke="#888" />
                   <YAxis stroke="#888" tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} />
                   <Tooltip
@@ -574,6 +780,142 @@ export default function Taxes() {
         </>
       )}
 
+      {viewMode === 'contributions' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-6">
+            <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+              <h2 className="text-sm text-gray-400 mb-1">401(k)/403(b) Total</h2>
+              <div className="text-2xl font-bold text-blue-400">{formatMoney(retirement401kTotal)}</div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-xs">
+                <span className="text-gray-400">Traditional <span className="text-gray-200 font-medium">{formatMoney(contributionsTotals.traditional)}</span></span>
+                <span className="text-gray-400">Roth <span className="text-gray-200 font-medium">{formatMoney(contributionsTotals.roth)}</span></span>
+                <span className="text-gray-400">Employer Match <span className="text-gray-200 font-medium">{formatMoney(contributionsTotals.employerMatch)}</span></span>
+              </div>
+            </div>
+            <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+              <h2 className="text-sm text-gray-400 mb-1">HSA Total</h2>
+              <div className="text-2xl font-bold text-purple-400">{formatMoney(hsaTotal)}</div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-xs">
+                <span className="text-gray-400">Mine <span className="text-gray-200 font-medium">{formatMoney(contributionsTotals.hsaEmployee)}</span></span>
+                <span className="text-gray-400">Employer <span className="text-gray-200 font-medium">{formatMoney(contributionsTotals.hsaEmployer)}</span></span>
+              </div>
+            </div>
+          </div>
+
+          {contributionsChartData.length > 0 ? (
+            <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+              <h2 className="text-lg font-semibold mb-4">Retirement & HSA Contributions Over Time</h2>
+              <ResponsiveContainer width="100%" height={340}>
+                <AreaChart data={contributionsChartData}>
+                  <XAxis dataKey="year" stroke="#888" />
+                  <YAxis stroke="#888" tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
+                    formatter={(value: number) => [formatMoney(value)]}
+                  />
+                  <Legend />
+                  <Area type="monotone" dataKey="My Traditional 401(k)" stackId="c" stroke="#4a90e2" fill="#4a90e2" />
+                  <Area type="monotone" dataKey="My Roth 401(k)" stackId="c" stroke="#6bcf7f" fill="#6bcf7f" />
+                  <Area type="monotone" dataKey="Employer 401(k) Match" stackId="c" stroke="#ffd93d" fill="#ffd93d" />
+                  <Area type="monotone" dataKey="My HSA" stackId="c" stroke="#9b59b6" fill="#9b59b6" />
+                  <Area type="monotone" dataKey="Employer HSA" stackId="c" stroke="#ff6b6b" fill="#ff6b6b" />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <div className="bg-gray-800 rounded-lg p-8 border border-gray-700 text-center text-gray-400">
+              No years with contributions yet. Enter retirement/HSA contributions on a job in the Tax Calculator tab.
+            </div>
+          )}
+        </div>
+      )}
+
+      {viewMode === 'compare' && (
+        <div className="space-y-4">
+          <p className="text-sm text-gray-400">
+            Compare two hypothetical jobs for {selectedYear} to see which nets more take-home pay, more retirement
+            contributions, and a higher total net worth increase for the year. Nothing here is saved - use
+            "Add Job" in the Tax Calculator tab to track a job you're actually working.
+          </p>
+
+          <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+            <h2 className="text-sm font-semibold mb-3 text-gray-300">Shared Settings (same regardless of which job)</h2>
+            <div className="grid grid-cols-3 gap-4">
+              <Select
+                label="Filing Status"
+                value={compareSettings.filing_status}
+                onChange={(e) => setCompareSettings((s) => ({ ...s, filing_status: e.target.value }))}
+                options={FILING_STATUSES}
+              />
+              <Input
+                label="Dependents"
+                type="number"
+                value={compareSettings.dependents}
+                onChange={(e) => setCompareSettings((s) => ({ ...s, dependents: parseInt(e.target.value) || 0 }))}
+              />
+              <Input
+                label="Other Tax Credits"
+                type="number"
+                value={compareSettings.other_credits}
+                onChange={(e) => setCompareSettings((s) => ({ ...s, other_credits: parseFloat(e.target.value) || 0 }))}
+              />
+            </div>
+            <p className="text-xs text-gray-500 mt-2">
+              Uses the standard deduction for comparison simplicity - switch to the Tax Calculator tab for
+              itemized scenarios.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-6">
+            <div className="bg-gray-800 rounded-lg p-4 border border-blue-700">
+              <h2 className="font-semibold text-blue-400 mb-3">{jobA.label || 'Job A'}</h2>
+              <JobScenarioForm job={jobA} onChange={setJobA} />
+            </div>
+            <div className="bg-gray-800 rounded-lg p-4 border border-green-700">
+              <h2 className="font-semibold text-green-400 mb-3">{jobB.label || 'Job B'}</h2>
+              <JobScenarioForm job={jobB} onChange={setJobB} />
+            </div>
+          </div>
+
+          {calcA && calcB && (
+            <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+              <h2 className="text-lg font-semibold mb-4">Comparison</h2>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-gray-400 text-left">
+                    <th className="pb-2 font-normal"></th>
+                    <th className="pb-2 font-normal text-right">{jobA.label || 'Job A'}</th>
+                    <th className="pb-2 font-normal text-right">{jobB.label || 'Job B'}</th>
+                    <th className="pb-2 font-normal text-right">Winner</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[
+                    { label: 'Take Home', a: calcA.take_home, b: calcB.take_home },
+                    { label: 'Retirement Contributions (incl. employer)', a: calcA.retirement_contributions.total, b: calcB.retirement_contributions.total },
+                    { label: 'Net Worth Increase', a: calcA.net_worth_increase, b: calcB.net_worth_increase, emphasize: true },
+                  ].map((row) => {
+                    const aWins = row.a > row.b;
+                    const bWins = row.b > row.a;
+                    const diff = Math.abs(row.a - row.b);
+                    return (
+                      <tr key={row.label} className="border-t border-gray-700">
+                        <td className={`py-2 ${row.emphasize ? 'font-semibold text-gray-200' : 'text-gray-400'}`}>{row.label}</td>
+                        <td className={`py-2 text-right font-medium ${aWins ? 'text-green-400' : 'text-white'}`}>{formatMoney(row.a)}</td>
+                        <td className={`py-2 text-right font-medium ${bWins ? 'text-green-400' : 'text-white'}`}>{formatMoney(row.b)}</td>
+                        <td className="py-2 text-right text-xs text-gray-400">
+                          {diff > 0.5 ? `${aWins ? (jobA.label || 'Job A') : (jobB.label || 'Job B')} +${formatMoney(diff)}` : 'Tie'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Settings popup */}
       <Modal
         isOpen={showSettingsModal}
@@ -635,7 +977,7 @@ export default function Taxes() {
       {/* Add/Edit/View Job popup */}
       <Modal
         isOpen={showJobModal}
-        onClose={() => { setShowJobModal(false); setEditingJob(null); }}
+        onClose={() => { setShowJobModal(false); setEditingJob(null); setConfirmDeleteJob(false); }}
         title={editingJob ? `${editingJob.label || 'Job'}` : `Add Job for ${selectedYear}`}
         size="lg"
       >
@@ -694,20 +1036,62 @@ export default function Taxes() {
           </div>
 
           <div className="border-t border-gray-700 pt-3">
-            <h3 className="font-semibold text-sm mb-2">Pre-Tax Deductions</h3>
-            <div className="grid grid-cols-2 gap-4">
+            <h3 className="font-semibold text-sm mb-2">Retirement & HSA Contributions</h3>
+            <div className="grid grid-cols-3 gap-4">
               <Input
-                label="401(k)/403(b) Contributions"
+                label="My Traditional 401(k)/403(b) %"
                 type="number"
-                value={jobForm.retirement_contrib}
-                onChange={(e) => setJobForm((f) => ({ ...f, retirement_contrib: parseFloat(e.target.value) || 0 }))}
+                step="0.1"
+                value={jobForm.retirement_pct_traditional}
+                onChange={(e) => setJobForm((f) => ({ ...f, retirement_pct_traditional: parseFloat(e.target.value) || 0 }))}
               />
               <Input
-                label="HSA Contributions"
+                label="My Roth 401(k)/403(b) %"
+                type="number"
+                step="0.1"
+                value={jobForm.retirement_pct_roth}
+                onChange={(e) => setJobForm((f) => ({ ...f, retirement_pct_roth: parseFloat(e.target.value) || 0 }))}
+              />
+              <Input
+                label="Employer Match %"
+                type="number"
+                step="0.1"
+                value={jobForm.employer_match_pct}
+                onChange={(e) => setJobForm((f) => ({ ...f, employer_match_pct: parseFloat(e.target.value) || 0 }))}
+              />
+            </div>
+            <p className="text-xs text-gray-400 mt-1">
+              = {formatMoney(pctDollars(jobForm.retirement_pct_traditional))} traditional
+              {' + '}{formatMoney(pctDollars(jobForm.retirement_pct_roth))} roth
+              {' + '}{formatMoney(pctDollars(jobForm.employer_match_pct))} employer match, based on
+              {' '}{formatMoney(jobForm.salary)} salary. Traditional and Roth can both be nonzero at
+              once (a split contribution).
+            </p>
+            <div className="grid grid-cols-2 gap-4 mt-3">
+              <Input
+                label="My HSA Contribution"
                 type="number"
                 value={jobForm.hsa_contrib}
                 onChange={(e) => setJobForm((f) => ({ ...f, hsa_contrib: parseFloat(e.target.value) || 0 }))}
               />
+              <Input
+                label="Employer HSA Contribution"
+                type="number"
+                value={jobForm.hsa_employer_contrib}
+                onChange={(e) => setJobForm((f) => ({ ...f, hsa_employer_contrib: parseFloat(e.target.value) || 0 }))}
+              />
+            </div>
+            <p className="text-xs text-gray-400 mt-1">
+              Employer match/contributions were never part of your pay, so they're excluded from
+              the tax calculation and only shown in the Retirement &amp; HSA Contributions stat. A
+              Roth 401(k) contribution is taxed as ordinary income now (no AGI reduction), unlike
+              Traditional.
+            </p>
+          </div>
+
+          <div className="border-t border-gray-700 pt-3">
+            <h3 className="font-semibold text-sm mb-2">Other Pre-Tax Deductions</h3>
+            <div className="grid grid-cols-2 gap-4">
               <Input
                 label="Traditional IRA Contributions"
                 type="number"
@@ -765,6 +1149,27 @@ export default function Taxes() {
             </div>
           )}
 
+          <div className="border-t border-gray-700 pt-3">
+            <h3 className="font-semibold text-sm mb-2">Tax Withholding (optional)</h3>
+            <p className="text-xs text-gray-400 mb-2">
+              What was actually withheld from this job's paychecks (per your paystub/W2), to compare against the estimate below.
+            </p>
+            <div className="grid grid-cols-2 gap-4">
+              <Input
+                label="Federal + FICA Withheld"
+                type="number"
+                value={jobForm.federal_withholding}
+                onChange={(e) => setJobForm((f) => ({ ...f, federal_withholding: parseFloat(e.target.value) || 0 }))}
+              />
+              <Input
+                label="State/City Withheld"
+                type="number"
+                value={jobForm.state_withholding}
+                onChange={(e) => setJobForm((f) => ({ ...f, state_withholding: parseFloat(e.target.value) || 0 }))}
+              />
+            </div>
+          </div>
+
           {editingJob && editingJobBreakdown && (
             <div className="border-t border-gray-700 pt-3 bg-gray-700/30 -mx-1 px-1 rounded">
               <h3 className="font-semibold text-sm mb-2">Computed for {selectedYear}</h3>
@@ -785,25 +1190,105 @@ export default function Taxes() {
                   <span>Take Home</span>
                   <span>{formatMoney(editingJobBreakdown.take_home)}</span>
                 </div>
+                {(editingJobBreakdown.retirement_traditional_dollars > 0 || editingJobBreakdown.retirement_roth_dollars > 0) && (
+                  <div className="border-t border-gray-700 pt-1 mt-1 space-y-1">
+                    {editingJobBreakdown.retirement_traditional_dollars > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-gray-400">My Traditional 401(k)</span>
+                        <span>{formatMoney(editingJobBreakdown.retirement_traditional_dollars)}</span>
+                      </div>
+                    )}
+                    {editingJobBreakdown.retirement_roth_dollars > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-gray-400">My Roth 401(k)</span>
+                        <span>{formatMoney(editingJobBreakdown.retirement_roth_dollars)}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {(editingJobBreakdown.employer_match > 0 || editingJobBreakdown.hsa_employer_contrib > 0) && (
+                  <div className="border-t border-gray-700 pt-1 mt-1 space-y-1">
+                    {editingJobBreakdown.employer_match > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-gray-400">+ Employer 401(k) Match</span>
+                        <span className="text-green-400">{formatMoney(editingJobBreakdown.employer_match)}</span>
+                      </div>
+                    )}
+                    {editingJobBreakdown.hsa_employer_contrib > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-gray-400">+ Employer HSA Contribution</span>
+                        <span className="text-green-400">{formatMoney(editingJobBreakdown.hsa_employer_contrib)}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
               <h4 className="text-xs font-semibold text-gray-400 mb-1">State Rate ({editingJob.state || 'none'})</h4>
               <StateRateDisplay info={editingJobBreakdown.state_rate} />
+
+              {(jobForm.federal_withholding > 0 || jobForm.state_withholding > 0) && (
+                <div className="border-t border-gray-700 mt-3 pt-3">
+                  <h4 className="text-xs font-semibold text-gray-400 mb-2">Withholding vs. Estimate</h4>
+                  <div className="space-y-1 text-sm">
+                    {jobForm.federal_withholding > 0 && (() => {
+                      const diff = jobForm.federal_withholding - editingJobBreakdown.allocated_federal_fica;
+                      return (
+                        <div className="flex justify-between">
+                          <span className="text-gray-400">Federal + FICA</span>
+                          <span className={diff >= 0 ? 'text-green-400' : 'text-red-400'}>
+                            {diff >= 0 ? 'Refund ~' : 'Owe ~'}{formatMoney(Math.abs(diff))}
+                          </span>
+                        </div>
+                      );
+                    })()}
+                    {jobForm.state_withholding > 0 && (() => {
+                      const diff = jobForm.state_withholding - (editingJobBreakdown.state_tax + editingJobBreakdown.city_tax);
+                      return (
+                        <div className="flex justify-between">
+                          <span className="text-gray-400">State / City</span>
+                          <span className={diff >= 0 ? 'text-green-400' : 'text-red-400'}>
+                            {diff >= 0 ? 'Refund ~' : 'Owe ~'}{formatMoney(Math.abs(diff))}
+                          </span>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
-          <div className="flex gap-2 pt-2">
-            <Button className="flex-1" onClick={() => saveJobMutation.mutate(jobForm)}>
-              {editingJob ? 'Save Changes' : 'Add Job'}
-            </Button>
-            {editingJob && (
-              <Button variant="danger" onClick={() => deleteJobMutation.mutate(editingJob.id)}>
-                <Trash2 size={16} />
+          {confirmDeleteJob ? (
+            <div className="flex items-center gap-2 pt-2 bg-red-900/20 border border-red-800 rounded-lg p-3">
+              <span className="flex-1 text-sm text-red-300">
+                Delete "{editingJob?.label || 'this job'}"? This can't be undone.
+              </span>
+              <Button
+                variant="danger"
+                onClick={() => editingJob && deleteJobMutation.mutate(editingJob.id)}
+                disabled={deleteJobMutation.isPending}
+              >
+                {deleteJobMutation.isPending ? 'Deleting...' : 'Confirm Delete'}
               </Button>
-            )}
-            <Button variant="secondary" onClick={() => { setShowJobModal(false); setEditingJob(null); }}>
-              Cancel
-            </Button>
-          </div>
+              <Button variant="secondary" onClick={() => setConfirmDeleteJob(false)}>
+                Cancel
+              </Button>
+            </div>
+          ) : (
+            <div className="flex gap-2 pt-2">
+              <Button className="flex-1" onClick={() => saveJobMutation.mutate(jobForm)}>
+                {editingJob ? 'Save Changes' : 'Add Job'}
+              </Button>
+              {editingJob && (
+                <Button variant="danger" onClick={() => setConfirmDeleteJob(true)}>
+                  <Trash2 size={16} />
+                </Button>
+              )}
+              <Button variant="secondary" onClick={() => { setShowJobModal(false); setEditingJob(null); }}>
+                Cancel
+              </Button>
+            </div>
+          )}
         </div>
       </Modal>
     </div>

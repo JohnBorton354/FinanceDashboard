@@ -5,7 +5,7 @@ Not to be confused with the stock price cache (see stock_price_cache.py).
 """
 
 import pandas as pd
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 
 class StockHoldingsMixin:
@@ -13,7 +13,8 @@ class StockHoldingsMixin:
     def add_stock_holding(self, symbol: str, shares: float, purchase_price: float = 0,
                           purchase_date: str = None, notes: str = None,
                           portfolio_id: int = None) -> Optional[int]:
-        """Add a new stock holding"""
+        """Add a new stock holding, logging its initial lot as a 'buy'
+        transaction so it has history from day one."""
         self.logger.debug("Entered")
         try:
             with self.get_connection() as conn:
@@ -22,10 +23,79 @@ class StockHoldingsMixin:
                     INSERT INTO stock_holdings (symbol, shares, purchase_price, purchase_date, notes, portfolio_id)
                     VALUES (?, ?, ?, ?, ?, ?)
                 ''', (symbol.upper(), shares, purchase_price, purchase_date, notes, portfolio_id))
-                return cursor.lastrowid
+                holding_id = cursor.lastrowid
+                if holding_id and shares:
+                    cursor.execute('''
+                        INSERT INTO stock_transactions
+                            (holding_id, symbol, transaction_type, shares, price_per_share,
+                             transaction_date, portfolio_id, notes)
+                        VALUES (?, ?, 'buy', ?, ?, ?, ?, ?)
+                    ''', (holding_id, symbol.upper(), shares, purchase_price,
+                          purchase_date, portfolio_id, notes))
+                return holding_id
         except Exception as e:
             self.logger.error(f"Error adding stock holding: {e}")
             return None
+
+    def buy_more_stock(self, holding_id: int, shares: float, price_per_share: float,
+                        date: str, notes: str = None) -> bool:
+        """Add shares to an existing holding, logging a 'buy' transaction and
+        updating the holding's share count and weighted-average cost basis."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT * FROM stock_holdings WHERE id = ?', (holding_id,))
+                row = cursor.fetchone()
+                if not row:
+                    return False
+                holding = dict(row)
+
+                new_shares = holding['shares'] + shares
+                old_cost = holding['shares'] * (holding['purchase_price'] or 0)
+                new_cost = shares * price_per_share
+                new_avg_price = (old_cost + new_cost) / new_shares if new_shares > 0 else price_per_share
+
+                cursor.execute('''
+                    INSERT INTO stock_transactions
+                        (holding_id, symbol, transaction_type, shares, price_per_share,
+                         transaction_date, portfolio_id, notes)
+                    VALUES (?, ?, 'buy', ?, ?, ?, ?, ?)
+                ''', (holding_id, holding['symbol'], shares, price_per_share,
+                      date, holding['portfolio_id'], notes))
+
+                cursor.execute('''
+                    UPDATE stock_holdings SET shares = ?, purchase_price = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                ''', (new_shares, new_avg_price, holding_id))
+                return True
+        except Exception as e:
+            self.logger.error(f"Error buying more stock: {e}")
+            return False
+
+    def get_stock_shares_history(self, symbol: str) -> List[Dict]:
+        """Cumulative share count over time for one symbol, derived from its
+        buy/sell transaction ledger (sums across all holdings/lots of that
+        symbol, including ones since fully sold off)."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT transaction_date, transaction_type, shares FROM stock_transactions
+                    WHERE symbol = ? ORDER BY transaction_date, id
+                ''', (symbol.upper(),))
+                rows = cursor.fetchall()
+
+            running = 0.0
+            history = []
+            for date, ttype, shares in rows:
+                running += shares if (ttype or '').lower() == 'buy' else -shares
+                history.append({'date': date, 'shares': max(0, running)})
+            return history
+        except Exception as e:
+            self.logger.error(f"Error getting stock shares history: {e}")
+            return []
 
     def update_stock_holding(self, holding_id: int, symbol: str = None, shares: float = None,
                              purchase_price: float = None, purchase_date: str = None,
@@ -222,13 +292,15 @@ class StockHoldingsMixin:
                     return False
 
                 proceeds = shares_to_sell * price_per_share
+                cost_basis_per_share = holding['purchase_price'] or 0
+                realized_gain = (price_per_share - cost_basis_per_share) * shares_to_sell
 
                 cursor.execute('''
                     INSERT INTO stock_transactions
                         (holding_id, symbol, transaction_type, shares, price_per_share,
-                         transaction_date, portfolio_id)
-                    VALUES (?, ?, 'sell', ?, ?, ?, ?)
-                ''', (holding_id, symbol, shares_to_sell, price_per_share, sell_date, portfolio_id))
+                         transaction_date, portfolio_id, realized_gain)
+                    VALUES (?, ?, 'sell', ?, ?, ?, ?, ?)
+                ''', (holding_id, symbol, shares_to_sell, price_per_share, sell_date, portfolio_id, realized_gain))
 
                 remaining = current_shares - shares_to_sell
                 if remaining < 1e-9:
@@ -250,6 +322,37 @@ class StockHoldingsMixin:
         except Exception as e:
             self.logger.error(f"Error selling stock holding: {e}")
             return False
+
+    def get_stock_realized_gains(self) -> List[Dict]:
+        """Every logged stock sale with its realized gain/loss, most recent first."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT id, symbol, shares, price_per_share, transaction_date, realized_gain
+                    FROM stock_transactions
+                    WHERE LOWER(transaction_type) = 'sell' AND realized_gain IS NOT NULL
+                    ORDER BY transaction_date DESC, id DESC
+                ''')
+                return [dict(r) for r in cursor.fetchall()]
+        except Exception as e:
+            self.logger.error(f"Error getting stock realized gains: {e}")
+            return []
+
+    def get_total_stock_realized_gains(self) -> float:
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT COALESCE(SUM(realized_gain), 0) FROM stock_transactions
+                    WHERE LOWER(transaction_type) = 'sell'
+                ''')
+                return cursor.fetchone()[0] or 0.0
+        except Exception as e:
+            self.logger.error(f"Error getting total stock realized gains: {e}")
+            return 0.0
 
     def get_portfolio_cash(self, portfolio_id: int) -> float:
         """Get the cash balance of a portfolio"""

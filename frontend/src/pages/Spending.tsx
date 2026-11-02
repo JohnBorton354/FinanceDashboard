@@ -106,11 +106,22 @@ export default function Spending() {
   const dateRange = getDateRange();
 
   const { data: transactions } = useQuery({
-    queryKey: ['transactions-spending', dateRange],
+    // Must start with 'transactions' so it's invalidated after
+    // adding/editing/importing transactions elsewhere in the app.
+    queryKey: ['transactions', 'spending', dateRange],
     queryFn: () => api.transactions.list({
       startDate: dateRange.startDate,
       endDate: dateRange.endDate,
       type: 'Expense',
+    }),
+  });
+
+  const { data: incomeTransactions } = useQuery({
+    queryKey: ['transactions', 'spending-income', dateRange],
+    queryFn: () => api.transactions.list({
+      startDate: dateRange.startDate,
+      endDate: dateRange.endDate,
+      type: 'Income',
     }),
   });
 
@@ -120,7 +131,8 @@ export default function Spending() {
     const categoryTotals: Record<string, number> = {};
     transactions.forEach((tx: Transaction) => {
       if (tx.type === 'Expense') {
-        categoryTotals[tx.category] = (categoryTotals[tx.category] || 0) + tx.amount;
+        const category = tx.category || 'Uncategorized';
+        categoryTotals[category] = (categoryTotals[category] || 0) + tx.amount;
       }
     });
     return Object.entries(categoryTotals)
@@ -128,12 +140,53 @@ export default function Spending() {
       .sort((a, b) => b.amount - a.amount);
   }, [transactions]);
 
+  const totalIncome = useMemo(
+    () => (incomeTransactions ?? []).reduce((sum, tx) => sum + tx.amount, 0),
+    [incomeTransactions]
+  );
+
+  // Income -> top expense categories -> net savings, as a waterfall: each
+  // bar's "base" is invisible (just positions it at the right height) and
+  // its "value" is the visible chunk, stacked together.
+  const waterfallData = useMemo(() => {
+    if (!transactions) return [];
+    const TOP_N = 5;
+    const topCats = spendingByCategory.slice(0, TOP_N);
+    const otherTotal = spendingByCategory.slice(TOP_N).reduce((sum, c) => sum + c.amount, 0);
+
+    const steps: { label: string; delta: number; color: string }[] = [
+      { label: 'Income', delta: totalIncome, color: '#6bcf7f' },
+      ...topCats.map((c) => ({ label: c.category, delta: -c.amount, color: '#ff6b6b' })),
+    ];
+    if (otherTotal > 0) steps.push({ label: 'Other', delta: -otherTotal, color: '#e67e22' });
+
+    let cumulative = 0;
+    const bars = steps.map((step) => {
+      const start = cumulative;
+      cumulative += step.delta;
+      return {
+        label: step.label,
+        base: Math.min(start, cumulative),
+        value: Math.abs(step.delta),
+        color: step.color,
+      };
+    });
+
+    bars.push({
+      label: 'Net Savings',
+      base: Math.min(0, cumulative),
+      value: Math.abs(cumulative),
+      color: cumulative >= 0 ? '#4a90e2' : '#ff6b6b',
+    });
+    return bars;
+  }, [transactions, spendingByCategory, totalIncome]);
+
   // Calculate spending by subcategory for selected category
   const spendingBySubcategory = useMemo(() => {
     if (!transactions || !selectedCategory) return [];
     const subcategoryTotals: Record<string, number> = {};
     transactions.forEach((tx: Transaction) => {
-      if (tx.type === 'Expense' && tx.category === selectedCategory) {
+      if (tx.type === 'Expense' && (tx.category || 'Uncategorized') === selectedCategory) {
         const subcat = tx.subcategory || 'Other';
         subcategoryTotals[subcat] = (subcategoryTotals[subcat] || 0) + tx.amount;
       }
@@ -151,11 +204,12 @@ export default function Spending() {
     transactions.forEach((tx: Transaction) => {
       if (tx.type === 'Expense') {
         const month = tx.date.substring(0, 7); // YYYY-MM
+        const category = tx.category || 'Uncategorized';
         if (!monthlyTotals[month]) {
           monthlyTotals[month] = { total: 0 };
         }
         monthlyTotals[month].total += tx.amount;
-        monthlyTotals[month][tx.category] = (monthlyTotals[month][tx.category] || 0) + tx.amount;
+        monthlyTotals[month][category] = (monthlyTotals[month][category] || 0) + tx.amount;
       }
     });
 
@@ -170,7 +224,7 @@ export default function Spending() {
     const monthlyTotals: Record<string, { total: number; [subcategory: string]: number }> = {};
 
     transactions.forEach((tx: Transaction) => {
-      if (tx.type === 'Expense' && tx.category === selectedCategory) {
+      if (tx.type === 'Expense' && (tx.category || 'Uncategorized') === selectedCategory) {
         const month = tx.date.substring(0, 7);
         const subcat = tx.subcategory || 'Other';
         if (!monthlyTotals[month]) {
@@ -247,6 +301,44 @@ export default function Spending() {
           <div className="text-gray-400 text-sm">Categories</div>
           <div className="text-2xl font-bold">{spendingByCategory.length}</div>
         </div>
+      </div>
+
+      {/* Cash Flow Waterfall */}
+      <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+        <h2 className="text-lg font-semibold mb-1">Cash Flow</h2>
+        <p className="text-xs text-gray-400 mb-4">
+          Income flowing through your top expense categories down to what's left over, for the selected period.
+        </p>
+        {waterfallData.length === 0 || totalIncome === 0 ? (
+          <div className="text-center text-gray-400 py-8">No income data for this period</div>
+        ) : (
+          <ResponsiveContainer width="100%" height={300}>
+            <BarChart data={waterfallData}>
+              <XAxis dataKey="label" stroke="#888" tick={{ fill: '#888', fontSize: 11 }} interval={0} angle={-20} textAnchor="end" height={60} />
+              <YAxis stroke="#888" tick={{ fill: '#888', fontSize: 12 }} tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} />
+              <Tooltip
+                content={({ active, payload }) => {
+                  if (!active || !payload || !payload.length) return null;
+                  const entry = payload.find((p) => p.dataKey === 'value');
+                  if (!entry) return null;
+                  const data = entry.payload as { label: string; value: number };
+                  return (
+                    <div className="bg-gray-700 border border-gray-600 rounded p-2 text-sm shadow-lg">
+                      <div className="font-semibold text-white">{data.label}</div>
+                      <div className="text-gray-200">{formatMoney(data.value)}</div>
+                    </div>
+                  );
+                }}
+              />
+              <Bar dataKey="base" stackId="wf" fill="transparent" isAnimationActive={false} />
+              <Bar dataKey="value" stackId="wf" radius={[4, 4, 0, 0]}>
+                {waterfallData.map((entry, index) => (
+                  <Cell key={index} fill={entry.color} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        )}
       </div>
 
       {/* Charts Row */}

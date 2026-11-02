@@ -185,11 +185,13 @@ TABLES["transactions"] = Table(
         Column("transaction_type_id", ColumnType.INTEGER, nullable=False),
         notes_column(),
         Column("subscription_id", ColumnType.INTEGER),
+        Column("import_source_id", ColumnType.INTEGER),
         created_at_column(),
     ],
     foreign_keys=[
         ForeignKey("transaction_type_id", "transaction_types", on_delete="RESTRICT"),
         ForeignKey("subscription_id", "subscriptions"),
+        ForeignKey("import_source_id", "import_sources", on_delete="SET NULL"),
     ]
 )
 
@@ -306,6 +308,9 @@ TABLES["stock_transactions"] = Table(
         Column("price_per_share", ColumnType.REAL, default=0),
         Column("transaction_date", ColumnType.DATE),
         Column("portfolio_id", ColumnType.INTEGER),
+        # Only set on 'sell' rows: (price_per_share - cost basis at the time
+        # of sale) * shares sold. NULL on 'buy' rows.
+        Column("realized_gain", ColumnType.REAL),
         notes_column(),
         created_at_column(),
     ],
@@ -330,6 +335,77 @@ TABLES["crypto_holdings"] = Table(
     ],
     foreign_keys=[
         ForeignKey("portfolio_id", "portfolios"),
+    ]
+)
+
+TABLES["crypto_transactions"] = Table(
+    name="crypto_transactions",
+    columns=[
+        id_column(),
+        Column("crypto_holding_id", ColumnType.INTEGER),
+        Column("coin_id", ColumnType.TEXT, nullable=False),
+        Column("symbol", ColumnType.TEXT, nullable=False),
+        Column("transaction_type", ColumnType.TEXT, nullable=False, check="transaction_type IN ('buy', 'sell')"),
+        Column("amount", ColumnType.REAL, nullable=False),
+        Column("price_per_unit", ColumnType.REAL, default=0),
+        Column("transaction_date", ColumnType.DATE),
+        Column("portfolio_id", ColumnType.INTEGER),
+        # Only set on 'sell' rows: (price_per_unit - cost basis at the time
+        # of sale) * amount sold. NULL on 'buy' rows.
+        Column("realized_gain", ColumnType.REAL),
+        notes_column(),
+        created_at_column(),
+    ],
+    foreign_keys=[
+        ForeignKey("crypto_holding_id", "crypto_holdings", on_delete="CASCADE"),
+        ForeignKey("portfolio_id", "portfolios"),
+    ]
+)
+
+# -----------------------------------------------------------------------------
+# NET WORTH HISTORY TABLES (per-account/asset event ledgers - savings, loans,
+# and possessions have no other transactional record of balance/value changes
+# over time, unlike investments which have stock_transactions/crypto_transactions)
+# -----------------------------------------------------------------------------
+
+# Unified ledger for the two dollar-denominated "account with a balance"
+# domains (savings, loans) - surfaced in its own "Account Activity" tab,
+# formatted like the Transactions table (date/account/amount), rather than
+# folded into the general income/expense transactions table. account_id is a
+# polymorphic reference (resolved against savings_accounts or loans depending
+# on account_type) so it intentionally has no DB-level foreign key - same
+# pattern already used by the legacy NetWorthMixin's asset_type/asset_id.
+TABLES["account_transactions"] = Table(
+    name="account_transactions",
+    columns=[
+        id_column(),
+        Column("account_type", ColumnType.TEXT, nullable=False,
+               check="account_type IN ('savings', 'loan')"),
+        Column("account_id", ColumnType.INTEGER, nullable=False),
+        Column("date", ColumnType.DATE, nullable=False),
+        Column("event_type", ColumnType.TEXT, nullable=False,
+               check="event_type IN ('contribution', 'withdrawal', 'interest', 'payment', 'adjustment')"),
+        # Positive magnitude for every event_type except 'adjustment' (a signed
+        # correction) - which direction it moves the account's tracked balance
+        # is derived from (account_type, event_type), not stored redundantly.
+        Column("amount", ColumnType.REAL, nullable=False),
+        notes_column(),
+        created_at_column(),
+    ]
+)
+
+TABLES["asset_value_events"] = Table(
+    name="asset_value_events",
+    columns=[
+        id_column(),
+        Column("possession_id", ColumnType.INTEGER, nullable=False),
+        Column("date", ColumnType.DATE, nullable=False),
+        Column("value", ColumnType.REAL, nullable=False),  # absolute snapshot, not a delta
+        notes_column(),
+        created_at_column(),
+    ],
+    foreign_keys=[
+        ForeignKey("possession_id", "possessions", on_delete="CASCADE"),
     ]
 )
 
@@ -454,7 +530,20 @@ TABLES["tax_jobs"] = Table(
         Column("salary", ColumnType.REAL, default=0),
         Column("bonus", ColumnType.REAL, default=0),
         Column("other_income", ColumnType.REAL, default=0),
+        # Deprecated dollar-amount fields, superseded by the percent-of-salary
+        # columns below (retirement_pct_traditional/roth, employer_match_pct) -
+        # left in place, unused, purely as the source for a one-time migration
+        # (TaxMixin.migrate_job_contributions_to_percent) of whatever was
+        # previously entered. Same pattern as the deprecated tax_data table.
         Column("retirement_contrib", ColumnType.REAL, default=0),
+        Column("retirement_type", ColumnType.TEXT, default="traditional"),
+        Column("employer_match", ColumnType.REAL, default=0),
+        # My 401(k)/403(b) contribution, as a percent of this job's salary -
+        # traditional (pretax, reduces AGI) and roth (taxed as ordinary income
+        # now, no AGI reduction) can both be nonzero at once (split contribution).
+        # Dollar amounts are computed in tax_calculator.py as salary * pct/100.
+        Column("retirement_pct_traditional", ColumnType.REAL, default=0),
+        Column("retirement_pct_roth", ColumnType.REAL, default=0),
         Column("hsa_contrib", ColumnType.REAL, default=0),
         Column("ira_contrib", ColumnType.REAL, default=0),
         Column("other_pretax", ColumnType.REAL, default=0),
@@ -463,6 +552,19 @@ TABLES["tax_jobs"] = Table(
         Column("charitable", ColumnType.REAL, default=0),
         Column("medical", ColumnType.REAL, default=0),
         Column("other_itemized", ColumnType.REAL, default=0),
+        # Actual tax withheld per this job's paystubs/W2 - optional, entered
+        # by the user, compared against the app's own federal/state estimate
+        # rather than derived from it.
+        Column("federal_withholding", ColumnType.REAL, default=0),
+        Column("state_withholding", ColumnType.REAL, default=0),
+        # Employer 401(k)/403(b) match, as a percent of this job's salary -
+        # never part of the employee's gross pay, so tax_calculator.py must
+        # never fold this into pretax_deductions/AGI. Tracked only to show a
+        # combined "money added to retirement" stat.
+        Column("employer_match_pct", ColumnType.REAL, default=0),
+        # Employer HSA contribution - same reasoning as employer_match: never
+        # part of gross pay, tracked only for the combined HSA stat.
+        Column("hsa_employer_contrib", ColumnType.REAL, default=0),
         created_at_column(),
         updated_at_column(),
     ],
@@ -523,6 +625,19 @@ TABLES["subscriptions"] = Table(
         notes_column(),
         created_at_column(),
         updated_at_column(),
+    ]
+)
+
+# Descriptions the user has dismissed from the "Recurring Charges Found"
+# suggestion list (src/repositories/subscriptions.py:detect_recurring_untracked_charges)
+# so they stop reappearing on every visit once rejected (e.g. a coincidental
+# monthly-ish pattern that isn't actually a subscription).
+TABLES["dismissed_subscription_suggestions"] = Table(
+    name="dismissed_subscription_suggestions",
+    columns=[
+        id_column(),
+        Column("description", ColumnType.TEXT, nullable=False, unique=True),
+        created_at_column(),
     ]
 )
 
@@ -734,6 +849,12 @@ INDEXES: List[Index] = [
     # Import tracking indexes
     Index("idx_import_history_source_id", "import_history", ["import_source_id"]),
     Index("idx_import_history_file_hash", "import_history", ["file_hash"]),
+    Index("idx_transactions_import_source_id", "transactions", ["import_source_id"]),
+
+    # Net worth history indexes
+    Index("idx_account_transactions_account", "account_transactions", ["account_type", "account_id", "date"]),
+    Index("idx_asset_value_events_possession_date", "asset_value_events", ["possession_id", "date"]),
+    Index("idx_crypto_transactions_holding_date", "crypto_transactions", ["crypto_holding_id", "transaction_date"]),
 ]
 
 # =============================================================================
@@ -756,6 +877,7 @@ TABLE_CREATION_ORDER: List[str] = [
     "tax_years",
     "import_sources",
     "subscriptions",
+    "dismissed_subscription_suggestions",
     "stock_cache",
     "crypto_cache",
     "stock_securities",
@@ -767,12 +889,15 @@ TABLE_CREATION_ORDER: List[str] = [
     "stock_holdings",
     "stock_transactions",
     "crypto_holdings",
+    "crypto_transactions",
     "stock_price_history",
     "stock_market_cap_history",
     "stock_daily_metrics",
     "crypto_price_history",
     "crypto_market_cap_history",
     "crypto_daily_metrics",
+    "account_transactions",
+    "asset_value_events",
 ]
 
 # =============================================================================
@@ -816,6 +941,17 @@ MIGRATIONS: List[Migration] = [
     Migration("tax_jobs", "charitable", ColumnType.REAL, 0),
     Migration("tax_jobs", "medical", ColumnType.REAL, 0),
     Migration("tax_jobs", "other_itemized", ColumnType.REAL, 0),
+    Migration("transactions", "import_source_id", ColumnType.INTEGER),
+    Migration("stock_transactions", "realized_gain", ColumnType.REAL),
+    Migration("crypto_transactions", "realized_gain", ColumnType.REAL),
+    Migration("tax_jobs", "federal_withholding", ColumnType.REAL, 0),
+    Migration("tax_jobs", "state_withholding", ColumnType.REAL, 0),
+    Migration("tax_jobs", "employer_match", ColumnType.REAL, 0),
+    Migration("tax_jobs", "hsa_employer_contrib", ColumnType.REAL, 0),
+    Migration("tax_jobs", "retirement_type", ColumnType.TEXT, "traditional"),
+    Migration("tax_jobs", "retirement_pct_traditional", ColumnType.REAL, 0),
+    Migration("tax_jobs", "retirement_pct_roth", ColumnType.REAL, 0),
+    Migration("tax_jobs", "employer_match_pct", ColumnType.REAL, 0),
 ]
 
 

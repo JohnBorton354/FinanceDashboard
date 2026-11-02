@@ -1,13 +1,59 @@
-import { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2, Edit2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { useQueries, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Plus, Trash2, Edit2, TrendingUp } from 'lucide-react';
+import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { api } from '../api/client';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
 import { Input } from '../components/Input';
 import { Select } from '../components/Select';
 import { ProgressBar } from '../components/ProgressBar';
-import type { SavingsAccount } from '../types';
+import type { HistoryPoint, SavingsAccount } from '../types';
+import { formatDate, parseLocalDate } from '../utils/date';
+
+const MS_PER_DAY = 86400000;
+const DAYS_PER_MONTH = 30.44;
+
+// Projects when an account will hit its goal from its own recent
+// contribution rate (last 6 months of logged activity, or its full history
+// if shorter). Returns null if there's not enough history to trust a rate,
+// or if the account isn't currently trending toward its goal.
+function projectGoalDate(history: HistoryPoint[], goalAmount: number): { monthsRemaining: number; projectedDate: Date } | null {
+  if (history.length < 2) return null;
+  const latest = history[history.length - 1];
+  if (latest.value >= goalAmount) return null;
+
+  const latestDate = parseLocalDate(latest.date);
+  const windowStart = new Date(latestDate);
+  windowStart.setMonth(windowStart.getMonth() - 6);
+  const windowStartStr = windowStart.toISOString().split('T')[0];
+
+  let reference = history[0];
+  for (const point of history) {
+    if (point.date <= windowStartStr) reference = point;
+    else break;
+  }
+  const referenceDate = parseLocalDate(reference.date);
+  const spanDays = (latestDate.getTime() - referenceDate.getTime()) / MS_PER_DAY;
+  if (spanDays < 14) return null; // too little history to trust a rate
+
+  const ratePerMonth = ((latest.value - reference.value) / spanDays) * DAYS_PER_MONTH;
+  if (ratePerMonth <= 0) return null;
+
+  const monthsRemaining = (goalAmount - latest.value) / ratePerMonth;
+  const projectedDate = new Date(latestDate);
+  projectedDate.setDate(projectedDate.getDate() + Math.round(monthsRemaining * DAYS_PER_MONTH));
+  return { monthsRemaining, projectedDate };
+}
+
+function formatMonthsAway(months: number): string {
+  const totalMonths = Math.max(1, Math.round(months));
+  const years = Math.floor(totalMonths / 12);
+  const remainder = totalMonths % 12;
+  if (years === 0) return `${remainder}mo`;
+  if (remainder === 0) return `${years}y`;
+  return `${years}y ${remainder}mo`;
+}
 
 const ACCOUNT_TYPES = [
   { value: 'Savings', label: 'Savings' },
@@ -26,11 +72,40 @@ export default function Savings() {
   const queryClient = useQueryClient();
   const [showAddModal, setShowAddModal] = useState(false);
   const [editAccount, setEditAccount] = useState<SavingsAccount | null>(null);
+  const [historyAccount, setHistoryAccount] = useState<SavingsAccount | null>(null);
+
+  const { data: historyData = [] } = useQuery({
+    queryKey: ['savings-account-history', historyAccount?.id],
+    queryFn: () => api.savingsAccounts.history(historyAccount!.id),
+    enabled: !!historyAccount,
+  });
 
   const { data: accounts, isLoading } = useQuery({
     queryKey: ['savings-accounts'],
     queryFn: () => api.savingsAccounts.list(),
   });
+
+  const accountsWithGoals = useMemo(
+    () => (accounts ?? []).filter((a) => a.goal_amount && a.goal_amount > 0),
+    [accounts]
+  );
+
+  const goalHistoryResults = useQueries({
+    queries: accountsWithGoals.map((a) => ({
+      queryKey: ['savings-account-history', a.id],
+      queryFn: () => api.savingsAccounts.history(a.id),
+    })),
+  });
+
+  const goalProjections = useMemo(() => {
+    const map: Record<number, ReturnType<typeof projectGoalDate>> = {};
+    accountsWithGoals.forEach((a, i) => {
+      const history = goalHistoryResults[i]?.data;
+      if (history) map[a.id] = projectGoalDate(history, a.goal_amount!);
+    });
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountsWithGoals, goalHistoryResults]);
 
   const createMutation = useMutation({
     mutationFn: (data: Omit<SavingsAccount, 'id'>) => api.savingsAccounts.create(data),
@@ -131,6 +206,13 @@ export default function Savings() {
                   ) : null}
                   <button
                     className="p-1 hover:bg-gray-600 rounded"
+                    onClick={() => setHistoryAccount(account)}
+                    title="History"
+                  >
+                    <TrendingUp size={16} />
+                  </button>
+                  <button
+                    className="p-1 hover:bg-gray-600 rounded"
                     onClick={() => setEditAccount(account)}
                   >
                     <Edit2 size={16} />
@@ -167,6 +249,18 @@ export default function Savings() {
                   <div className="text-sm text-gray-400 mt-1">
                     Goal: {formatMoney(account.goal_amount)}
                   </div>
+                  {account.balance < account.goal_amount && (
+                    goalProjections[account.id] ? (
+                      <div className="text-sm text-primary mt-1">
+                        On track to reach goal in ~{formatMonthsAway(goalProjections[account.id]!.monthsRemaining)}
+                        {' '}({goalProjections[account.id]!.projectedDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })})
+                      </div>
+                    ) : (
+                      <div className="text-sm text-gray-500 mt-1">
+                        Not enough recent activity to project a goal date
+                      </div>
+                    )
+                  )}
                 </div>
               )}
             </div>
@@ -259,6 +353,38 @@ export default function Savings() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* History Modal */}
+      <Modal
+        isOpen={!!historyAccount}
+        onClose={() => setHistoryAccount(null)}
+        title={`${historyAccount?.name ?? ''} History`}
+        size="lg"
+      >
+        {historyData.length > 0 ? (
+          <ResponsiveContainer width="100%" height={280}>
+            <LineChart data={historyData}>
+              <XAxis
+                dataKey="date"
+                stroke="#888"
+                tick={{ fill: '#888', fontSize: 12 }}
+                tickFormatter={(val) => parseLocalDate(val).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}
+              />
+              <YAxis stroke="#888" tick={{ fill: '#888', fontSize: 12 }} tickFormatter={(val) => `$${(val / 1000).toFixed(1)}k`} />
+              <Tooltip
+                contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
+                formatter={(value: number) => [formatMoney(value), 'Balance']}
+                labelFormatter={(label) => formatDate(label)}
+              />
+              <Line type="stepAfter" dataKey="value" stroke="#4a90e2" strokeWidth={2} dot={{ r: 3 }} />
+            </LineChart>
+          </ResponsiveContainer>
+        ) : (
+          <p className="text-gray-400 text-sm">
+            No activity logged for this account yet. Use "Log Activity" on the Account Activity tab to add contributions, withdrawals, or interest.
+          </p>
+        )}
       </Modal>
     </div>
   );

@@ -59,7 +59,7 @@ class TransactionsMixin:
 
     def add_transaction(self, date: str, amount: float, description: str,
                        type: str, category: str, subcategory: str = None,
-                       notes: str = None) -> bool:
+                       notes: str = None, import_source_id: int = None) -> bool:
         self.logger.debug("Entered")
         """Add a new transaction"""
         try:
@@ -88,9 +88,9 @@ class TransactionsMixin:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
                 cursor.execute('''
-                    INSERT INTO transactions (date, amount, transaction_type_id, notes)
-                    VALUES (?, ?, ?, ?)
-                ''', (date, amount, transaction_type_id, notes))
+                    INSERT INTO transactions (date, amount, transaction_type_id, notes, import_source_id)
+                    VALUES (?, ?, ?, ?, ?)
+                ''', (date, amount, transaction_type_id, notes, import_source_id))
                 new_id = cursor.lastrowid
 
             return new_id  # Returns ID on success (truthy), compatible with bool checks
@@ -98,6 +98,33 @@ class TransactionsMixin:
         except Exception as e:
             self.logger.error(f"Error adding transaction: {e}")
             return False
+
+    def associate_transaction_with_source(self, date: str, amount: float,
+                                          description: str, import_source_id: int) -> int:
+        """Tag an already-existing transaction (matched by date+amount+description,
+        the same match used for duplicate detection on import) with an import
+        source, without re-inserting it. Used when a re-imported file's rows are
+        recognized as duplicates - the existing transaction should still end up
+        associated with the credit card/source it was just confirmed to belong to.
+        Returns the number of transactions updated (normally 0 or 1).
+        """
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    UPDATE transactions
+                    SET import_source_id = ?
+                    WHERE id IN (
+                        SELECT t.id FROM transactions t
+                        JOIN transaction_types tt ON t.transaction_type_id = tt.id
+                        WHERE t.date = ? AND t.amount = ? AND tt.description = ?
+                    )
+                ''', (import_source_id, date, amount, description))
+                return cursor.rowcount
+        except Exception as e:
+            self.logger.error(f"Error associating transaction with source: {e}")
+            return 0
 
     def delete_transaction(self, transaction_id: int) -> bool:
         self.logger.debug("Entered")
@@ -143,26 +170,28 @@ class TransactionsMixin:
     def update_transaction(self, transaction_id: int, date: str = None,
                           amount: float = None, description: str = None,
                           type: str = None, category: str = None,
-                          subcategory: str = None, notes: str = None) -> bool:
+                          subcategory: str = None, notes: str = None,
+                          import_source_id: int = None,
+                          _import_source_id_set: bool = False) -> bool:
         self.logger.debug("Entered")
-        """Update an existing transaction"""
+        """Update an existing transaction. import_source_id is only touched when
+        _import_source_id_set is True, so callers can omit it to leave the
+        transaction's source unchanged (vs. explicitly clearing it to None)."""
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
 
-                query = '''
+                # Get current transaction
+                cursor.execute('''
                     SELECT t.*, tt.description, tt.type, tt.category, tt.subcategory
                     FROM transactions t
                     JOIN transaction_types tt ON t.transaction_type_id = tt.id
-                    WHERE t.id = {}
-                '''.format(transaction_id)
-                # Get current transaction
-                cursor.execute(query)
+                    WHERE t.id = ?
+                ''', (transaction_id,))
 
                 current = cursor.fetchone()
                 if not current:
                     self.logger.error(f"Transaction {transaction_id} not found")
-                    self.logger.error("Using query: \n{}".format(query))
                     return False
 
                 # Use current values if not provided
@@ -172,7 +201,7 @@ class TransactionsMixin:
                 new_type = type or current['type']
                 new_category = category or current['category']
                 new_subcategory = subcategory if subcategory is not None else current['subcategory']
-                new_notes = notes if notes is not None else current['notes']
+                new_import_source_id = import_source_id if _import_source_id_set else current['import_source_id']
 
                 # Validate
                 if new_type not in VALID_TRANSACTION_TYPES:
@@ -189,11 +218,11 @@ class TransactionsMixin:
                 )
 
                 # Update transaction
-                query = '''
+                cursor.execute('''
                     UPDATE transactions
-                    SET date = '{}', amount = '{}', transaction_type_id = '{}' WHERE id = '{}'
-                '''.format(new_date, new_amount, transaction_type_id, transaction_id)
-                cursor.execute(query)
+                    SET date = ?, amount = ?, transaction_type_id = ?, import_source_id = ?
+                    WHERE id = ?
+                ''', (new_date, new_amount, transaction_type_id, new_import_source_id, transaction_id))
 
                 return cursor.rowcount > 0
 
@@ -218,14 +247,13 @@ class TransactionsMixin:
                 cursor = conn.cursor()
 
                 # Update all transactions with this description
-                query = '''
+                cursor.execute('''
                     UPDATE transactions
-                    SET transaction_type_id = '{}'
+                    SET transaction_type_id = ?
                     WHERE transaction_type_id IN (
-                        SELECT id FROM transaction_types WHERE description = '{}'
+                        SELECT id FROM transaction_types WHERE description = ?
                     )
-                '''.format(new_type_id, description)
-                cursor.execute(query)
+                ''', (new_type_id, description))
                 updated_count = cursor.rowcount
 
             return updated_count
@@ -288,10 +316,10 @@ class TransactionsMixin:
                         t.notes
                     FROM transactions t
                     JOIN transaction_types tt ON t.transaction_type_id = tt.id
-                    WHERE t.date = '{}' AND t.amount = '{}' AND tt.description = "{}"
-                '''.format(date, amount, details)
+                    WHERE t.date = ? AND t.amount = ? AND tt.description = ?
+                '''
 
-                df = pd.read_sql_query(query, conn, parse_dates=['date'])
+                df = pd.read_sql_query(query, conn, params=(date, amount, details), parse_dates=['date'])
                 return df
 
         except Exception as e:
@@ -312,9 +340,12 @@ class TransactionsMixin:
                         tt.type,
                         tt.category,
                         tt.subcategory,
-                        t.notes
+                        t.notes,
+                        t.import_source_id,
+                        s.name as source
                     FROM transactions t
                     JOIN transaction_types tt ON t.transaction_type_id = tt.id
+                    LEFT JOIN import_sources s ON s.id = t.import_source_id
                 '''
 
                 # Add date filtering

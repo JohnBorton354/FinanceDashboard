@@ -142,8 +142,8 @@ export default function Forecast() {
   const forecastItems = useMemo((): ForecastItem[] => {
     const items: ForecastItem[] = [];
 
-    // Add loans
-    loans.forEach((loan: Loan) => {
+    // Add loans (skip ones already paid off - nothing left to forecast)
+    loans.filter((loan: Loan) => loan.remaining_balance > 0).forEach((loan: Loan) => {
       const key = `loan-${loan.id}`;
       items.push({
         id: loan.id,

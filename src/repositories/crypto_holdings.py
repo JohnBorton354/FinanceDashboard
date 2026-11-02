@@ -1,11 +1,11 @@
 """
 Crypto Holdings Repository
-CRUD for crypto_holdings (portfolio tracking).
+CRUD for crypto_holdings and crypto_transactions (buy/sell portfolio tracking).
 Not to be confused with the crypto price cache (see crypto_price_cache.py).
 """
 
 import pandas as pd
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 
 class CryptoHoldingsMixin:
@@ -13,7 +13,8 @@ class CryptoHoldingsMixin:
     def add_crypto_holding(self, coin_id: str, symbol: str, amount: float,
                            purchase_price: float = 0, purchase_date: str = None,
                            notes: str = None, portfolio_id: int = None) -> Optional[int]:
-        """Add a new cryptocurrency holding"""
+        """Add a new cryptocurrency holding, logging its initial lot as a
+        'buy' transaction so it has history from day one."""
         self.logger.debug("Entered")
         try:
             with self.get_connection() as conn:
@@ -22,10 +23,189 @@ class CryptoHoldingsMixin:
                     INSERT INTO crypto_holdings (coin_id, symbol, amount, purchase_price, purchase_date, notes, portfolio_id)
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                 ''', (coin_id.lower(), symbol.upper(), amount, purchase_price, purchase_date, notes, portfolio_id))
-                return cursor.lastrowid
+                holding_id = cursor.lastrowid
+                if holding_id and amount:
+                    cursor.execute('''
+                        INSERT INTO crypto_transactions
+                            (crypto_holding_id, coin_id, symbol, transaction_type, amount,
+                             price_per_unit, transaction_date, portfolio_id, notes)
+                        VALUES (?, ?, ?, 'buy', ?, ?, ?, ?, ?)
+                    ''', (holding_id, coin_id.lower(), symbol.upper(), amount, purchase_price,
+                          purchase_date, portfolio_id, notes))
+                return holding_id
         except Exception as e:
             self.logger.error(f"Error adding crypto holding: {e}")
             return None
+
+    def buy_more_crypto(self, holding_id: int, amount: float, price_per_unit: float,
+                         date: str, notes: str = None) -> bool:
+        """Add to an existing crypto holding, logging a 'buy' transaction and
+        updating the holding's amount and weighted-average cost basis."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT * FROM crypto_holdings WHERE id = ?', (holding_id,))
+                row = cursor.fetchone()
+                if not row:
+                    return False
+                holding = dict(row)
+
+                new_amount = holding['amount'] + amount
+                old_cost = holding['amount'] * (holding['purchase_price'] or 0)
+                new_cost = amount * price_per_unit
+                new_avg_price = (old_cost + new_cost) / new_amount if new_amount > 0 else price_per_unit
+
+                cursor.execute('''
+                    INSERT INTO crypto_transactions
+                        (crypto_holding_id, coin_id, symbol, transaction_type, amount,
+                         price_per_unit, transaction_date, portfolio_id, notes)
+                    VALUES (?, ?, ?, 'buy', ?, ?, ?, ?, ?)
+                ''', (holding_id, holding['coin_id'], holding['symbol'], amount, price_per_unit,
+                      date, holding['portfolio_id'], notes))
+
+                cursor.execute('''
+                    UPDATE crypto_holdings SET amount = ?, purchase_price = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                ''', (new_amount, new_avg_price, holding_id))
+                return True
+        except Exception as e:
+            self.logger.error(f"Error buying more crypto: {e}")
+            return False
+
+    def sell_crypto_holding(self, holding_id: int, amount_to_sell: float,
+                             price_per_unit: float, sell_date: str) -> bool:
+        """Sell from a crypto holding and add proceeds to portfolio cash -
+        mirrors StockHoldingsMixin.sell_stock_holding."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT * FROM crypto_holdings WHERE id = ?', (holding_id,))
+                row = cursor.fetchone()
+                if not row:
+                    return False
+                holding = dict(row)
+                current_amount = holding['amount']
+                portfolio_id = holding['portfolio_id']
+
+                if amount_to_sell > current_amount + 1e-9:
+                    return False
+
+                proceeds = amount_to_sell * price_per_unit
+                cost_basis_per_unit = holding['purchase_price'] or 0
+                realized_gain = (price_per_unit - cost_basis_per_unit) * amount_to_sell
+
+                cursor.execute('''
+                    INSERT INTO crypto_transactions
+                        (crypto_holding_id, coin_id, symbol, transaction_type, amount,
+                         price_per_unit, transaction_date, portfolio_id, realized_gain)
+                    VALUES (?, ?, ?, 'sell', ?, ?, ?, ?, ?)
+                ''', (holding_id, holding['coin_id'], holding['symbol'], amount_to_sell,
+                      price_per_unit, sell_date, portfolio_id, realized_gain))
+
+                remaining = current_amount - amount_to_sell
+                if remaining < 1e-9:
+                    cursor.execute('DELETE FROM crypto_holdings WHERE id = ?', (holding_id,))
+                else:
+                    cursor.execute('''
+                        UPDATE crypto_holdings SET amount = ?, updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                    ''', (remaining, holding_id))
+
+                if portfolio_id:
+                    cursor.execute('''
+                        UPDATE portfolios
+                        SET cash_balance = COALESCE(cash_balance, 0) + ?,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                    ''', (proceeds, portfolio_id))
+                return True
+        except Exception as e:
+            self.logger.error(f"Error selling crypto holding: {e}")
+            return False
+
+    def get_crypto_transactions(self, coin_id: str = None, portfolio_id: int = None,
+                                 transaction_type: str = None) -> pd.DataFrame:
+        """Get crypto transactions, optionally filtered"""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                conditions = []
+                params = []
+                if coin_id:
+                    conditions.append("coin_id = ?")
+                    params.append(coin_id.lower())
+                if portfolio_id is not None:
+                    conditions.append("portfolio_id = ?")
+                    params.append(portfolio_id)
+                if transaction_type:
+                    conditions.append("transaction_type = ?")
+                    params.append(transaction_type)
+                where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+                df = pd.read_sql_query(
+                    f"SELECT * FROM crypto_transactions {where} ORDER BY transaction_date",
+                    conn, params=params
+                )
+                return df
+        except Exception as e:
+            self.logger.error(f"Error getting crypto transactions: {e}")
+            return pd.DataFrame()
+
+    def get_crypto_amount_history(self, coin_id: str) -> List[Dict]:
+        """Cumulative amount held over time for one coin, derived from its
+        buy/sell transaction ledger (sums across all holdings/lots of that
+        coin, including ones since fully sold off)."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT transaction_date, transaction_type, amount FROM crypto_transactions
+                    WHERE coin_id = ? ORDER BY transaction_date, id
+                ''', (coin_id.lower(),))
+                rows = cursor.fetchall()
+
+            running = 0.0
+            history = []
+            for date, ttype, amount in rows:
+                running += amount if ttype == 'buy' else -amount
+                history.append({'date': date, 'amount': max(0, running)})
+            return history
+        except Exception as e:
+            self.logger.error(f"Error getting crypto amount history: {e}")
+            return []
+
+    def get_crypto_realized_gains(self) -> List[Dict]:
+        """Every logged crypto sale with its realized gain/loss, most recent first."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT id, symbol, amount, price_per_unit, transaction_date, realized_gain
+                    FROM crypto_transactions
+                    WHERE transaction_type = 'sell' AND realized_gain IS NOT NULL
+                    ORDER BY transaction_date DESC, id DESC
+                ''')
+                return [dict(r) for r in cursor.fetchall()]
+        except Exception as e:
+            self.logger.error(f"Error getting crypto realized gains: {e}")
+            return []
+
+    def get_total_crypto_realized_gains(self) -> float:
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT COALESCE(SUM(realized_gain), 0) FROM crypto_transactions
+                    WHERE transaction_type = 'sell'
+                ''')
+                return cursor.fetchone()[0] or 0.0
+        except Exception as e:
+            self.logger.error(f"Error getting total crypto realized gains: {e}")
+            return 0.0
 
     def update_crypto_holding(self, holding_id: int, amount: float = None,
                               purchase_price: float = None, purchase_date: str = None,

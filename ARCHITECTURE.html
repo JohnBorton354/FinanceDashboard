@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture — FinanceDashboard</title>
+<style>
+  :root {
+    --bg: #0f1420; --bg-panel: #161d2e; --bg-panel-2: #1c2538; --border: #2a3450;
+    --text: #e6e9f0; --text-dim: #9aa4bc; --text-faint: #6b7592;
+    --accent: #5b8def; --warn: #e0894f; --good: #4caf7d; --code-bg: #1a2133;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f6fa; --bg-panel: #ffffff; --bg-panel-2: #eef0f6; --border: #d7dce8;
+      --text: #1b2236; --text-dim: #4b5468; --text-faint: #7a8296; --code-bg: #eef0f6;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1420; --bg-panel: #161d2e; --bg-panel-2: #1c2538; --border: #2a3450;
+    --text: #e6e9f0; --text-dim: #9aa4bc; --text-faint: #6b7592; --code-bg: #1a2133;
+  }
+  :root[data-theme="light"] {
+    --bg: #f5f6fa; --bg-panel: #ffffff; --bg-panel-2: #eef0f6; --border: #d7dce8;
+    --text: #1b2236; --text-dim: #4b5468; --text-faint: #7a8296; --code-bg: #eef0f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.55; margin: 0; padding: 0 1.25rem 4rem;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; }
+  h1 { font-size: 1.8rem; margin: 2rem 0 0.25rem; }
+  h2 { font-size: 1.3rem; margin: 2.5rem 0 0.75rem; padding-top: 0.5rem; border-top: 1px solid var(--border); }
+  h3 { font-size: 1.05rem; margin: 1.5rem 0 0.5rem; }
+  .subtitle { color: var(--text-dim); margin: 0 0 1.5rem; }
+  code { background: var(--code-bg); border-radius: 4px; padding: 0.1em 0.4em; font-size: 0.9em; }
+  pre { background: var(--code-bg); border-radius: 8px; padding: 0.9rem 1rem; overflow-x: auto; border: 1px solid var(--border); }
+  pre code { background: none; padding: 0; }
+  a { color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; font-size: 0.88rem; margin-bottom: 1rem; }
+  th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--text-faint); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.03em; }
+  tr:hover td { background: var(--bg-panel-2); }
+  .panel { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 10px; padding: 1.1rem 1.3rem; margin-bottom: 1rem; }
+  .flow { background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.2rem; font-family: ui-monospace, Consolas, monospace; font-size: 0.85rem; line-height: 1.8; overflow-x: auto; }
+  ul.issues > li { margin-bottom: 1rem; }
+  .tag { display: inline-block; font-size: 0.7rem; font-weight: 700; padding: 0.1rem 0.5rem; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.03em; margin-right: 0.4rem; }
+  .tag-open { background: color-mix(in srgb, var(--warn) 22%, transparent); color: var(--warn); }
+  .tag-fixed { background: color-mix(in srgb, var(--good) 22%, transparent); color: var(--good); }
+  .toc { display: flex; flex-wrap: wrap; gap: 0.4rem 0.8rem; font-size: 0.85rem; margin-bottom: 1rem; }
+  .toc a { color: var(--text-dim); text-decoration: none; }
+  .toc a:hover { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Finance Dashboard — Architecture Reference</h1>
+<p class="subtitle">
+  Deep technical reference for the <code>react_refactor</code> branch. <code>CLAUDE.md</code> is the
+  quick-orientation version of this (and stays Markdown — it's auto-loaded by the Claude Code harness by that
+  exact filename); this file goes further (full endpoint inventory, full schema, data-flow walkthrough,
+  known-issue detail) and is meant to be read when planning or reviewing non-trivial changes, not on every task.
+  See <a href="ROADMAP.html">ROADMAP.html</a> for planned/in-progress feature work.
+</p>
+<p class="subtitle">Last verified against the codebase: 2026-10-28.</p>
+
+<nav class="toc">
+  <a href="#stack">1. Stack &amp; scale</a>
+  <a href="#flow">2. Request flow</a>
+  <a href="#backend">3. Backend</a>
+  <a href="#frontend">4. Frontend</a>
+  <a href="#integrations">5. External integrations</a>
+  <a href="#issues">6. Known issues</a>
+  <a href="#dev">7. Development</a>
+</nav>
+
+<section id="stack">
+<h2>1. Stack &amp; scale</h2>
+<div class="panel">
+<table>
+<thead><tr><th>Layer</th><th>Tech</th><th>Size</th></tr></thead>
+<tbody>
+<tr><td>Backend API</td><td>FastAPI (<code>api/main.py</code>)</td><td>1803 lines, 100 routes</td></tr>
+<tr><td>Backend data layer</td><td>SQLite via <code>DataManager</code> facade + 20 repository mixins</td><td>~6550 lines across <code>src/repositories/*.py</code></td></tr>
+<tr><td>Backend business logic</td><td><code>src/tax_calculator.py</code>, <code>src/technical_indicators.py</code></td><td>726 + small</td></tr>
+<tr><td>Backend Pydantic models</td><td><code>api/models.py</code></td><td>601 lines</td></tr>
+<tr><td>Frontend</td><td>React 18 + Vite + TypeScript + Tailwind</td><td>15 pages, ~10,700 lines</td></tr>
+<tr><td>Frontend data layer</td><td><code>@tanstack/react-query</code> v5 + hand-written <code>fetch</code> client (<code>frontend/src/api/client.ts</code>)</td><td>629 lines</td></tr>
+<tr><td>Frontend types</td><td><code>frontend/src/types/index.ts</code></td><td>459 lines</td></tr>
+<tr><td>DB</td><td>SQLite, <code>Database/finance_data.db</code> (gitignored)</td><td>32 tables</td></tr>
+<tr><td>Dev orchestration</td><td><code>start-dev.ps1</code> / <code>stop-dev.ps1</code></td><td>uvicorn + vite, PID-tracked</td></tr>
+</tbody>
+</table>
+<p>Backend deps (<code>api/requirements.txt</code>): fastapi, uvicorn, python-multipart, pydantic 2.x, pyotp,
+pandas, numpy.</p>
+<p>Frontend deps (<code>frontend/package.json</code>): react 18, react-router-dom 6, @tanstack/react-query 5,
+recharts 2, date-fns, lucide-react; dev: vite 5, tailwindcss 3, typescript 5.</p>
+<p>Vite dev server proxies <code>/api/*</code> → <code>http://localhost:8000</code> (<code>vite.config.ts</code>),
+so the frontend always calls relative <code>/api/...</code> paths — no CORS config needed in dev (FastAPI still
+has a CORS middleware for direct API access).</p>
+</div>
+</section>
+
+<section id="flow">
+<h2>2. Request flow (how a feature works end to end)</h2>
+<div class="flow">
+Browser (React page, e.g. Taxes.tsx)<br>
+&nbsp;&nbsp;→ @tanstack/react-query useQuery/useMutation<br>
+&nbsp;&nbsp;→ frontend/src/api/client.ts (typed fetch wrapper, e.g. api.tax.getYear(year))<br>
+&nbsp;&nbsp;→ Vite dev proxy rewrites /api/* to http://localhost:8000<br>
+&nbsp;&nbsp;→ api/main.py route handler (Pydantic request validation via api/models.py)<br>
+&nbsp;&nbsp;→ DataManager method call (data_manager.xyz(...))<br>
+&nbsp;&nbsp;→ resolves via Python MRO to the owning repository mixin in src/repositories/<br>
+&nbsp;&nbsp;→ mixin opens its own sqlite3 connection via self.get_connection(), runs SQL<br>
+&nbsp;&nbsp;→ raw dict/Row results flow back up, reshaped into the Pydantic response_model<br>
+&nbsp;&nbsp;→ React Query caches by queryKey, re-renders; mutations invalidate queryKeys
+</div>
+<p style="margin-top:1rem;">There is no ORM — repositories hand-write SQL with <code>?</code> placeholders
+(except the two patterns called out in §6). <code>DataManager.__init__</code> calls <code>init_database()</code>
+on every process start, which is idempotent (<code>CREATE TABLE IF NOT EXISTS</code> + additive
+<code>ALTER TABLE</code> migrations + a handful of one-time data migrations) — see §3.7.</p>
+</section>
+
+<section id="backend">
+<h2>3. Backend</h2>
+
+<h3>3.1 <code>DataManager</code> composition (<code>src/data_manager.py</code>)</h3>
+<p><code>DataManager</code> itself only holds <code>__init__</code>, <code>get_connection()</code>, and
+<code>init_database()</code> + its migration helpers. All domain CRUD comes from 20 mixins composed via multiple
+inheritance:</p>
+<pre><code>class DataManager(
+    ProfileMixin, BudgetsMixin, TaxMixin,
+    PossessionsMixin, LegacyInvestmentsMixin, SavingsMixin, LoansMixin,
+    SubscriptionsMixin, StockHoldingsMixin, CryptoHoldingsMixin, PortfoliosMixin,
+    CategoriesMixin, TransactionsMixin, NetWorthMixin,
+    StockPriceCacheMixin, CryptoPriceCacheMixin, ImportHistoryMixin,
+    AccountTransactionsMixin, NetWorthHistoryMixin,
+):</code></pre>
+<p><code>api/main.py</code> holds one shared <code>DataManager</code> instance for the whole process (not
+per-request) — see §6 for the concurrency implications.</p>
+
+<table>
+<thead><tr><th>Mixin (<code>src/repositories/</code>)</th><th>Lines</th><th>Domain</th></tr></thead>
+<tbody>
+<tr><td><code>transactions.py</code></td><td>733</td><td>Income/expense CRUD, transaction_types, CSV-import matching</td></tr>
+<tr><td><code>categories.py</code></td><td>495</td><td>Category/subcategory taxonomy, custom + hidden categories</td></tr>
+<tr><td><code>stock_price_cache.py</code></td><td>617</td><td>DB-backed stock price/market-cap/metrics history (delegates shared logic to <code>security_cache.py</code>)</td></tr>
+<tr><td><code>subscriptions.py</code></td><td>546</td><td>Recurring bills, due-date generation, spending trend, price-change + recurring-charge detection, dismissed-suggestion tracking</td></tr>
+<tr><td><code>net_worth.py</code></td><td>456</td><td>Current net worth snapshot (assets − liabilities across all domains)</td></tr>
+<tr><td><code>crypto_price_cache.py</code></td><td>378</td><td>DB-backed crypto price/market-cap/metrics history (mirrors <code>stock_price_cache.py</code>)</td></tr>
+<tr><td><code>net_worth_history.py</code></td><td>309</td><td>Time-series net worth, forward-fill merge across heterogeneous event sources</td></tr>
+<tr><td><code>tax.py</code></td><td>288</td><td><code>tax_years</code>/<code>tax_jobs</code> CRUD, legacy <code>tax_data</code> migration, contribution-percent migration</td></tr>
+<tr><td><code>loans.py</code></td><td>268</td><td>Loan CRUD, amortization</td></tr>
+<tr><td><code>stock_holdings.py</code></td><td>368</td><td>Stock positions, buy/sell, realized gains</td></tr>
+<tr><td><code>savings.py</code></td><td>259</td><td>Savings accounts, goals</td></tr>
+<tr><td><code>security_cache.py</code></td><td>313</td><td>Generic engine shared by stock/crypto price caches (not a DataManager mixin — instantiated and held as an attribute by the two mixins above)</td></tr>
+<tr><td><code>crypto_holdings.py</code></td><td>316</td><td>Crypto positions, buy/sell, realized gains</td></tr>
+<tr><td><code>legacy_investments.py</code></td><td>227</td><td>Old pre-portfolio <code>investments</code> table (read path only, superseded by <code>portfolios</code>/<code>stock_holdings</code>)</td></tr>
+<tr><td><code>possessions.py</code></td><td>212</td><td>Physical assets (cars, property), value-event history</td></tr>
+<tr><td><code>portfolios.py</code></td><td>200</td><td>Portfolio grouping for stock/crypto holdings</td></tr>
+<tr><td><code>account_transactions.py</code></td><td>199</td><td>Unified contribution/withdrawal/interest/payment ledger shared by savings accounts + loans</td></tr>
+<tr><td><code>budgets.py</code></td><td>169</td><td>Monthly budget limits by category</td></tr>
+<tr><td><code>import_history.py</code></td><td>135</td><td>Import source labels, file-hash dedup, date-range gap detection</td></tr>
+<tr><td><code>profile.py</code></td><td>53</td><td>Generic key-value user_profile store</td></tr>
+</tbody>
+</table>
+
+<h3>3.2 <code>security_cache.py</code> — the shared stock/crypto engine</h3>
+<p>Worth calling out specifically: price history, market-cap history, entity get-or-create/close/reopen, and bulk
+period-change math are structurally identical between stock and crypto cache tables (only the FK column name and
+entity key column differ). <code>SecurityCache</code> implements that shared logic once;
+<code>StockPriceCacheMixin</code>/<code>CryptoPriceCacheMixin</code> each hold an instance
+(<code>self._cache = SecurityCache(self, entity_table='stock_cache', id_column='stock_id', key_column='symbol',
+...)</code>) and expose thin DataManager-facing delegation methods. Daily-metrics queries and "all securities with
+data" listing stay hand-written per asset type (genuinely different columns/joins), by design — see the docstring
+in that file.</p>
+<p>This is a <strong>different layer</strong> from <code>src/stock_cache.py</code> / <code>src/crypto_cache.py</code>
+(below) — don't confuse the two.</p>
+
+<h3>3.3 Live market-data layer (<code>src/stock_cache.py</code>, <code>src/crypto_cache.py</code>)</h3>
+<p>Imported <strong>directly by <code>api/main.py</code></strong>, not through <code>DataManager</code> — these
+wrap yfinance (stocks) and the CoinGecko API (crypto) for the live <code>/api/stocks/*</code> and
+<code>/api/crypto/*</code> quote/refresh routes. 740 and 795 lines respectively, and still duplicated close to 1:1
+between the two (unlike the DB-cache layer in §3.2, this layer has not been unified). See §6.</p>
+
+<h3>3.4 Business logic modules</h3>
+<p><strong><code>src/tax_calculator.py</code></strong> (726 lines) — pure functions, no DB access. Federal
+brackets/standard deductions/SS wage base/child tax credit by year (2017–2027), all 50 states + DC tax rates (flat
+or bracketed), ~9 cities' local rates. <code>calculate_combined_year_taxes(year_data, jobs)</code> is the core
+entry point: combines multiple jobs' income into one federal/FICA liability, splits state/city tax per job by
+income share, handles traditional-vs-Roth 401(k) split contributions (only traditional reduces AGI; Roth is
+subtracted from take-home but not AGI), employer 401(k)/HSA contributions (excluded from AGI entirely — never part
+of the employee's pay), itemized-deduction caps (SALT $10k, medical 7.5%-of-AGI) applied once across combined
+jobs, and a derived <code>net_worth_increase</code> stat (<code>gross_income − total_tax + employer_match +
+employer_hsa_contrib</code> — "everything retained for the year regardless of which account it sits in"). Also
+exposed statelessly via <code>POST /api/tax/calculate</code> for one-off what-if scenarios (e.g. comparing two job
+offers) that should never be persisted as a real <code>tax_jobs</code> row.</p>
+<p><strong><code>src/technical_indicators.py</code></strong> — SMA/RSI/volume helpers used by the stock/crypto
+cache layers.</p>
+
+<h3>3.5 <code>api/main.py</code> route groups (100 routes total)</h3>
+<table>
+<thead><tr><th>Section</th><th>Routes</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>Transactions</td><td>5</td><td>CRUD; update/get use <code>?</code> params (fixed this session — see §6)</td></tr>
+<tr><td>Savings Accounts</td><td>5</td><td>+ pinned-accounts variant</td></tr>
+<tr><td>Loans</td><td>4</td><td></td></tr>
+<tr><td>Account Activity</td><td>3</td><td>+ per-account/loan history</td></tr>
+<tr><td>Assets (Possessions)</td><td>8</td><td>+ value-events sub-resource + history</td></tr>
+<tr><td>Subscriptions</td><td>9</td><td>CRUD + generate + spending-history + price-changes + recurring-untracked + dismiss</td></tr>
+<tr><td>Portfolios &amp; Stock Holdings</td><td>10</td><td>+ buy/sell/transactions/history</td></tr>
+<tr><td>Crypto Holdings</td><td>7</td><td>+ buy/sell/transactions/history</td></tr>
+<tr><td>(Investments misc)</td><td>1</td><td><code>/api/investments/realized-gains</code></td></tr>
+<tr><td>Crypto (live)</td><td>4</td><td>cached/period-changes/price/history</td></tr>
+<tr><td>Budgets</td><td>2</td><td></td></tr>
+<tr><td>Categories</td><td>2</td><td></td></tr>
+<tr><td>Dashboard Data</td><td>3</td><td>summary, net-worth-history, spending-by-category</td></tr>
+<tr><td>Profile</td><td>2</td><td>generic key-value get/put</td></tr>
+<tr><td>Taxes</td><td>8</td><td>years list/get/put/delete, jobs post/put/delete, + stateless calculate</td></tr>
+<tr><td>Import/Export</td><td>8</td><td>sources, history, gap-detection, CSV import + confirm, CSV export</td></tr>
+<tr><td>Stock Data (Yahoo)</td><td>6</td><td>quote/history/cached/period-changes/batch-quote/refresh</td></tr>
+<tr><td>Crypto refresh</td><td>2</td><td>refresh/batch-price</td></tr>
+<tr><td>Authentication</td><td>10</td><td>register/login/mfa/logout/me/password/phone — <strong>not called from any data route</strong></td></tr>
+</tbody>
+</table>
+
+<h3>3.6 Database schema (<code>src/database_schema.py</code>, 995 lines, 32 tables)</h3>
+<p>Centrally defined via <code>Table</code>/<code>Column</code>/<code>ForeignKey</code>/<code>Index</code>/
+<code>Migration</code> dataclasses; <code>TABLE_CREATION_ORDER</code> lists independent tables first, then
+FK-dependent ones. <code>get_all_create_table_sql()</code> emits <code>CREATE TABLE IF NOT EXISTS</code> for
+every table on every startup (safe/idempotent — this is how a brand-new table added mid-project, like
+<code>dismissed_subscription_suggestions</code>, reaches an existing real DB with no extra migration step).</p>
+<table>
+<thead><tr><th>Domain</th><th>Tables</th></tr></thead>
+<tbody>
+<tr><td>Transactions</td><td><code>transaction_types</code>, <code>transactions</code></td></tr>
+<tr><td>Possessions/assets</td><td><code>possessions</code>, <code>asset_value_events</code></td></tr>
+<tr><td>Legacy investments</td><td><code>investments</code> (superseded, read-path only)</td></tr>
+<tr><td>Savings/loans</td><td><code>savings_accounts</code>, <code>loans</code></td></tr>
+<tr><td>Unified ledger</td><td><code>account_transactions</code> (shared by savings + loans)</td></tr>
+<tr><td>Portfolios/stocks</td><td><code>portfolios</code>, <code>stock_holdings</code>, <code>stock_transactions</code></td></tr>
+<tr><td>Crypto</td><td><code>crypto_holdings</code>, <code>crypto_transactions</code></td></tr>
+<tr><td>Profile</td><td><code>user_profile</code> (generic key-value)</td></tr>
+<tr><td>Categories</td><td><code>custom_categories</code>, <code>hidden_categories</code></td></tr>
+<tr><td>Tax</td><td><code>tax_data</code> (deprecated), <code>tax_years</code>, <code>tax_jobs</code></td></tr>
+<tr><td>Import tracking</td><td><code>import_sources</code>, <code>import_history</code></td></tr>
+<tr><td>Subscriptions</td><td><code>subscriptions</code>, <code>dismissed_subscription_suggestions</code></td></tr>
+<tr><td>Stock market data</td><td><code>stock_cache</code>, <code>stock_price_history</code>, <code>stock_market_cap_history</code>, <code>stock_daily_metrics</code>, <code>stock_securities</code></td></tr>
+<tr><td>Crypto market data</td><td><code>crypto_cache</code>, <code>crypto_price_history</code>, <code>crypto_market_cap_history</code>, <code>crypto_daily_metrics</code></td></tr>
+</tbody>
+</table>
+
+<h3>3.7 Migration pattern</h3>
+<p>Two kinds of schema evolution, both idempotent and safe to run on every startup:</p>
+<ol>
+<li><strong>Additive columns on existing tables</strong> — add the column to the table's
+<code>Table(columns=[...])</code> definition (for fresh installs) <strong>and</strong> a
+<code>Migration("table", "column", ColumnType.X, default)</code> entry in the <code>MIGRATIONS</code> list (for
+the real existing DB, applied via <code>ALTER TABLE ... ADD COLUMN</code> in
+<code>_apply_schema_migrations</code>). Both are required — missing either one desyncs fresh installs from the
+real DB.</li>
+<li><strong>One-time data migrations</strong> — a repository method called unconditionally from
+<code>init_database()</code> that no-ops once its target state already holds (e.g.
+<code>TaxMixin.migrate_legacy_tax_data</code> no-ops once <code>tax_years</code> has any rows;
+<code>TaxMixin.migrate_job_contributions_to_percent</code> no-ops per-row once that row's old dollar columns have
+been zeroed by a prior run). Never use <code>INSERT OR REPLACE</code> on a table with dependent rows via
+<code>ON DELETE CASCADE</code> — see §6, cascade deletes are not actually enforced, but even if they were,
+replace-semantics would delete-then-reinsert with a new <code>id</code> and cascade-wipe dependents. Use explicit
+<code>SELECT</code>-then-<code>UPDATE</code>/<code>INSERT</code> instead (<code>TaxMixin.save_tax_year</code> is
+the reference example).</li>
+</ol>
+
+<h3>3.8 Adding a new domain (the established 5-step pattern)</h3>
+<ol>
+<li>Add table(s) to <code>src/database_schema.py</code> (<code>TABLES</code> dict + <code>TABLE_CREATION_ORDER</code>, <code>INDEXES</code> as needed).</li>
+<li>Add a new <code>XyzMixin</code> class in <code>src/repositories/xyz.py</code>.</li>
+<li>Add it to <code>DataManager</code>'s base classes in <code>src/data_manager.py</code>.</li>
+<li>Add routes in <code>api/main.py</code> + request/response models in <code>api/models.py</code>.</li>
+<li>Add a page/section in <code>frontend/src/pages/</code> calling the new routes through <code>frontend/src/api/client.ts</code>.</li>
+</ol>
+<p>Pure business/domain math that isn't data access (tax brackets, amortization math, etc.) goes in its own
+module rather than a repository mixin, and is called directly from the API route — see <code>tax_calculator.py</code>.
+A stateless, non-persisted calculation (e.g. a what-if comparison) can skip the repository/DB layer entirely and
+go straight from an API route to the pure math module — see <code>POST /api/tax/calculate</code>.</p>
+</section>
+
+<section id="frontend">
+<h2>4. Frontend</h2>
+
+<h3>4.1 Navigation structure (<code>App.tsx</code>)</h3>
+<p>9 sidebar sections, each expanding to 1+ top-tab sub-pages (15 routes total):</p>
+<table>
+<thead><tr><th>Section</th><th>Sub-tabs (routes)</th></tr></thead>
+<tbody>
+<tr><td>Home</td><td>Overview <code>/</code>, Transactions, Account Activity, Spending, Budgets</td></tr>
+<tr><td>Investments</td><td>Portfolio <code>/investments</code></td></tr>
+<tr><td>Savings</td><td>Accounts <code>/savings</code></td></tr>
+<tr><td>Assets</td><td>Property <code>/assets</code></td></tr>
+<tr><td>Loans</td><td>Loans <code>/loans</code></td></tr>
+<tr><td>Forecast</td><td>Projections <code>/forecast</code></td></tr>
+<tr><td>Taxes</td><td>Calculator <code>/taxes</code> (internally has its own 4 tabs: Tax Calculator / Tax History / Contributions Over Time / Compare Jobs)</td></tr>
+<tr><td>Data</td><td>Subscriptions, Import</td></tr>
+<tr><td>Profile</td><td>Settings, Categories</td></tr>
+</tbody>
+</table>
+<p>A section with only one sub-tab hides its top-tab bar (<code>TopTabs</code> returns <code>null</code> when
+<code>section.tabs.length &lt;= 1</code>).</p>
+
+<h3>4.2 Page sizes (notable outliers)</h3>
+<table>
+<thead><tr><th>Page</th><th>Lines</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td><code>Investments.tsx</code></td><td>2572</td><td>By far the largest page — portfolio summary, holdings tables, realized gains, rebalancing suggestions</td></tr>
+<tr><td><code>Taxes.tsx</code></td><td>~1200</td><td>Multi-job tax calculator, withholding comparison, contributions-over-time, compare-jobs</td></tr>
+<tr><td><code>Budgets.tsx</code></td><td>1000</td><td></td></tr>
+<tr><td><code>Forecast.tsx</code></td><td>831</td><td>Net worth/retirement projections computed <strong>client-side</strong> (see §6)</td></tr>
+<tr><td><code>Dashboard.tsx</code></td><td>758</td><td></td></tr>
+<tr><td><code>Loans.tsx</code></td><td>~830</td><td>Amortization computed <strong>client-side</strong>, duplicating backend logic (see §6); also the extra-payment what-if and strategy-comparison tools</td></tr>
+</tbody>
+</table>
+
+<h3>4.3 Data fetching pattern</h3>
+<p>Every page uses <code>@tanstack/react-query</code> (<code>useQuery</code>/<code>useMutation</code>/
+<code>useQueries</code>) against <code>frontend/src/api/client.ts</code> — a hand-written, fully typed
+<code>fetch</code> wrapper (<code>api.transactions.*</code>, <code>api.tax.*</code>, <code>api.subscriptions.*</code>,
+etc.), no Redux/Zustand/Context store. Mutations call <code>queryClient.invalidateQueries({queryKey: [...]})</code>
+on success rather than manually patching cached state. No <code>Authorization</code> header is ever attached (see
+§6 — auth isn't enforced).</p>
+
+<h3>4.4 Generic component library (<code>frontend/src/components/</code>)</h3>
+<p><code>Button</code>, <code>Input</code>, <code>Select</code>, <code>Modal</code>, <code>KPICard</code>,
+<code>ProgressBar</code>, <code>TrackedAccountCard</code>, <code>LoadingScreen</code>. <code>Input</code>/
+<code>Select</code> use React's <code>useId()</code> to auto-generate a stable <code>id</code> and wire
+<code>&lt;label htmlFor&gt;</code> when the caller doesn't pass an explicit <code>id</code> — this was a gap (no
+label/input association at all) fixed this session; it's also why <code>getByLabel(...)</code> now works in
+browser-automation tests, where previously only <code>getByPlaceholder(...)</code> worked.</p>
+<p><code>Modal</code> fully unmounts its content when <code>isOpen</code> is false (<code>if (!isOpen) return
+null</code>) rather than hiding via CSS — so <code>defaultValue</code> on form fields correctly re-initializes
+every time the modal reopens with different data (important for edit-modal patterns: set the "editing X" state,
+then open). It also tracks dirty state via a diff of captured initial input values, and confirms before closing
+if anything changed — <strong>only when <code>confirmOnClose</code> (default <code>true</code>) is left on</strong>.
+Any modal with an input but no real save/mutate action (a pure live-calculation view, e.g. the Loans "Extra
+Payment What-If" and "Compare Payoff Strategies" modals) must explicitly pass <code>confirmOnClose={false}</code>
+— otherwise typing into it triggers a false "unsaved changes" prompt on close, since the generic dirty-tracker
+can't distinguish "data that would be lost" from "a slider you were just experimenting with." Found and fixed on
+both Loans modals this session; swept every other modal in the app and confirmed none of the rest have this gap
+(they either have a real save action, correctly keeping the prompt, or no inputs at all).</p>
+</section>
+
+<section id="integrations">
+<h2>5. External integrations</h2>
+<table>
+<thead><tr><th>Integration</th><th>Used by</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>Yahoo Finance (<code>yfinance</code>)</td><td><code>src/stock_cache.py</code> → <code>/api/stocks/*</code></td><td>Live quotes, historical data, company info</td></tr>
+<tr><td>CoinGecko API</td><td><code>src/crypto_cache.py</code> → <code>/api/crypto/*</code></td><td>Live crypto prices/market data</td></tr>
+<tr><td>RapidAPI Cost of Living</td><td><code>src/api_keys.py</code> (key only)</td><td>Key is gitignored and live, but <strong>nothing calls it</strong> — the Tkinter-only feature that used it was removed; no React equivalent exists yet</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="issues">
+<h2>6. Known architecture issues <span style="font-weight:400;color:var(--text-dim);font-size:0.9rem;">(verified current, 2026-10-28)</span></h2>
+<ul class="issues">
+<li><span class="tag tag-open">Open</span><strong>SQLite foreign-key enforcement is never turned on.</strong>
+<code>get_connection()</code> (<code>src/data_manager.py</code>) never runs <code>PRAGMA foreign_keys = ON</code>.
+SQLite defaults this to OFF per-connection, so every <code>ON DELETE CASCADE</code> declared in
+<code>database_schema.py</code> (e.g. <code>tax_jobs.year_id → tax_years.id</code>) is <strong>silently not
+enforced</strong>. Deleting a parent row (e.g. <code>DELETE /api/tax/years/{year}</code>) leaves its children as
+orphaned rows rather than cascading. Discovered concretely this session: deleting a scratch tax year during
+testing left orphaned <code>tax_jobs</code> rows behind twice in a row, cleaned up by hand both times. Enabling
+the pragma is a one-line change but has app-wide blast radius (every other declared cascade relationship would
+start actually firing for the first time), so it needs its own deliberate pass across the schema rather than a
+drive-by fix. Tracked in <a href="ROADMAP.html#infrastructure">ROADMAP.html</a>.</li>
+
+<li><span class="tag tag-open">Open</span><strong>No connection pooling or WAL mode.</strong>
+<code>get_connection()</code> opens a fresh <code>sqlite3.connect()</code> per call, no
+<code>journal_mode=WAL</code>, no busy timeout. <code>api/main.py</code> holds one long-lived shared
+<code>DataManager</code> across FastAPI's request threads, so concurrent writes can hit
+<code>database is locked</code> under load.</li>
+
+<li><span class="tag tag-open">Open</span><strong>Auth is not enforced.</strong> <code>api/auth.py</code>'s
+<code>AuthManager</code> (register/login/MFA, 498 lines) is real and functional, but
+<code>get_current_user</code> is only called from the <code>/api/auth/*</code> routes themselves — no data route
+depends on it, and the frontend never attaches an <code>Authorization</code> header. Anyone who can reach the API
+has full read/write access regardless of login state. Password hashing is hand-rolled SHA256+salt, not
+bcrypt/scrypt/argon2. Fine for a local single-user tool; not fine if this ever becomes internet-facing.</li>
+
+<li><span class="tag tag-open">Open</span><strong>Net worth/forecast projections and loan amortization are
+duplicated client-side.</strong> <code>Forecast.tsx</code> (831 lines) recomputes net-worth/retirement
+projections in TypeScript rather than calling a shared backend endpoint — there is no <code>/api/forecast</code>.
+<code>Loans.tsx</code> similarly duplicates amortization math that also exists in
+<code>src/data_manager.py</code>/<code>loans.py</code>. Two implementations of the same math can drift.</li>
+
+<li><span class="tag tag-open">Open</span><strong>Live market-data layer duplicated ~1:1.</strong>
+<code>src/stock_cache.py</code> (740 lines) and <code>src/crypto_cache.py</code> (795 lines) — imported directly
+by <code>api/main.py</code> for live quote routes — are still nearly identical to each other. Note this is a
+<strong>different layer</strong> from the DB-backed price-history mixins
+(<code>stock_price_cache.py</code>/<code>crypto_price_cache.py</code>), which already share logic through
+<code>security_cache.py</code>'s generic <code>SecurityCache</code> engine (§3.2) — that half of the duplication
+problem described in older notes on this project has already been addressed; the live-fetch layer has not.</li>
+
+<li><span class="tag tag-fixed">Fixed this session</span><strong>SQL injection via string formatting.</strong>
+<code>update_transaction</code>, <code>get_transaction</code>, and
+<code>update_all_similar_transactions</code> (<code>src/repositories/transactions.py</code>) all previously built
+queries via <code>.format()</code>/f-string interpolation of user-controlled values; all three now use
+<code>?</code> parameter binding. No known remaining instances — the only other dynamic-SQL patterns in the
+repositories interpolate table/column <em>identifiers</em> (not values) sourced from small hardcoded sets (e.g.
+<code>_balance_table()</code>/<code>_balance_column()</code> in <code>account_transactions.py</code>), which
+SQLite can't parameterize anyway and which don't carry user input.</li>
+
+<li><span class="tag tag-open">Open</span><strong>No automated test suite</strong>, for either the API or the
+frontend. Manual testing only: run <code>start-dev.ps1</code>, exercise the page in-browser, check
+<code>Logs/api-dev.err.log</code> for tracebacks.</li>
+
+<li><span class="tag tag-open">Open</span><strong>No packaged build.</strong> Runs via <code>uvicorn</code>/
+<code>vite dev</code> locally only; no installer/executable (the old PyInstaller build was Tkinter-only and was
+removed with it).</li>
+</ul>
+</section>
+
+<section id="dev">
+<h2>7. Development</h2>
+<pre><code>.\start-dev.ps1          # first run: installs api/.venv + frontend/node_modules
+.\start-dev.ps1 -SkipInstall   # subsequent runs
+.\stop-dev.ps1</code></pre>
+<p>API: <code>http://127.0.0.1:8000</code> (docs at <code>/docs</code>). Frontend:
+<code>http://localhost:3000</code>. Logs: <code>Logs/api-dev.log</code> / <code>Logs/api-dev.err.log</code>,
+<code>Logs/frontend-dev.log</code> / <code>Logs/frontend-dev.err.log</code>. <code>start-dev.ps1</code> refuses
+to start if <code>.dev-pids.json</code> points at still-alive processes; cleans up the file itself if those
+processes have already exited.</p>
+<p>Verification discipline used throughout this project's history: after any backend change, full
+<code>stop-dev.ps1</code>/<code>start-dev.ps1</code> restart (not hot-reload trust) + <code>curl</code> against
+the real API + real DB; after any frontend change, <code>npx tsc --noEmit</code> then a Playwright pass against
+the running app in the designated scratch temp directory, screenshots reviewed, scratch data cleaned up
+afterward (test DB writes deleted directly when no delete endpoint exists for them).</p>
+</section>
+
+</div>
+</body>
+</html>

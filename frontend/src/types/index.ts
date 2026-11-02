@@ -6,6 +6,8 @@ export interface Transaction {
   type: 'Income' | 'Expense' | 'Contribution';
   category: string;
   subcategory?: string;
+  import_source_id?: number | null;
+  source?: string | null;
 }
 
 export interface TransactionCreate {
@@ -15,6 +17,7 @@ export interface TransactionCreate {
   type: 'Income' | 'Expense' | 'Contribution';
   category: string;
   subcategory?: string;
+  import_source_id?: number | null;
 }
 
 export interface SavingsAccount {
@@ -48,13 +51,35 @@ export interface Subscription {
   amount: number;
   type: string;
   category: string;
-  subcategory?: string;
+  subcategory?: string | null;
   frequency: string;
   start_date: string;
-  end_date?: string;
+  end_date?: string | null;
   is_active: number;
-  notes?: string;
+  notes?: string | null;
   last_generated_date?: string;
+}
+
+export interface SubscriptionSpendingPoint {
+  month: string;
+  total: number;
+}
+
+export interface SubscriptionPriceChange {
+  subscription_id: number;
+  description: string;
+  date: string;
+  old_amount: number;
+  new_amount: number;
+}
+
+export interface RecurringChargeSuggestion {
+  description: string;
+  category: string;
+  subcategory?: string | null;
+  avg_amount: number;
+  occurrences: number;
+  last_date: string;
 }
 
 export interface Portfolio {
@@ -88,6 +113,7 @@ export interface CryptoHolding {
 export interface Budget {
   category: string;
   amount: number;
+  year?: number;
 }
 
 export interface DashboardSummary {
@@ -96,13 +122,9 @@ export interface DashboardSummary {
   net_savings: number;
   net_worth: number;
   total_savings: number;
+  total_assets: number;
   total_investments: number;
   total_debt: number;
-}
-
-export interface NetWorthDataPoint {
-  date: string;
-  value: number;
 }
 
 export interface SpendingByCategory {
@@ -120,6 +142,9 @@ export interface Profile {
   current_age?: number;
   emergency_fund_months?: string;
   emergency_fund_account?: string;
+  // Target stock allocation % (0-100) - crypto target is just 100 minus this.
+  // Stored as a string for consistency with the rest of this key-value profile store.
+  target_stock_allocation?: string;
   // Offline mode settings
   disable_stock_discovery?: boolean;
   disable_crypto_discovery?: boolean;
@@ -180,7 +205,11 @@ export interface TaxJob {
   salary: number;
   bonus: number;
   other_income: number;
-  retirement_contrib: number;
+  // Percent of this job's salary (10 means 10%) - traditional and roth can
+  // both be nonzero at once (split contribution).
+  retirement_pct_traditional: number;
+  retirement_pct_roth: number;
+  employer_match_pct: number;
   hsa_contrib: number;
   ira_contrib: number;
   other_pretax: number;
@@ -189,6 +218,9 @@ export interface TaxJob {
   charitable: number;
   medical: number;
   other_itemized: number;
+  federal_withholding: number;
+  state_withholding: number;
+  hsa_employer_contrib: number;
 }
 
 export interface TaxBracket {
@@ -213,6 +245,26 @@ export interface TaxJobBreakdown {
   total_tax: number;
   take_home: number;
   state_rate: StateRateInfo;
+  retirement_traditional_dollars: number;
+  retirement_roth_dollars: number;
+  employer_match: number;
+  total_retirement_contribution: number;
+  hsa_employer_contrib: number;
+  total_hsa_contribution: number;
+}
+
+export interface RetirementContributions {
+  employee: number;
+  employee_traditional: number;
+  employee_roth: number;
+  employer_match: number;
+  total: number;
+}
+
+export interface HsaContributions {
+  employee: number;
+  employer: number;
+  total: number;
 }
 
 export interface FederalBracketDetail {
@@ -275,8 +327,11 @@ export interface TaxCalculation {
   total_tax: number;
   credits: number;
   take_home: number;
+  net_worth_increase: number;
   effective_rate: number;
   jobs: TaxJobBreakdown[];
+  retirement_contributions: RetirementContributions;
+  hsa_contributions: HsaContributions;
   federal_tax_detail: FederalTaxDetail;
   social_security_detail: SocialSecurityDetail;
   medicare_detail: MedicareDetail;
@@ -310,4 +365,96 @@ export interface ImportHistoryEntry {
 export interface ImportGap {
   gap_start: string;
   gap_end: string;
+}
+
+export interface ImportSourceStats {
+  count: number;
+  min_date?: string | null;
+  max_date?: string | null;
+}
+
+// =============================================================================
+// NET WORTH HISTORY (account activity ledger, asset value events, investment
+// buy/sell transactions, combined net-worth-over-time)
+// =============================================================================
+
+export type AccountActivityType = 'savings' | 'loan';
+export type AccountActivityEventType = 'contribution' | 'withdrawal' | 'interest' | 'payment' | 'adjustment';
+
+export interface AccountTransaction {
+  id: number;
+  account_type: AccountActivityType;
+  account_id: number;
+  date: string;
+  event_type: AccountActivityEventType;
+  amount: number;
+  notes?: string | null;
+  created_at?: string | null;
+}
+
+export interface AccountTransactionCreate {
+  account_type: AccountActivityType;
+  account_id: number;
+  date: string;
+  event_type: AccountActivityEventType;
+  amount: number;
+  notes?: string | null;
+}
+
+export interface AssetValueEvent {
+  id: number;
+  possession_id: number;
+  date: string;
+  value: number;
+  notes?: string | null;
+  created_at?: string | null;
+}
+
+export interface AssetValueEventCreate {
+  date: string;
+  value: number;
+  notes?: string | null;
+}
+
+export interface StockTransactionCreate {
+  shares: number;
+  price_per_share: number;
+  date: string;
+  notes?: string | null;
+}
+
+export interface CryptoTransactionCreate {
+  amount: number;
+  price_per_unit: number;
+  date: string;
+  notes?: string | null;
+}
+
+export interface HistoryPoint {
+  date: string;
+  value: number;
+}
+
+export interface NetWorthHistoryPoint {
+  date: string;
+  value: number;
+  savings: number;
+  assets: number;
+  investments: number;
+  debt: number;
+}
+
+export interface RealizedGain {
+  id: number;
+  asset_type: 'stock' | 'crypto';
+  symbol: string;
+  quantity: number;
+  price: number;
+  date: string;
+  realized_gain: number;
+}
+
+export interface RealizedGainsResponse {
+  total: number;
+  gains: RealizedGain[];
 }

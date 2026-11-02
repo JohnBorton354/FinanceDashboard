@@ -4,7 +4,7 @@ CRUD for physical assets (vehicles, electronics, etc.).
 """
 
 import pandas as pd
-from typing import Optional
+from typing import Dict, List, Optional
 
 
 class PossessionsMixin:
@@ -99,3 +99,114 @@ class PossessionsMixin:
         except Exception as e:
             self.logger.error(f"Error getting total possessions value: {e}")
             return 0.0
+
+    def add_possession_value_event(self, possession_id: int, date: str, value: float,
+                                    notes: str = None) -> Optional[int]:
+        """Log a value snapshot (appraisal, depreciation, damage, etc). If this
+        is now the most recent snapshot for the possession, current_value is
+        updated to match; a backdated entry only adds history, it does not
+        override a more recent known value."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    INSERT INTO asset_value_events (possession_id, date, value, notes)
+                    VALUES (?, ?, ?, ?)
+                ''', (possession_id, date, value, notes))
+                new_id = cursor.lastrowid
+
+                cursor.execute('''
+                    SELECT value FROM asset_value_events
+                    WHERE possession_id = ? ORDER BY date DESC, id DESC LIMIT 1
+                ''', (possession_id,))
+                latest = cursor.fetchone()
+                if latest:
+                    cursor.execute(
+                        'UPDATE possessions SET current_value = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                        (latest[0], possession_id)
+                    )
+                return new_id
+        except Exception as e:
+            self.logger.error(f"Error adding possession value event: {e}")
+            return None
+
+    def delete_possession_value_event(self, event_id: int) -> bool:
+        """Delete a value snapshot and recompute current_value from whatever
+        remains (leaves current_value untouched if no events remain)."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT possession_id FROM asset_value_events WHERE id = ?', (event_id,))
+                row = cursor.fetchone()
+                if not row:
+                    return False
+                possession_id = row[0]
+
+                cursor.execute('DELETE FROM asset_value_events WHERE id = ?', (event_id,))
+                deleted = cursor.rowcount > 0
+
+                cursor.execute('''
+                    SELECT value FROM asset_value_events
+                    WHERE possession_id = ? ORDER BY date DESC, id DESC LIMIT 1
+                ''', (possession_id,))
+                latest = cursor.fetchone()
+                if latest:
+                    cursor.execute(
+                        'UPDATE possessions SET current_value = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                        (latest[0], possession_id)
+                    )
+                return deleted
+        except Exception as e:
+            self.logger.error(f"Error deleting possession value event: {e}")
+            return False
+
+    def get_possession_value_events(self, possession_id: int) -> List[Dict]:
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT * FROM asset_value_events WHERE possession_id = ? ORDER BY date DESC, id DESC
+                ''', (possession_id,))
+                return [dict(r) for r in cursor.fetchall()]
+        except Exception as e:
+            self.logger.error(f"Error getting possession value events: {e}")
+            return []
+
+    def get_total_possessions_value_history(self, start_date: str = None, end_date: str = None) -> List[Dict]:
+        """Combined value-over-time across every possession, step-function
+        carried forward from each one's most recent snapshot."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT possession_id, date, value FROM asset_value_events ORDER BY date, id
+                ''')
+                rows = cursor.fetchall()
+
+            if not rows:
+                return []
+
+            all_dates = sorted(set(r[1] for r in rows))
+            events_by_date: Dict[str, List] = {}
+            for possession_id, date, value in rows:
+                events_by_date.setdefault(date, []).append((possession_id, value))
+
+            latest_by_possession: Dict[int, float] = {}
+            history = []
+            for date in all_dates:
+                for possession_id, value in events_by_date[date]:
+                    latest_by_possession[possession_id] = value
+                history.append({'date': date, 'value': sum(latest_by_possession.values())})
+
+            if start_date:
+                history = [h for h in history if h['date'] >= start_date]
+            if end_date:
+                history = [h for h in history if h['date'] <= end_date]
+            return history
+        except Exception as e:
+            self.logger.error(f"Error getting total possessions value history: {e}")
+            return []

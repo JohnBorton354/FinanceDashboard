@@ -96,6 +96,28 @@ class ImportHistoryMixin:
             ''', (source_id, filename, file_hash, row_count, date_range_start, date_range_end))
             return cursor.lastrowid
 
+    def get_source_transaction_stats(self, source_id: int) -> Dict:
+        """Actual transaction-level coverage for a source: how many transactions
+        are tagged with it (including ones associated via duplicate-matching on
+        a re-import, not just freshly inserted ones) and the date span they cover.
+        This is ground truth from the transactions table itself, complementing
+        the file-level view from list_import_history/get_import_gaps.
+        """
+        self.logger.debug(f"Getting transaction stats for source {source_id}")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT COUNT(*), MIN(date), MAX(date)
+                    FROM transactions
+                    WHERE import_source_id = ?
+                ''', (source_id,))
+                count, min_date, max_date = cursor.fetchone()
+                return {'count': count or 0, 'min_date': min_date, 'max_date': max_date}
+        except Exception as e:
+            self.logger.error(f"Error getting transaction stats for source {source_id}: {e}")
+            return {'count': 0, 'min_date': None, 'max_date': None}
+
     def get_import_gaps(self, source_id: int) -> List[Dict]:
         """Find gaps of more than one day between consecutive imports for a source."""
         history = self.list_import_history(source_id)

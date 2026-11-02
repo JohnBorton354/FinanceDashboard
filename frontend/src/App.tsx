@@ -16,6 +16,7 @@ import {
 import { LoadingScreen } from './components/LoadingScreen';
 import Dashboard from './pages/Dashboard';
 import Transactions from './pages/Transactions';
+import AccountActivity from './pages/AccountActivity';
 import Spending from './pages/Spending';
 import Savings from './pages/Savings';
 import Investments from './pages/Investments';
@@ -47,6 +48,7 @@ const navSections: NavSection[] = [
     tabs: [
       { path: '/', label: 'Overview' },
       { path: '/transactions', label: 'Transactions' },
+      { path: '/account-activity', label: 'Account Activity' },
       { path: '/spending', label: 'Spending' },
       { path: '/budgets', label: 'Budgets' },
     ],
@@ -163,6 +165,7 @@ function MainContent() {
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/transactions" element={<Transactions />} />
+          <Route path="/account-activity" element={<AccountActivity />} />
           <Route path="/spending" element={<Spending />} />
           <Route path="/savings" element={<Savings />} />
           <Route path="/assets" element={<Assets />} />

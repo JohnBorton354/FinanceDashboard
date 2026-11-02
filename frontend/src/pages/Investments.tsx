@@ -8,6 +8,8 @@ import {
   YAxis,
   AreaChart,
   Area,
+  LineChart,
+  Line,
 } from 'recharts';
 import { api } from '../api/client';
 import { Button } from '../components/Button';
@@ -15,6 +17,7 @@ import { Modal } from '../components/Modal';
 import { Input } from '../components/Input';
 import { Select } from '../components/Select';
 import type { Portfolio, StockHolding, CryptoHolding } from '../types';
+import { formatDate, parseLocalDate } from '../utils/date';
 
 // Sector colors for charts
 const SECTOR_COLORS: Record<string, string> = {
@@ -224,6 +227,14 @@ export default function Investments() {
   const [prefillStock, setPrefillStock] = useState<{ symbol: string; price: number } | null>(null);
   const [prefillCrypto, setPrefillCrypto] = useState<{ coinId: string; symbol: string; price: number } | null>(null);
 
+  // Manage (buy more / sell / history) modal for an existing holding - stores
+  // just the id and derives the holding from the live query below, so the
+  // modal reflects the new share count immediately after a buy/sell instead
+  // of staying frozen at whatever it was when the row button was clicked.
+  const [manageStockId, setManageStockId] = useState<number | null>(null);
+  const [manageCryptoId, setManageCryptoId] = useState<number | null>(null);
+  const [manageAction, setManageAction] = useState<'buy' | 'sell'>('buy');
+
   // Refresh state
   const [isRefreshingStocks, setIsRefreshingStocks] = useState(false);
   const [isRefreshingCrypto, setIsRefreshingCrypto] = useState(false);
@@ -337,6 +348,9 @@ export default function Investments() {
     queryKey: ['crypto-holdings'],
     queryFn: () => api.cryptoHoldings.list(),
   });
+
+  const manageStock = stockHoldings.find((h: StockHolding) => h.id === manageStockId) ?? null;
+  const manageCrypto = cryptoHoldings.find((h: CryptoHolding) => h.id === manageCryptoId) ?? null;
 
   // Fetch prices for holdings
   const holdingSymbols = useMemo(() => [...new Set(stockHoldings.map((h: StockHolding) => h.symbol))], [stockHoldings]);
@@ -762,6 +776,58 @@ export default function Investments() {
     },
   });
 
+  const invalidateHoldingHistory = () => {
+    queryClient.invalidateQueries({ queryKey: ['stock-holdings'] });
+    queryClient.invalidateQueries({ queryKey: ['crypto-holdings'] });
+    queryClient.invalidateQueries({ queryKey: ['stock-holding-history'] });
+    queryClient.invalidateQueries({ queryKey: ['crypto-holding-history'] });
+    queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+    queryClient.invalidateQueries({ queryKey: ['net-worth-history'] });
+    queryClient.invalidateQueries({ queryKey: ['realized-gains'] });
+  };
+
+  const buyStockMutation = useMutation({
+    mutationFn: ({ id, shares, price_per_share, date }: { id: number; shares: number; price_per_share: number; date: string }) =>
+      api.stockHoldings.buy(id, { shares, price_per_share, date }),
+    onSuccess: invalidateHoldingHistory,
+  });
+
+  const sellStockMutation = useMutation({
+    mutationFn: ({ id, shares, price_per_share, date }: { id: number; shares: number; price_per_share: number; date: string }) =>
+      api.stockHoldings.sell(id, { shares, price_per_share, date }),
+    onSuccess: () => {
+      invalidateHoldingHistory();
+      setManageStockId(null);
+    },
+  });
+
+  const buyCryptoMutation = useMutation({
+    mutationFn: ({ id, amount, price_per_unit, date }: { id: number; amount: number; price_per_unit: number; date: string }) =>
+      api.cryptoHoldings.buy(id, { amount, price_per_unit, date }),
+    onSuccess: invalidateHoldingHistory,
+  });
+
+  const sellCryptoMutation = useMutation({
+    mutationFn: ({ id, amount, price_per_unit, date }: { id: number; amount: number; price_per_unit: number; date: string }) =>
+      api.cryptoHoldings.sell(id, { amount, price_per_unit, date }),
+    onSuccess: () => {
+      invalidateHoldingHistory();
+      setManageCryptoId(null);
+    },
+  });
+
+  const { data: stockHoldingHistory = [] } = useQuery({
+    queryKey: ['stock-holding-history', manageStock?.id],
+    queryFn: () => api.stockHoldings.history(manageStock!.id),
+    enabled: !!manageStock,
+  });
+
+  const { data: cryptoHoldingHistory = [] } = useQuery({
+    queryKey: ['crypto-holding-history', manageCrypto?.id],
+    queryFn: () => api.cryptoHoldings.history(manageCrypto!.id),
+    enabled: !!manageCrypto,
+  });
+
   // Form handlers
   const handleAddPortfolio = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -812,6 +878,33 @@ export default function Investments() {
   ];
 
   const isGain = portfolioTotals.totalGain >= 0;
+
+  const { data: realizedGainsData } = useQuery({
+    queryKey: ['realized-gains'],
+    queryFn: () => api.investments.realizedGains(),
+    enabled: activeTab === 'portfolio',
+  });
+
+  const [targetStockPctInput, setTargetStockPctInput] = useState<string | null>(null);
+  const targetStockPct = targetStockPctInput !== null
+    ? parseFloat(targetStockPctInput) || 0
+    : parseFloat(profile?.target_stock_allocation ?? '') || null;
+
+  const saveTargetAllocationMutation = useMutation({
+    mutationFn: (pct: number) => api.profile.update({ ...profile, target_stock_allocation: String(pct) }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['profile'] });
+      setTargetStockPctInput(null);
+    },
+  });
+
+  const rebalanceSuggestion = useMemo(() => {
+    if (targetStockPct === null || portfolioTotals.totalValue <= 0) return null;
+    const currentStockPct = (portfolioTotals.stockValue / portfolioTotals.totalValue) * 100;
+    const targetStockValue = portfolioTotals.totalValue * (targetStockPct / 100);
+    const delta = targetStockValue - portfolioTotals.stockValue;
+    return { currentStockPct, targetStockPct, delta };
+  }, [targetStockPct, portfolioTotals]);
 
   return (
     <div className="p-6 space-y-6">
@@ -1056,7 +1149,7 @@ export default function Investments() {
       {activeTab === 'portfolio' && (
         <div className="space-y-6">
           {/* Portfolio Value Cards */}
-          <div className="grid grid-cols-4 gap-4">
+          <div className="grid grid-cols-5 gap-4">
             <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
               <div className="text-gray-400 text-sm">Total Cost Basis</div>
               <div className="text-2xl font-bold">{formatMoney(portfolioTotals.totalCost)}</div>
@@ -1066,7 +1159,7 @@ export default function Investments() {
               <div className="text-2xl font-bold">{formatMoney(portfolioTotals.totalValue)}</div>
             </div>
             <div className={`rounded-lg p-4 border ${isGain ? 'bg-green-900/30 border-green-700' : 'bg-red-900/30 border-red-700'}`}>
-              <div className="text-gray-400 text-sm">Total Gain/Loss</div>
+              <div className="text-gray-400 text-sm">Unrealized Gain/Loss</div>
               <div className={`text-2xl font-bold flex items-center gap-2 ${isGain ? 'text-green-400' : 'text-red-400'}`}>
                 {isGain ? <TrendingUp size={24} /> : <TrendingDown size={24} />}
                 {formatMoney(Math.abs(portfolioTotals.totalGain))}
@@ -1077,6 +1170,13 @@ export default function Investments() {
               <div className={`text-2xl font-bold ${isGain ? 'text-green-400' : 'text-red-400'}`}>
                 {isGain ? '+' : ''}{portfolioTotals.totalGainPercent.toFixed(2)}%
               </div>
+            </div>
+            <div className={`rounded-lg p-4 border ${(realizedGainsData?.total ?? 0) >= 0 ? 'bg-green-900/30 border-green-700' : 'bg-red-900/30 border-red-700'}`}>
+              <div className="text-gray-400 text-sm">Realized Gain/Loss</div>
+              <div className={`text-2xl font-bold ${(realizedGainsData?.total ?? 0) >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                {(realizedGainsData?.total ?? 0) >= 0 ? '+' : ''}{formatMoney(realizedGainsData?.total ?? 0)}
+              </div>
+              <div className="text-xs text-gray-500 mt-1">{realizedGainsData?.gains.length ?? 0} sale{realizedGainsData?.gains.length === 1 ? '' : 's'}</div>
             </div>
           </div>
 
@@ -1191,6 +1291,94 @@ export default function Investments() {
                 </tbody>
               </table>
             </div>
+          </div>
+
+          {/* Realized Gains */}
+          {realizedGainsData && realizedGainsData.gains.length > 0 && (
+            <div className="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
+              <div className="p-4 border-b border-gray-700">
+                <h2 className="text-lg font-semibold">Realized Gains/Losses</h2>
+                <p className="text-sm text-gray-400">Profit or loss actually locked in from sales, vs. cost basis at the time</p>
+              </div>
+              <table className="w-full">
+                <thead className="bg-gray-700">
+                  <tr>
+                    <th className="text-left p-3">Date</th>
+                    <th className="text-left p-3">Symbol</th>
+                    <th className="text-left p-3">Type</th>
+                    <th className="text-right p-3">Quantity</th>
+                    <th className="text-right p-3">Sale Price</th>
+                    <th className="text-right p-3">Gain/Loss</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {realizedGainsData.gains.map((g) => (
+                    <tr key={`${g.asset_type}-${g.id}`} className="border-t border-gray-700">
+                      <td className="p-3">{formatDate(g.date)}</td>
+                      <td className="p-3 font-semibold">{g.symbol}</td>
+                      <td className="p-3 text-gray-400">{g.asset_type === 'stock' ? 'Stock' : 'Crypto'}</td>
+                      <td className="p-3 text-right">{g.quantity.toLocaleString()}</td>
+                      <td className="p-3 text-right">{formatMoney(g.price)}</td>
+                      <td className={`p-3 text-right font-medium ${g.realized_gain >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                        {g.realized_gain >= 0 ? '+' : ''}{formatMoney(g.realized_gain)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Target Allocation / Rebalancing */}
+          <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+            <h2 className="text-lg font-semibold mb-3">Target Allocation</h2>
+            <div className="flex items-end gap-3 mb-4">
+              <div className="w-40">
+                <Input
+                  label="Target Stocks %"
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={targetStockPctInput ?? (profile?.target_stock_allocation ?? '')}
+                  onChange={(e) => setTargetStockPctInput(e.target.value)}
+                  placeholder="e.g. 80"
+                />
+              </div>
+              <div className="text-sm text-gray-400 pb-2">
+                Target Crypto: {targetStockPct !== null ? `${(100 - targetStockPct).toFixed(0)}%` : '—'}
+              </div>
+              <Button
+                size="sm"
+                disabled={targetStockPct === null || saveTargetAllocationMutation.isPending}
+                onClick={() => targetStockPct !== null && saveTargetAllocationMutation.mutate(targetStockPct)}
+              >
+                {saveTargetAllocationMutation.isPending ? 'Saving...' : 'Save Target'}
+              </Button>
+            </div>
+
+            {rebalanceSuggestion && portfolioTotals.totalValue > 0 ? (
+              <div className="bg-gray-700/50 rounded-lg p-4">
+                <div className="flex justify-between text-sm mb-2">
+                  <span className="text-gray-400">Current: Stocks {rebalanceSuggestion.currentStockPct.toFixed(0)}% / Crypto {(100 - rebalanceSuggestion.currentStockPct).toFixed(0)}%</span>
+                  <span className="text-gray-400">Target: Stocks {rebalanceSuggestion.targetStockPct.toFixed(0)}% / Crypto {(100 - rebalanceSuggestion.targetStockPct).toFixed(0)}%</span>
+                </div>
+                {Math.abs(rebalanceSuggestion.delta) < 1 ? (
+                  <div className="text-green-400 font-medium">You're at your target allocation.</div>
+                ) : rebalanceSuggestion.delta > 0 ? (
+                  <div className="font-medium">
+                    Buy <span className="text-green-400">{formatMoney(rebalanceSuggestion.delta)}</span> more in stocks
+                    {' '}(or sell that much crypto) to reach your target.
+                  </div>
+                ) : (
+                  <div className="font-medium">
+                    Sell <span className="text-red-400">{formatMoney(Math.abs(rebalanceSuggestion.delta))}</span> of stocks
+                    {' '}(or buy that much crypto) to reach your target.
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="text-sm text-gray-400">Set a target stock allocation % to see rebalancing suggestions.</p>
+            )}
           </div>
 
           {/* Market Analysis Section */}
@@ -1667,6 +1855,13 @@ export default function Investments() {
                           <td className="p-3 text-right">{formatMoney(h.shares * price)}</td>
                           <td className="p-3 text-center">
                             <button
+                              className="p-1 hover:bg-gray-600 rounded mr-1"
+                              onClick={() => { setManageStockId(h.id); setManageAction('buy'); }}
+                              title="Buy more / sell / history"
+                            >
+                              <BarChart3 size={16} />
+                            </button>
+                            <button
                               className="p-1 hover:bg-red-600 rounded"
                               onClick={() => {
                                 if (window.confirm(`Delete ${h.shares} shares of ${h.symbol}?`)) {
@@ -1716,6 +1911,13 @@ export default function Investments() {
                           <td className="p-3 text-right">{formatMoney(h.purchase_price)}</td>
                           <td className="p-3 text-right">{formatMoney(h.amount * price)}</td>
                           <td className="p-3 text-center">
+                            <button
+                              className="p-1 hover:bg-gray-600 rounded mr-1"
+                              onClick={() => { setManageCryptoId(h.id); setManageAction('buy'); }}
+                              title="Buy more / sell / history"
+                            >
+                              <BarChart3 size={16} />
+                            </button>
                             <button
                               className="p-1 hover:bg-red-600 rounded"
                               onClick={() => {
@@ -1808,6 +2010,168 @@ export default function Investments() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Manage Stock Holding: buy more / sell / history */}
+      <Modal
+        isOpen={!!manageStock}
+        onClose={() => setManageStockId(null)}
+        title={`${manageStock?.symbol ?? ''} - ${manageStock?.shares ?? 0} shares`}
+        size="lg"
+      >
+        <div className="space-y-6">
+          {stockHoldingHistory.length > 0 && (
+            <ResponsiveContainer width="100%" height={200}>
+              <LineChart data={stockHoldingHistory}>
+                <XAxis
+                  dataKey="date"
+                  stroke="#888"
+                  tick={{ fill: '#888', fontSize: 11 }}
+                  tickFormatter={(val) => parseLocalDate(val).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}
+                />
+                <YAxis stroke="#888" tick={{ fill: '#888', fontSize: 11 }} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
+                  formatter={(value: number) => [value, 'Shares']}
+                  labelFormatter={(label) => formatDate(label)}
+                />
+                <Line type="stepAfter" dataKey="value" stroke="#4a90e2" strokeWidth={2} dot={{ r: 3 }} />
+              </LineChart>
+            </ResponsiveContainer>
+          )}
+
+          <div className="flex gap-2 border-b border-gray-700 pb-3">
+            <button
+              className={`px-3 py-1.5 rounded text-sm font-medium ${manageAction === 'buy' ? 'bg-green-600' : 'bg-gray-700 hover:bg-gray-600'}`}
+              onClick={() => setManageAction('buy')}
+            >
+              Buy More
+            </button>
+            <button
+              className={`px-3 py-1.5 rounded text-sm font-medium ${manageAction === 'sell' ? 'bg-red-600' : 'bg-gray-700 hover:bg-gray-600'}`}
+              onClick={() => setManageAction('sell')}
+            >
+              Sell
+            </button>
+          </div>
+
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!manageStock) return;
+              const formData = new FormData(e.currentTarget);
+              const payload = {
+                id: manageStock.id,
+                shares: parseFloat(formData.get('shares') as string),
+                price_per_share: parseFloat(formData.get('price_per_share') as string),
+                date: formData.get('date') as string,
+              };
+              if (manageAction === 'buy') {
+                buyStockMutation.mutate(payload);
+              } else {
+                sellStockMutation.mutate(payload);
+              }
+              (e.target as HTMLFormElement).reset();
+            }}
+          >
+            <div className="grid grid-cols-2 gap-3">
+              <Input name="shares" type="number" step="0.0001" label="Shares" max={manageAction === 'sell' ? manageStock?.shares : undefined} required />
+              <Input name="price_per_share" type="number" step="0.01" label="Price per Share" required />
+            </div>
+            <Input name="date" type="date" label="Date" defaultValue={new Date().toISOString().split('T')[0]} required />
+            <Button
+              type="submit"
+              variant={manageAction === 'buy' ? 'success' : 'danger'}
+              disabled={buyStockMutation.isPending || sellStockMutation.isPending}
+            >
+              {manageAction === 'buy'
+                ? (buyStockMutation.isPending ? 'Buying...' : 'Buy More Shares')
+                : (sellStockMutation.isPending ? 'Selling...' : 'Sell Shares')}
+            </Button>
+          </form>
+        </div>
+      </Modal>
+
+      {/* Manage Crypto Holding: buy more / sell / history */}
+      <Modal
+        isOpen={!!manageCrypto}
+        onClose={() => setManageCryptoId(null)}
+        title={`${manageCrypto?.symbol ?? ''} - ${manageCrypto?.amount ?? 0}`}
+        size="lg"
+      >
+        <div className="space-y-6">
+          {cryptoHoldingHistory.length > 0 && (
+            <ResponsiveContainer width="100%" height={200}>
+              <LineChart data={cryptoHoldingHistory}>
+                <XAxis
+                  dataKey="date"
+                  stroke="#888"
+                  tick={{ fill: '#888', fontSize: 11 }}
+                  tickFormatter={(val) => parseLocalDate(val).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}
+                />
+                <YAxis stroke="#888" tick={{ fill: '#888', fontSize: 11 }} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
+                  formatter={(value: number) => [value, 'Amount']}
+                  labelFormatter={(label) => formatDate(label)}
+                />
+                <Line type="stepAfter" dataKey="value" stroke="#ffd93d" strokeWidth={2} dot={{ r: 3 }} />
+              </LineChart>
+            </ResponsiveContainer>
+          )}
+
+          <div className="flex gap-2 border-b border-gray-700 pb-3">
+            <button
+              className={`px-3 py-1.5 rounded text-sm font-medium ${manageAction === 'buy' ? 'bg-green-600' : 'bg-gray-700 hover:bg-gray-600'}`}
+              onClick={() => setManageAction('buy')}
+            >
+              Buy More
+            </button>
+            <button
+              className={`px-3 py-1.5 rounded text-sm font-medium ${manageAction === 'sell' ? 'bg-red-600' : 'bg-gray-700 hover:bg-gray-600'}`}
+              onClick={() => setManageAction('sell')}
+            >
+              Sell
+            </button>
+          </div>
+
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!manageCrypto) return;
+              const formData = new FormData(e.currentTarget);
+              const payload = {
+                id: manageCrypto.id,
+                amount: parseFloat(formData.get('amount') as string),
+                price_per_unit: parseFloat(formData.get('price_per_unit') as string),
+                date: formData.get('date') as string,
+              };
+              if (manageAction === 'buy') {
+                buyCryptoMutation.mutate(payload);
+              } else {
+                sellCryptoMutation.mutate(payload);
+              }
+              (e.target as HTMLFormElement).reset();
+            }}
+          >
+            <div className="grid grid-cols-2 gap-3">
+              <Input name="amount" type="number" step="0.00000001" label="Amount" max={manageAction === 'sell' ? manageCrypto?.amount : undefined} required />
+              <Input name="price_per_unit" type="number" step="0.01" label="Price per Unit" required />
+            </div>
+            <Input name="date" type="date" label="Date" defaultValue={new Date().toISOString().split('T')[0]} required />
+            <Button
+              type="submit"
+              variant={manageAction === 'buy' ? 'success' : 'danger'}
+              disabled={buyCryptoMutation.isPending || sellCryptoMutation.isPending}
+            >
+              {manageAction === 'buy'
+                ? (buyCryptoMutation.isPending ? 'Buying...' : 'Buy More')
+                : (sellCryptoMutation.isPending ? 'Selling...' : 'Sell')}
+            </Button>
+          </form>
+        </div>
       </Modal>
     </div>
   );
@@ -1983,7 +2347,7 @@ function StockDetailPanel({ symbol, period, periodChangePercent, onAddToPortfoli
                 stroke="#888"
                 tick={{ fill: '#888', fontSize: 10 }}
                 tickFormatter={(val) => {
-                  const d = new Date(val);
+                  const d = parseLocalDate(val);
                   return `${d.getMonth() + 1}/${d.getDate()}`;
                 }}
               />
@@ -1997,7 +2361,7 @@ function StockDetailPanel({ symbol, period, periodChangePercent, onAddToPortfoli
               <Tooltip
                 contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
                 formatter={(value: number) => [formatMoney(value), 'Price']}
-                labelFormatter={(label) => new Date(label).toLocaleDateString()}
+                labelFormatter={(label) => parseLocalDate(label).toLocaleDateString()}
               />
               <Area
                 type="monotone"
@@ -2150,7 +2514,7 @@ function CryptoDetailPanel({ coinId, period, periodChangePercent, onAddToPortfol
                 stroke="#888"
                 tick={{ fill: '#888', fontSize: 10 }}
                 tickFormatter={(val) => {
-                  const d = new Date(val);
+                  const d = parseLocalDate(val);
                   return `${d.getMonth() + 1}/${d.getDate()}`;
                 }}
               />
@@ -2164,7 +2528,7 @@ function CryptoDetailPanel({ coinId, period, periodChangePercent, onAddToPortfol
               <Tooltip
                 contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
                 formatter={(value: number) => [formatMoney(value), 'Price']}
-                labelFormatter={(label) => new Date(label).toLocaleDateString()}
+                labelFormatter={(label) => parseLocalDate(label).toLocaleDateString()}
               />
               <Area
                 type="monotone"

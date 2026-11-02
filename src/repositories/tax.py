@@ -123,7 +123,8 @@ class TaxMixin:
                 data.get('salary', 0),
                 data.get('bonus', 0),
                 data.get('other_income', 0),
-                data.get('retirement_contrib', 0),
+                data.get('retirement_pct_traditional', 0),
+                data.get('retirement_pct_roth', 0),
                 data.get('hsa_contrib', 0),
                 data.get('ira_contrib', 0),
                 data.get('other_pretax', 0),
@@ -132,15 +133,21 @@ class TaxMixin:
                 data.get('charitable', 0),
                 data.get('medical', 0),
                 data.get('other_itemized', 0),
+                data.get('federal_withholding', 0),
+                data.get('state_withholding', 0),
+                data.get('employer_match_pct', 0),
+                data.get('hsa_employer_contrib', 0),
             )
             if job_id:
                 cursor.execute('''
                     UPDATE tax_jobs SET
                         label = ?, state = ?, city = ?, start_date = ?, end_date = ?,
                         salary = ?, bonus = ?, other_income = ?,
-                        retirement_contrib = ?, hsa_contrib = ?,
+                        retirement_pct_traditional = ?, retirement_pct_roth = ?, hsa_contrib = ?,
                         ira_contrib = ?, other_pretax = ?, mortgage_interest = ?,
                         salt = ?, charitable = ?, medical = ?, other_itemized = ?,
+                        federal_withholding = ?, state_withholding = ?, employer_match_pct = ?,
+                        hsa_employer_contrib = ?,
                         updated_at = CURRENT_TIMESTAMP
                     WHERE id = ? AND year_id = ?
                 ''', fields + (job_id, year_id))
@@ -149,10 +156,12 @@ class TaxMixin:
                 cursor.execute('''
                     INSERT INTO tax_jobs (
                         year_id, label, state, city, start_date, end_date,
-                        salary, bonus, other_income, retirement_contrib, hsa_contrib,
-                        ira_contrib, other_pretax, mortgage_interest, salt,
-                        charitable, medical, other_itemized
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        salary, bonus, other_income, retirement_pct_traditional, retirement_pct_roth,
+                        hsa_contrib, ira_contrib, other_pretax, mortgage_interest, salt,
+                        charitable, medical, other_itemized,
+                        federal_withholding, state_withholding, employer_match_pct,
+                        hsa_employer_contrib
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ''', (year_id,) + fields)
                 return cursor.lastrowid
 
@@ -202,7 +211,10 @@ class TaxMixin:
                 'salary': row.get('salary', 0),
                 'bonus': row.get('bonus', 0),
                 'other_income': row.get('other_income', 0),
-                'retirement_contrib': row.get('retirement_contrib', 0),
+                'retirement_pct_traditional': (
+                    (row.get('retirement_contrib', 0) / row['salary'] * 100)
+                    if row.get('salary') else 0
+                ),
                 'hsa_contrib': row.get('hsa_contrib', 0),
                 'ira_contrib': row.get('ira_contrib', 0),
                 'other_pretax': row.get('other_pretax', 0),
@@ -216,4 +228,61 @@ class TaxMixin:
 
         if migrated:
             self.logger.info(f"Migrated {migrated} legacy tax_data rows into tax_years/tax_jobs")
+        return migrated
+
+    def migrate_job_contributions_to_percent(self) -> int:
+        """One-time migration of tax_jobs' old dollar-amount retirement_contrib/
+        employer_match into the new percent-of-salary columns
+        (retirement_pct_traditional/roth, employer_match_pct), computed against
+        that row's own salary. Zeroes the old dollar columns after converting a
+        row, which doubles as the "already migrated" marker - so this is safe
+        to call on every startup.
+        """
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT id, salary, retirement_contrib, retirement_type, employer_match
+                    FROM tax_jobs
+                    WHERE retirement_contrib != 0 OR employer_match != 0
+                ''')
+                columns = [d[0] for d in cursor.description]
+                rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
+        except Exception as e:
+            self.logger.error(f"Error reading tax_jobs for contribution-percent migration: {e}")
+            return 0
+
+        migrated = 0
+        for row in rows:
+            salary = row.get('salary') or 0
+            if salary <= 0:
+                # Can't derive a percent without a salary to divide by - leave
+                # untouched (not zeroed), so a future run retries it once the
+                # job has a salary.
+                continue
+            retirement_pct_traditional = 0.0
+            retirement_pct_roth = 0.0
+            if row.get('retirement_contrib'):
+                pct = (row['retirement_contrib'] / salary) * 100
+                if row.get('retirement_type') == 'roth':
+                    retirement_pct_roth = pct
+                else:
+                    retirement_pct_traditional = pct
+            employer_match_pct = ((row.get('employer_match') or 0) / salary) * 100
+
+            try:
+                with self.get_connection() as conn:
+                    cursor = conn.cursor()
+                    cursor.execute('''
+                        UPDATE tax_jobs SET
+                            retirement_pct_traditional = ?, retirement_pct_roth = ?,
+                            employer_match_pct = ?, retirement_contrib = 0, employer_match = 0
+                        WHERE id = ?
+                    ''', (retirement_pct_traditional, retirement_pct_roth, employer_match_pct, row['id']))
+                migrated += 1
+            except Exception as e:
+                self.logger.error(f"Error migrating contribution percent for tax_jobs id {row['id']}: {e}")
+
+        if migrated:
+            self.logger.info(f"Migrated {migrated} tax_jobs rows from dollar contributions to percent-of-salary")
         return migrated

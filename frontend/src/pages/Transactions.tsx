@@ -7,6 +7,7 @@ import { Modal } from '../components/Modal';
 import { Input } from '../components/Input';
 import { Select } from '../components/Select';
 import type { Transaction, TransactionCreate } from '../types';
+import { formatDate } from '../utils/date';
 
 const TRANSACTION_TYPES = [
   { value: 'Expense', label: 'Expense' },
@@ -34,6 +35,8 @@ export default function Transactions() {
   const queryClient = useQueryClient();
   const [showAddModal, setShowAddModal] = useState(false);
   const [editTransaction, setEditTransaction] = useState<Transaction | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
+  const [cloneDraft, setCloneDraft] = useState<Transaction | null>(null);
   const [addAnother, setAddAnother] = useState(false);
   const [quickRange, setQuickRange] = useState('all');
   const [filters, setFilters] = useState({
@@ -83,6 +86,11 @@ export default function Transactions() {
   const { data: allExpenseCategories } = useQuery({
     queryKey: ['categories', 'Expense'],
     queryFn: () => api.categories.list('Expense'),
+  });
+
+  const { data: importSources = [] } = useQuery({
+    queryKey: ['import-sources'],
+    queryFn: () => api.importSources.list(),
   });
 
   // Filter and sort transactions
@@ -158,6 +166,7 @@ export default function Transactions() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['transactions'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      setCloneDraft(null);
       if (!addAnother) {
         setShowAddModal(false);
       }
@@ -179,12 +188,15 @@ export default function Transactions() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['transactions'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      setDeleteTarget(null);
     },
   });
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const formData = new FormData(e.currentTarget);
+
+    const sourceRaw = formData.get('import_source_id') as string;
 
     const data = {
       date: formData.get('date') as string,
@@ -193,6 +205,7 @@ export default function Transactions() {
       type: formData.get('type') as 'Income' | 'Expense' | 'Contribution',
       category: formData.get('category') as string,
       subcategory: formData.get('subcategory') as string || undefined,
+      import_source_id: sourceRaw ? parseInt(sourceRaw, 10) : null,
     };
 
     if (editTransaction) {
@@ -206,20 +219,14 @@ export default function Transactions() {
     }
   };
 
+  // Pre-fills the Add form with another transaction's details as a draft -
+  // nothing is written until the user actually submits (or clears) the form,
+  // so cancelling leaves no row behind.
   const handleClone = (tx: Transaction) => {
-    const clonedData: TransactionCreate = {
-      date: new Date().toISOString().split('T')[0],
-      amount: tx.amount,
-      description: tx.description,
-      type: tx.type,
-      category: tx.category,
-      subcategory: tx.subcategory,
-    };
-    createMutation.mutate(clonedData, {
-      onSuccess: (newTx) => {
-        setEditTransaction(newTx);
-      },
-    });
+    setEditTransaction(null);
+    setCloneDraft({ ...tx, date: new Date().toISOString().split('T')[0] });
+    setSelectedType(tx.type);
+    setShowAddModal(true);
   };
 
   const clearFilters = () => {
@@ -232,6 +239,8 @@ export default function Transactions() {
       setSelectedType(editTransaction.type);
     }
   }, [editTransaction]);
+
+  const formDefaults = editTransaction ?? cloneDraft;
 
   return (
     <div className="p-6">
@@ -350,29 +359,30 @@ export default function Transactions() {
                   Amount <SortIcon field="amount" />
                 </div>
               </th>
+              <th className="text-left p-3">Source</th>
               <th className="text-center p-3">Actions</th>
             </tr>
           </thead>
           <tbody>
             {isLoading ? (
               <tr>
-                <td colSpan={6} className="p-4 text-center text-gray-400">
+                <td colSpan={7} className="p-4 text-center text-gray-400">
                   Loading...
                 </td>
               </tr>
             ) : !filteredAndSortedTransactions.length ? (
               <tr>
-                <td colSpan={6} className="p-4 text-center text-gray-400">
+                <td colSpan={7} className="p-4 text-center text-gray-400">
                   No transactions found
                 </td>
               </tr>
             ) : (
               filteredAndSortedTransactions.map((tx: Transaction) => (
                 <tr key={tx.id} className="border-t border-gray-700 hover:bg-gray-700/50">
-                  <td className="p-3">{new Date(tx.date).toLocaleDateString()}</td>
+                  <td className="p-3">{formatDate(tx.date)}</td>
                   <td className="p-3">{tx.description}</td>
                   <td className="p-3">
-                    {tx.category}
+                    {tx.category || <span className="text-gray-500 italic">Uncategorized</span>}
                     {tx.subcategory && (
                       <span className="text-gray-400 ml-1">/ {tx.subcategory}</span>
                     )}
@@ -397,6 +407,7 @@ export default function Transactions() {
                   >
                     {formatMoney(tx.amount)}
                   </td>
+                  <td className="p-3 text-gray-400">{tx.source || '—'}</td>
                   <td className="p-3 text-center">
                     <button
                       className="p-1 hover:bg-gray-600 rounded mr-1"
@@ -414,11 +425,7 @@ export default function Transactions() {
                     </button>
                     <button
                       className="p-1 hover:bg-red-600 rounded"
-                      onClick={() => {
-                        if (window.confirm(`Delete transaction "${tx.description}" for ${formatMoney(tx.amount)}?`)) {
-                          deleteMutation.mutate(tx.id);
-                        }
-                      }}
+                      onClick={() => setDeleteTarget(tx)}
                       title="Delete"
                     >
                       <Trash2 size={16} />
@@ -437,22 +444,23 @@ export default function Transactions() {
         onClose={() => {
           setShowAddModal(false);
           setEditTransaction(null);
+          setCloneDraft(null);
         }}
-        title={editTransaction ? 'Edit Transaction' : 'Add Transaction'}
+        title={editTransaction ? 'Edit Transaction' : cloneDraft ? 'Clone Transaction' : 'Add Transaction'}
       >
         <form onSubmit={handleSubmit} className="space-y-4">
           <Input
             name="date"
             type="date"
             label="Date"
-            defaultValue={editTransaction?.date || new Date().toISOString().split('T')[0]}
+            defaultValue={formDefaults?.date || new Date().toISOString().split('T')[0]}
             required
           />
           <Select
             name="type"
             label="Type"
             options={TRANSACTION_TYPES}
-            defaultValue={editTransaction?.type || 'Expense'}
+            defaultValue={formDefaults?.type || 'Expense'}
             onChange={(e) => setSelectedType(e.target.value)}
             required
           />
@@ -463,27 +471,36 @@ export default function Transactions() {
               { value: '', label: 'Select category' },
               ...(categoriesData?.categories || []).map((c) => ({ value: c, label: c })),
             ]}
-            defaultValue={editTransaction?.category}
+            defaultValue={formDefaults?.category}
             required
           />
           <Input
             name="subcategory"
             label="Subcategory (optional)"
-            defaultValue={editTransaction?.subcategory}
+            defaultValue={formDefaults?.subcategory}
           />
           <Input
             name="amount"
             type="number"
             step="0.01"
             label="Amount"
-            defaultValue={editTransaction?.amount}
+            defaultValue={formDefaults?.amount}
             required
           />
           <Input
             name="description"
             label="Description"
-            defaultValue={editTransaction?.description}
+            defaultValue={formDefaults?.description}
             required
+          />
+          <Select
+            name="import_source_id"
+            label="Source (optional)"
+            defaultValue={formDefaults?.import_source_id ? String(formDefaults.import_source_id) : ''}
+            options={[
+              { value: '', label: 'No source' },
+              ...importSources.map((s) => ({ value: String(s.id), label: s.name })),
+            ]}
           />
 
           {!editTransaction && (
@@ -515,12 +532,45 @@ export default function Transactions() {
               onClick={() => {
                 setShowAddModal(false);
                 setEditTransaction(null);
+                setCloneDraft(null);
               }}
             >
               Cancel
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Delete Confirmation Modal */}
+      <Modal
+        isOpen={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        title="Delete Transaction"
+        size="sm"
+        confirmOnClose={false}
+      >
+        {deleteTarget && (
+          <div className="space-y-4">
+            <p className="text-gray-300">
+              Delete <span className="font-semibold text-white">"{deleteTarget.description}"</span> for{' '}
+              <span className="font-semibold text-white">{formatMoney(deleteTarget.amount)}</span> on{' '}
+              {formatDate(deleteTarget.date)}?
+            </p>
+            <div className="flex gap-2">
+              <Button
+                variant="danger"
+                className="flex-1"
+                onClick={() => deleteMutation.mutate(deleteTarget.id)}
+                disabled={deleteMutation.isPending}
+              >
+                {deleteMutation.isPending ? 'Deleting...' : 'Delete'}
+              </Button>
+              <Button variant="secondary" onClick={() => setDeleteTarget(null)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

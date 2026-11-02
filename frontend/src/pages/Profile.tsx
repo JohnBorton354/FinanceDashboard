@@ -6,6 +6,7 @@ import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { Select } from '../components/Select';
 import type { Profile as ProfileType } from '../types';
+import { parseLocalDate } from '../utils/date';
 
 const FILING_STATUSES = [
   { value: 'Single', label: 'Single' },
@@ -29,7 +30,7 @@ const US_STATES = [
 
 function calculateAge(birthday: string): { age: number; nextBirthday: number } | null {
   if (!birthday) return null;
-  const birth = new Date(birthday);
+  const birth = parseLocalDate(birthday);
   const today = new Date();
 
   let age = today.getFullYear() - birth.getFullYear();

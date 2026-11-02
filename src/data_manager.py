@@ -42,6 +42,8 @@ from repositories.savings import SavingsMixin
 from repositories.loans import LoansMixin
 from repositories.subscriptions import SubscriptionsMixin
 from repositories.net_worth import NetWorthMixin
+from repositories.net_worth_history import NetWorthHistoryMixin
+from repositories.account_transactions import AccountTransactionsMixin
 from repositories.budgets import BudgetsMixin
 from repositories.profile import ProfileMixin
 from repositories.tax import TaxMixin
@@ -103,6 +105,7 @@ class DataManager(
     SubscriptionsMixin, StockHoldingsMixin, CryptoHoldingsMixin, PortfoliosMixin,
     CategoriesMixin, TransactionsMixin, NetWorthMixin,
     StockPriceCacheMixin, CryptoPriceCacheMixin, ImportHistoryMixin,
+    AccountTransactionsMixin, NetWorthHistoryMixin,
 ):
     """Manages transaction data using SQLite database"""
 
@@ -167,6 +170,16 @@ class DataManager(
         # One-time migration of legacy single-job-per-year tax data (no-ops
         # once tax_years already has rows)
         self.migrate_legacy_tax_data()
+
+        # One-time migration of tax_jobs' old dollar-amount retirement/employer
+        # match contributions into percent-of-salary (no-ops per-row once the
+        # old dollar columns have been zeroed by a prior run)
+        self.migrate_job_contributions_to_percent()
+
+        # One-time seed of an initial history entry for every account/asset/
+        # holding that predates the net-worth-history feature (no-ops per-row
+        # once it already has at least one event/transaction)
+        self.backfill_net_worth_events()
 
     def _apply_schema_migrations(self, conn):
         """Apply schema migrations to add missing columns to existing tables"""

@@ -1,13 +1,60 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2, Edit2, Car, Home, Laptop, Package } from 'lucide-react';
-import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts';
+import { Plus, Trash2, Edit2, Car, Home, Laptop, Package, TrendingUp } from 'lucide-react';
+import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, LineChart, Line, XAxis, YAxis } from 'recharts';
 import { api } from '../api/client';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
 import { Input } from '../components/Input';
 import { Select } from '../components/Select';
 import type { Asset } from '../types';
+import { formatDate, parseLocalDate } from '../utils/date';
+
+// Fallback annual rate of change by category when there isn't enough logged
+// value history to derive a real trend (negative = appreciates).
+const DEFAULT_ANNUAL_RATE: Record<string, number> = {
+  Vehicle: 0.15,
+  Electronics: 0.20,
+  Equipment: 0.15,
+  Furniture: 0.10,
+  'Real Estate': -0.03,
+  Jewelry: 0,
+  Collectibles: 0,
+  Other: 0.05,
+};
+
+interface ProjectionPoint {
+  date: string;
+  projected: number;
+}
+
+// Projects an asset's value forward, preferring an annualized rate derived
+// from its own logged value history (if there's enough of it) over the
+// category default.
+function projectAssetValue(asset: Asset, history: { date: string; value: number }[], months = 60): ProjectionPoint[] {
+  let annualRate = DEFAULT_ANNUAL_RATE[asset.category] ?? 0.05;
+
+  if (history.length >= 2) {
+    const first = history[0];
+    const last = history[history.length - 1];
+    const years = (parseLocalDate(last.date).getTime() - parseLocalDate(first.date).getTime()) / (365.25 * 86400000);
+    if (years > 0.1 && first.value > 0 && last.value > 0) {
+      annualRate = 1 - Math.pow(last.value / first.value, 1 / years);
+    }
+  }
+
+  const monthlyFactor = Math.pow(1 - annualRate, 1 / 12);
+  const start = new Date();
+  const points: ProjectionPoint[] = [{ date: start.toISOString().split('T')[0], projected: asset.current_value }];
+  let value = asset.current_value;
+  for (let m = 1; m <= months; m++) {
+    value *= monthlyFactor;
+    const d = new Date(start);
+    d.setMonth(d.getMonth() + m);
+    points.push({ date: d.toISOString().split('T')[0], projected: Math.max(0, value) });
+  }
+  return points;
+}
 
 const ASSET_CATEGORIES = [
   { value: 'Vehicle', label: 'Vehicle' },
@@ -43,10 +90,33 @@ export default function Assets() {
   const queryClient = useQueryClient();
   const [showAddModal, setShowAddModal] = useState(false);
   const [editAsset, setEditAsset] = useState<Asset | null>(null);
+  const [historyAsset, setHistoryAsset] = useState<Asset | null>(null);
 
   const { data: assets, isLoading } = useQuery({
     queryKey: ['assets'],
     queryFn: () => api.assets.list(),
+  });
+
+  const { data: historyData = [] } = useQuery({
+    queryKey: ['asset-history', historyAsset?.id],
+    queryFn: () => api.assets.history(historyAsset!.id),
+    enabled: !!historyAsset,
+  });
+
+  const projectionData = useMemo(
+    () => (historyAsset ? projectAssetValue(historyAsset, historyData) : []),
+    [historyAsset, historyData]
+  );
+
+  const addValueEventMutation = useMutation({
+    mutationFn: ({ id, date, value, notes }: { id: number; date: string; value: number; notes?: string }) =>
+      api.assets.addValueEvent(id, { date, value, notes }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['assets'] });
+      queryClient.invalidateQueries({ queryKey: ['asset-history'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      queryClient.invalidateQueries({ queryKey: ['net-worth-history'] });
+    },
   });
 
   const createMutation = useMutation({
@@ -224,7 +294,7 @@ export default function Assets() {
                       </td>
                       <td className="p-3">{asset.category}</td>
                       <td className="p-3 text-gray-400">
-                        {asset.purchase_date ? new Date(asset.purchase_date).toLocaleDateString() : '-'}
+                        {asset.purchase_date ? formatDate(asset.purchase_date) : '-'}
                       </td>
                       <td className="p-3 text-right">{formatMoney(asset.purchase_price)}</td>
                       <td className="p-3 text-right font-medium">{formatMoney(asset.current_value)}</td>
@@ -233,6 +303,13 @@ export default function Assets() {
                         <span className="text-xs ml-1">({isPositive ? '+' : ''}{changePercent.toFixed(1)}%)</span>
                       </td>
                       <td className="p-3 text-center">
+                        <button
+                          className="p-1 hover:bg-gray-600 rounded mr-1"
+                          onClick={() => setHistoryAsset(asset)}
+                          title="Value history"
+                        >
+                          <TrendingUp size={16} />
+                        </button>
                         <button
                           className="p-1 hover:bg-gray-600 rounded mr-1"
                           onClick={() => setEditAsset(asset)}
@@ -334,6 +411,90 @@ export default function Assets() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Value History Modal */}
+      <Modal
+        isOpen={!!historyAsset}
+        onClose={() => setHistoryAsset(null)}
+        title={`${historyAsset?.name ?? ''} Value History`}
+        size="lg"
+      >
+        <div className="space-y-6">
+          {historyData.length > 0 ? (
+            <ResponsiveContainer width="100%" height={240}>
+              <LineChart data={historyData}>
+                <XAxis
+                  dataKey="date"
+                  stroke="#888"
+                  tick={{ fill: '#888', fontSize: 12 }}
+                  tickFormatter={(val) => parseLocalDate(val).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}
+                />
+                <YAxis stroke="#888" tick={{ fill: '#888', fontSize: 12 }} tickFormatter={(val) => `$${(val / 1000).toFixed(1)}k`} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
+                  formatter={(value: number) => [formatMoney(value), 'Value']}
+                  labelFormatter={(label) => formatDate(label)}
+                />
+                <Line type="stepAfter" dataKey="value" stroke="#9b59b6" strokeWidth={2} dot={{ r: 3 }} />
+              </LineChart>
+            </ResponsiveContainer>
+          ) : (
+            <p className="text-gray-400 text-sm">No value history yet.</p>
+          )}
+
+          <div className="border-t border-gray-700 pt-4">
+            <h3 className="text-sm font-medium text-gray-300 mb-1">5-Year Projected Value</h3>
+            <p className="text-xs text-gray-500 mb-3">
+              {historyData.length >= 2
+                ? "Projected from this asset's own logged value history."
+                : `Projected using a typical rate for ${historyAsset?.category ?? 'this category'} - log more value updates for a projection based on its actual trend.`}
+            </p>
+            <ResponsiveContainer width="100%" height={200}>
+              <LineChart data={projectionData}>
+                <XAxis
+                  dataKey="date"
+                  stroke="#888"
+                  tick={{ fill: '#888', fontSize: 12 }}
+                  tickFormatter={(val) => parseLocalDate(val).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}
+                />
+                <YAxis stroke="#888" tick={{ fill: '#888', fontSize: 12 }} tickFormatter={(val) => `$${(val / 1000).toFixed(1)}k`} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
+                  formatter={(value: number) => [formatMoney(value), 'Projected Value']}
+                  labelFormatter={(label) => formatDate(label)}
+                />
+                <Line type="monotone" dataKey="projected" stroke="#9b59b6" strokeWidth={2} strokeDasharray="5 5" dot={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+
+          <form
+            className="border-t border-gray-700 pt-4 space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!historyAsset) return;
+              const formData = new FormData(e.currentTarget);
+              addValueEventMutation.mutate({
+                id: historyAsset.id,
+                date: formData.get('date') as string,
+                value: parseFloat(formData.get('value') as string),
+                notes: (formData.get('notes') as string) || undefined,
+              });
+              (e.target as HTMLFormElement).reset();
+            }}
+          >
+            <div className="text-sm font-medium text-gray-300">Log a Value Update</div>
+            <div className="grid grid-cols-2 gap-3">
+              <Input name="date" type="date" label="Date" defaultValue={new Date().toISOString().split('T')[0]} required />
+              <Input name="value" type="number" step="0.01" label="New Value" required />
+            </div>
+            <Input name="notes" label="Notes (optional)" placeholder="e.g., appraisal, damage" />
+            <Button type="submit" variant="success" disabled={addValueEventMutation.isPending}>
+              {addValueEventMutation.isPending ? 'Logging...' : 'Log Value Update'}
+            </Button>
+          </form>
+        </div>
       </Modal>
     </div>
   );
