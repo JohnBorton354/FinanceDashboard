@@ -1,6 +1,6 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2, Edit2, Copy, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react';
+import { Plus, Trash2, Edit2, Copy, ArrowUp, ArrowDown, ArrowUpDown, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
@@ -8,6 +8,7 @@ import { Input } from '../components/Input';
 import { Select } from '../components/Select';
 import type { Transaction, TransactionCreate } from '../types';
 import { formatDate } from '../utils/date';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 
 const TRANSACTION_TYPES = [
   { value: 'Expense', label: 'Expense' },
@@ -256,6 +257,38 @@ export default function Transactions() {
 
   const formDefaults = editTransaction ?? cloneDraft;
 
+  // Live category suggestion as the user types a description - the
+  // description Input stays uncontrolled (defaultValue, matching the rest
+  // of this form) and just mirrors its value into this tracking state via
+  // onChange, so the "Apply" action below can write directly into the
+  // (also uncontrolled) category/subcategory fields via formRef, the same
+  // imperative-DOM pattern "Add Another" already uses to reset the form.
+  const formRef = useRef<HTMLFormElement>(null);
+  const [liveDescription, setLiveDescription] = useState('');
+  useEffect(() => {
+    if (showAddModal || editTransaction) {
+      setLiveDescription(formDefaults?.description ?? '');
+    }
+  }, [showAddModal, editTransaction, formDefaults]);
+  const debouncedDescription = useDebouncedValue(liveDescription, 400);
+  const { data: prediction } = useQuery({
+    queryKey: ['predict-category', debouncedDescription, selectedType],
+    queryFn: () => api.transactions.predict(debouncedDescription, selectedType),
+    enabled: (showAddModal || !!editTransaction) && debouncedDescription.trim().length >= 3,
+  });
+  // Only offer a suggestion whose type already matches what's selected -
+  // applying a category from a different type would require switching Type
+  // first (which reloads the category list), more complexity than this
+  // quick-win feature is worth.
+  const applicablePrediction = prediction && prediction.type === selectedType ? prediction : null;
+
+  const applyPrediction = () => {
+    if (!applicablePrediction || !formRef.current) return;
+    const form = formRef.current as HTMLFormElement & { category: HTMLSelectElement; subcategory: HTMLInputElement };
+    form.category.value = applicablePrediction.category;
+    if (applicablePrediction.subcategory) form.subcategory.value = applicablePrediction.subcategory;
+  };
+
   return (
     <div className="p-6">
       <div className="flex justify-between items-center mb-6">
@@ -489,7 +522,7 @@ export default function Transactions() {
         }}
         title={editTransaction ? 'Edit Transaction' : cloneDraft ? 'Clone Transaction' : 'Add Transaction'}
       >
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form ref={formRef} onSubmit={handleSubmit} className="space-y-4">
           <Input
             name="date"
             type="date"
@@ -532,8 +565,23 @@ export default function Transactions() {
             name="description"
             label="Description"
             defaultValue={formDefaults?.description}
+            onChange={(e) => setLiveDescription(e.target.value)}
             required
           />
+          {applicablePrediction && (
+            <button
+              type="button"
+              onClick={applyPrediction}
+              className="flex items-center gap-2 text-sm bg-primary/10 hover:bg-primary/20 border border-primary/40 rounded px-3 py-2 w-full text-left transition-colors"
+            >
+              <Sparkles size={14} className="text-primary flex-shrink-0" />
+              <span>
+                Suggested: <span className="font-medium">{applicablePrediction.category}</span>
+                {applicablePrediction.subcategory && <span className="text-gray-400"> / {applicablePrediction.subcategory}</span>}
+              </span>
+              <span className="ml-auto text-primary text-xs">Apply</span>
+            </button>
+          )}
           <Select
             name="import_source_id"
             label="Source (optional)"

@@ -542,6 +542,59 @@ class TransactionsMixin:
         """
         pass
 
+    def _predict_transaction_type_with_cursor(self, cursor, description: str, transaction_type: str = None) -> Optional[Dict]:
+        """Core match logic shared by predict_transaction_type (single) and
+        predict_transaction_types_batch (many descriptions, one connection).
+        Matches bidirectionally - either a previously-seen description
+        contains the new one, or the new one contains a previously-seen one
+        - since real bank descriptions can be a short recurring label (e.g.
+        "Liberty") or a long one-off string with a unique per-transaction
+        suffix (e.g. an Amazon order ID) that a one-directional substring
+        match would miss. Shortest stored description wins, as a proxy for
+        "most general/likely merchant name" over a longer coincidental match.
+        """
+        # A trivially short/empty description is never a useful match anchor
+        # in either direction - an empty stored description in particular
+        # would make "? LIKE '%' || description || '%'" degrade to '%%',
+        # which matches literally every incoming description in SQLite.
+        if not description or len(description.strip()) < 3:
+            return None
+
+        normalized_desc = description.lower().strip()
+        pattern = f'%{normalized_desc}%'
+        min_len = 3
+
+        if transaction_type:
+            query = '''
+                SELECT description, type, category, subcategory
+                FROM transaction_types
+                WHERE type = ? AND LENGTH(description) >= ?
+                  AND (LOWER(description) LIKE ? OR ? LIKE '%' || LOWER(description) || '%')
+                ORDER BY LENGTH(description) ASC
+                LIMIT 1
+            '''
+            cursor.execute(query, (transaction_type, min_len, pattern, normalized_desc))
+        else:
+            query = '''
+                SELECT description, type, category, subcategory
+                FROM transaction_types
+                WHERE LENGTH(description) >= ?
+                  AND (LOWER(description) LIKE ? OR ? LIKE '%' || LOWER(description) || '%')
+                ORDER BY LENGTH(description) ASC
+                LIMIT 1
+            '''
+            cursor.execute(query, (min_len, pattern, normalized_desc))
+
+        result = cursor.fetchone()
+        if result:
+            return {
+                'description': result['description'],
+                'type': result['type'],
+                'category': result['category'],
+                'subcategory': result['subcategory'],
+            }
+        return None
+
     def predict_transaction_type(self, description: str, transaction_type: str = None) -> Optional[Dict]:
         self.logger.debug("Entered")
         """
@@ -554,50 +607,28 @@ class TransactionsMixin:
         Returns:
             Dictionary with type, category, subcategory, and full description, or None if no match
         """
-        if not description:
-            return None
-
-        # Normalize description for matching
-        normalized_desc = description.lower().strip()
-
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
-
-                # Build query to find best match
-                if transaction_type:
-                    query = '''
-                        SELECT description, type, category, subcategory
-                        FROM transaction_types
-                        WHERE type = ? AND LOWER(description) LIKE ?
-                        ORDER BY LENGTH(description) ASC
-                        LIMIT 1
-                    '''
-                    cursor.execute(query, (transaction_type, f'%{normalized_desc}%'))
-                else:
-                    query = '''
-                        SELECT description, type, category, subcategory
-                        FROM transaction_types
-                        WHERE LOWER(description) LIKE ?
-                        ORDER BY LENGTH(description) ASC
-                        LIMIT 1
-                    '''
-                    cursor.execute(query, (f'%{normalized_desc}%',))
-
-                result = cursor.fetchone()
-
-                if result:
-                    return {
-                        'description': result['description'],
-                        'type': result['type'],
-                        'category': result['category'],
-                        'subcategory': result['subcategory']
-                    }
-
+                return self._predict_transaction_type_with_cursor(cursor, description, transaction_type)
         except Exception as e:
             self.logger.error(f"Error predicting transaction type: {e}")
+            return None
 
-        return None
+    def predict_transaction_types_batch(self, descriptions: List[str], transaction_type: str = None) -> Dict[str, Optional[Dict]]:
+        """Same matching as predict_transaction_type, for many descriptions
+        over one connection - used by CSV import preview, which may need a
+        prediction for dozens/hundreds of rows at once."""
+        self.logger.debug("Entered")
+        results: Dict[str, Optional[Dict]] = {}
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                for description in set(descriptions):
+                    results[description] = self._predict_transaction_type_with_cursor(cursor, description, transaction_type)
+        except Exception as e:
+            self.logger.error(f"Error batch-predicting transaction types: {e}")
+        return results
 
     def search_transaction_types(self, search_term: str, transaction_type: str = None, limit: int = 10) -> List[Dict]:
         self.logger.debug("Entered")

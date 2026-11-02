@@ -20,6 +20,13 @@ export interface TransactionCreate {
   import_source_id?: number | null;
 }
 
+export interface CategoryPrediction {
+  description: string;
+  type: 'Income' | 'Expense' | 'Contribution';
+  category: string;
+  subcategory?: string | null;
+}
+
 export interface SavingsAccount {
   id: number;
   name: string;

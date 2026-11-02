@@ -215,7 +215,7 @@ questions blocking a move to Planned).</p>
 <tr><td>1</td><td>Extra-payment what-if calculator <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Loans</td><td>2</td><td class="impact-medhigh">Medium-High</td></tr>
 <tr><td>2</td><td>Amount-range filter on Transactions <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Home</td><td>1</td><td class="impact-low">Low</td></tr>
 <tr><td>3</td><td>Per-card transaction history view + export <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Data</td><td>2</td><td class="impact-medium">Medium</td></tr>
-<tr><td>4</td><td>Wire up existing category-prediction matcher</td><td>Bugfix</td><td>Home</td><td>2</td><td class="impact-medium">Medium</td></tr>
+<tr><td>4</td><td>Wire up existing category-prediction matcher <span class="badge badge-shipped">Shipped</span></td><td>Bugfix</td><td>Home</td><td>2</td><td class="impact-medium">Medium</td></tr>
 <tr><td>5</td><td>Bulk transaction editing</td><td>Idea</td><td>Home</td><td>3</td><td class="impact-medhigh">Medium-High</td></tr>
 <tr><td>6</td><td>Refinance comparison</td><td>Idea</td><td>Loans</td><td>3</td><td class="impact-medhigh">Medium-High</td></tr>
 <tr><td>7</td><td>Traditional vs Roth what-if comparison</td><td>Idea</td><td>Taxes</td><td>3</td><td class="impact-medhigh">Medium-High</td></tr>
@@ -330,11 +330,41 @@ loading issue, live under their own domain heading instead — see Prioritizatio
 <section id="home">
 <h2>Home (Transactions / Spending / Budgets / Account Activity)</h2>
 
-<details class="item" data-type="bugfix" data-status="bugfix" data-domain="Home" data-points="2" data-impact="Medium">
-<summary><span class="badge badge-bugfix">Bugfix</span><span class="title">Wire up existing category-prediction matcher</span><span class="meta">2 pts · Medium impact</span></summary>
+<details class="item" data-type="bugfix" data-status="shipped" data-domain="Home" data-points="2" data-impact="Medium">
+<summary><span class="badge badge-bugfix">Bugfix</span><span class="badge badge-shipped">Shipped</span><span class="title">Wire up existing category-prediction matcher</span><span class="meta">2 pts · Medium impact</span></summary>
 <dl class="field-list">
 <dt>outline</dt><dd><code>predict_transaction_type</code> (<code>src/repositories/transactions.py</code>) already does substring matching of a new description against previously categorized ones and returns a type/category/subcategory guess — but it isn't called from any API route today. Wire it into the add-transaction form and the CSV-import preview so it actually suggests a category instead of sitting disconnected.</dd>
 <dt>why</dt><dd>Cheap, immediate win — the matching logic already exists and works, it's just never invoked anywhere in the live app.</dd>
+<dt>plan</dt><dd>
+  Backend: made the match bidirectional (a short recurring label like "Liberty" and a long one-off string with a
+  unique suffix like an Amazon order ID can now match each other either direction, not just one) via
+  <code>_predict_transaction_type_with_cursor</code>, a shared helper used by both the existing single-description
+  <code>predict_transaction_type</code> and a new <code>predict_transaction_types_batch</code> (one connection,
+  many descriptions - used by CSV import preview, which may need dozens of guesses at once). New routes:
+  <code>GET /api/transactions/predict</code> and <code>POST /api/transactions/predict-batch</code>.<br><br>
+  Frontend: Add Transaction form shows a "Suggested: Category / Subcategory" chip below the description field
+  (debounced, via the new shared <code>frontend/src/hooks/useDebouncedValue.ts</code>) with a one-click Apply
+  that writes directly into the (uncontrolled) category/subcategory fields via a form ref - same imperative-DOM
+  pattern the form's existing "Add Another" reset already used, so no broader controlled-state refactor was
+  needed. CSV import preview auto-fills blank categories via the batch endpoint and marks those cells
+  "predicted" with an editable dropdown (CSV-provided categories stay plain text, unchanged) so a wrong guess
+  can be corrected before confirming the import rather than silently trusted.
+</dd>
+<dt>bug-found-and-fixed</dt><dd>
+  The bidirectional match had a real regression during its own verification: <code>transaction_types</code> has
+  a row with an empty <code>description</code> (a "Manual Deposit" contribution type), and
+  <code>description LIKE '%' || stored_description || '%'</code> degrades to <code>LIKE '%%'</code> when
+  <code>stored_description</code> is empty - which matches <em>every</em> incoming description in SQLite.
+  Combined with <code>ORDER BY LENGTH(description) ASC</code>, that row won every single prediction regardless
+  of input. Fixed with a <code>LENGTH(description) &gt;= 3</code> guard excluding trivial/empty stored
+  descriptions from matching at all, verified against the exact case that broke (and against real "Liberty" →
+  Bills &amp; Utilities/Gas, and a made-up merchant correctly returning no match).
+</dd>
+<dt>files</dt><dd><code>src/repositories/transactions.py</code>, <code>api/models.py</code>, <code>api/main.py</code>,
+<code>frontend/src/hooks/useDebouncedValue.ts</code>, <code>frontend/src/types/index.ts</code>,
+<code>frontend/src/api/client.ts</code>, <code>frontend/src/pages/Transactions.tsx</code>,
+<code>frontend/src/pages/Import.tsx</code>, <code>frontend/src/pages/Taxes.tsx</code> (switched to the
+newly-shared debounce hook instead of its own inline copy)</dd>
 </dl>
 </details>
 

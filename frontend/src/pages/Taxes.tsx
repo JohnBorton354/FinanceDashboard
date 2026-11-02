@@ -16,6 +16,7 @@ import {
 } from 'recharts';
 import { Plus, Trash2, Settings as SettingsIcon } from 'lucide-react';
 import { api } from '../api/client';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { Input } from '../components/Input';
 import { Select } from '../components/Select';
 import { Button } from '../components/Button';
@@ -82,18 +83,6 @@ const EMPTY_JOB: Omit<TaxJob, 'id'> = {
 
 function formatMoney(amount: number): string {
   return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
-}
-
-// Delays committing a fast-changing value (e.g. live form state) until it's
-// stopped changing for delayMs - used to keep the Compare Jobs "what-if"
-// queries from firing a network request on every single keystroke.
-function useDebouncedValue<T>(value: T, delayMs: number): T {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setDebounced(value), delayMs);
-    return () => clearTimeout(timer);
-  }, [value, delayMs]);
-  return debounced;
 }
 
 function formatBracketRange(brackets: TaxBracket[]): { range: string; rate: string }[] {

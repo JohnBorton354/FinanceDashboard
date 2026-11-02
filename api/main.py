@@ -26,6 +26,7 @@ from data_manager import DataManager
 import tax_calculator
 from models import (
     TransactionCreate, TransactionUpdate, TransactionResponse,
+    CategoryPrediction, PredictBatchRequest,
     SavingsAccountCreate, SavingsAccountUpdate, SavingsAccountResponse,
     LoanCreate, LoanUpdate, LoanResponse,
     AssetCreate, AssetUpdate, AssetResponse,
@@ -135,6 +136,21 @@ def get_transactions(
     # Pagination
     df = df.iloc[offset:offset + limit]
     return clean_df_for_json(df)
+
+
+@app.get("/api/transactions/predict", response_model=Optional[CategoryPrediction])
+def predict_transaction_category(description: str, type: Optional[str] = None):
+    """Guess type/category/subcategory for a new description by matching
+    against previously-categorized transactions. Returns null if no match -
+    not a 404, since "no prediction" is an expected, normal outcome."""
+    return data_manager.predict_transaction_type(description, type)
+
+
+@app.post("/api/transactions/predict-batch")
+def predict_transaction_categories_batch(request: PredictBatchRequest):
+    """Same prediction, for many descriptions at once - used by the CSV
+    import preview, which may need a guess for dozens/hundreds of rows."""
+    return data_manager.predict_transaction_types_batch(request.descriptions)
 
 
 @app.get("/api/transactions/{transaction_id}", response_model=TransactionResponse)

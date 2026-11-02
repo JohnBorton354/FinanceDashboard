@@ -1,6 +1,7 @@
 import type {
   Transaction,
   TransactionCreate,
+  CategoryPrediction,
   SavingsAccount,
   Loan,
   Subscription,
@@ -109,6 +110,18 @@ export const api = {
     delete: (id: number) =>
       fetchJson<{ status: string }>(`${API_BASE}/transactions/${id}`, {
         method: 'DELETE',
+      }),
+
+    predict: (description: string, type?: string) => {
+      const params = new URLSearchParams({ description });
+      if (type) params.set('type', type);
+      return fetchJson<CategoryPrediction | null>(`${API_BASE}/transactions/predict?${params}`);
+    },
+
+    predictBatch: (descriptions: string[]) =>
+      fetchJson<Record<string, CategoryPrediction | null>>(`${API_BASE}/transactions/predict-batch`, {
+        method: 'POST',
+        body: JSON.stringify({ descriptions }),
       }),
   },
 

@@ -17,7 +17,14 @@ interface PreviewTransaction {
   is_duplicate: boolean;
   selected: boolean;
   source_name: string | null;
+  // True when category/subcategory were auto-filled by the category-
+  // prediction matcher (the CSV row itself had no category) - distinct
+  // styling + an editable dropdown so a wrong guess can be corrected
+  // before confirming the import, rather than silently trusted.
+  predicted?: boolean;
 }
+
+const PREVIEW_TRANSACTION_TYPES = ['Expense', 'Income', 'Contribution'];
 
 const SOURCE_TYPES = [
   { value: 'credit_card', label: 'Credit Card' },
@@ -143,6 +150,19 @@ export default function Import() {
   });
   const gaps = gapsData?.gaps ?? [];
 
+  // For the editable category dropdown on predicted (auto-filled) preview
+  // rows - scoped per transaction type since categories are type-specific.
+  const categoriesByTypeResults = useQueries({
+    queries: PREVIEW_TRANSACTION_TYPES.map((t) => ({
+      queryKey: ['categories', t],
+      queryFn: () => api.categories.list(t),
+    })),
+  });
+  const categoriesByType: Record<string, string[]> = {};
+  PREVIEW_TRANSACTION_TYPES.forEach((t, i) => {
+    categoriesByType[t] = categoriesByTypeResults[i].data?.categories ?? [];
+  });
+
   // Coverage tab: stats/history/gaps for every source at once
   const coverageStats = useQueries({
     queries: sources.map((s) => ({ queryKey: ['import-stats', s.id], queryFn: () => api.importSources.stats(s.id) })),
@@ -175,17 +195,41 @@ export default function Import() {
 
   const previewMutation = useMutation({
     mutationFn: (file: File) => api.import.preview(file, typeof sourceId === 'number' ? sourceId : undefined),
-    onSuccess: (data) => {
-      setPreview(
-        data.transactions.map((tx) => ({
-          ...tx,
-          selected: !tx.is_duplicate,
-        }))
-      );
+    onSuccess: async (data) => {
+      const initialPreview: PreviewTransaction[] = data.transactions.map((tx) => ({
+        ...tx,
+        selected: !tx.is_duplicate,
+      }));
+      setPreview(initialPreview);
       setFileHash(data.file_hash);
       setDateRange({ start: data.date_range_start, end: data.date_range_end });
       setDuplicateImport(data.duplicate_import ?? null);
       setGapWarning(data.gap_warning ?? null);
+
+      // Auto-fill blank categories (the CSV row itself didn't have one)
+      // using the existing category-prediction matcher. Rows that already
+      // had a category from the CSV are left untouched.
+      const blankDescriptions = [...new Set(initialPreview.filter((tx) => !tx.category).map((tx) => tx.description))];
+      if (blankDescriptions.length === 0) return;
+      try {
+        const predictions = await api.transactions.predictBatch(blankDescriptions);
+        setPreview((prev) =>
+          prev.map((tx) => {
+            if (tx.category) return tx;
+            const prediction = predictions[tx.description];
+            if (!prediction) return tx;
+            return {
+              ...tx,
+              category: prediction.category,
+              subcategory: prediction.subcategory ?? tx.subcategory,
+              predicted: true,
+            };
+          })
+        );
+      } catch {
+        // Prediction is a nice-to-have, not required for import - leave
+        // categories blank (as before) if it fails for any reason.
+      }
     },
   });
 
@@ -236,6 +280,10 @@ export default function Import() {
     setPreview((prev) =>
       prev.map((tx, i) => (i === index ? { ...tx, selected: !tx.selected } : tx))
     );
+  };
+
+  const updatePreviewCategory = (index: number, category: string) => {
+    setPreview((prev) => prev.map((tx, i) => (i === index ? { ...tx, category } : tx)));
   };
 
   const toggleAll = (selected: boolean) => {
@@ -484,7 +532,28 @@ export default function Import() {
                         </td>
                         <td className="p-3">{tx.date}</td>
                         <td className="p-3">{tx.description}</td>
-                        <td className="p-3">{tx.category}</td>
+                        <td className="p-3">
+                          {tx.predicted ? (
+                            <div className="flex items-center gap-1">
+                              <select
+                                value={tx.category}
+                                onChange={(e) => updatePreviewCategory(index, e.target.value)}
+                                className="bg-gray-700 border border-primary/40 rounded px-2 py-1 text-sm"
+                                title="Category guessed from similar past transactions - verify or correct it"
+                              >
+                                {!categoriesByType[tx.type]?.includes(tx.category) && (
+                                  <option value={tx.category}>{tx.category}</option>
+                                )}
+                                {(categoriesByType[tx.type] ?? []).map((c) => (
+                                  <option key={c} value={c}>{c}</option>
+                                ))}
+                              </select>
+                              <span className="text-primary text-xs" title="Auto-filled by category prediction">predicted</span>
+                            </div>
+                          ) : (
+                            tx.category
+                          )}
+                        </td>
                         <td className="p-3">{tx.type}</td>
                         <td className="p-3 text-right">${tx.amount.toFixed(2)}</td>
                         <td className="p-3">

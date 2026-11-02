@@ -44,6 +44,17 @@ class TransactionUpdate(BaseModel):
     import_source_id: Optional[int] = None
 
 
+class CategoryPrediction(BaseModel):
+    description: str
+    type: str
+    category: str
+    subcategory: Optional[str] = None
+
+
+class PredictBatchRequest(BaseModel):
+    descriptions: List[str]
+
+
 class TransactionResponse(BaseModel):
     id: int
     date: str
