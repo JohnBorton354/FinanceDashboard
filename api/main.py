@@ -12,6 +12,7 @@ import sys
 import os
 import io
 import csv
+import re
 import hashlib
 
 # Add src to path for imports
@@ -107,6 +108,7 @@ def get_transactions(
     end_date: Optional[date] = None,
     type: Optional[str] = None,
     category: Optional[str] = None,
+    import_source_id: Optional[int] = None,
     limit: int = Query(default=500, le=5000),
     offset: int = 0
 ):
@@ -124,6 +126,8 @@ def get_transactions(
         df = df[df['type'] == type]
     if category:
         df = df[df['category'] == category]
+    if import_source_id:
+        df = df[df['import_source_id'] == import_source_id]
 
     # Sort by date descending
     df = df.sort_values('date', ascending=False)
@@ -1123,7 +1127,12 @@ def calculate_tax_scenario(request: TaxScenarioRequest):
         'other_credits': request.settings.other_credits,
     }
     job_dict = request.job.model_dump(mode='json')
-    return tax_calculator.calculate_combined_year_taxes(year_data, [job_dict])
+    calculation = tax_calculator.calculate_combined_year_taxes(year_data, [job_dict])
+    # Scoped to this scenario's own filing status, which can differ from the
+    # real selected year's settings - can't just reuse the year's already-
+    # fetched federal_brackets like the main calculator does.
+    federal_brackets = tax_calculator.get_federal_brackets_formatted(request.year, request.settings.filing_status)
+    return {"calculation": calculation, "federal_brackets": federal_brackets}
 
 
 # =============================================================================
@@ -1329,11 +1338,20 @@ def confirm_csv_import(request: ImportConfirmRequest):
 
 
 @app.get("/api/export/csv")
-def export_to_csv():
-    """Export all transactions to CSV"""
+def export_to_csv(import_source_id: Optional[int] = None):
+    """Export transactions to CSV - all of them, or just one import source
+    (e.g. one credit card) when import_source_id is given"""
     df = data_manager.get_transactions_df()
     if df.empty:
         raise HTTPException(status_code=404, detail="No transactions to export")
+
+    filename = "transactions.csv"
+    if import_source_id:
+        df = df[df['import_source_id'] == import_source_id]
+        if df.empty:
+            raise HTTPException(status_code=404, detail="No transactions to export for this source")
+        source_name = re.sub(r'[^a-zA-Z0-9_-]+', '_', str(df['source'].iloc[0])).strip('_').lower()
+        filename = f"transactions_{source_name or import_source_id}.csv"
 
     output = io.StringIO()
     df.to_csv(output, index=False)
@@ -1342,7 +1360,7 @@ def export_to_csv():
     return StreamingResponse(
         io.BytesIO(output.getvalue().encode()),
         media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=transactions.csv"}
+        headers={"Content-Disposition": f"attachment; filename={filename}"}
     )
 
 

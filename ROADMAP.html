@@ -213,8 +213,8 @@ questions blocking a move to Planned).</p>
 </thead>
 <tbody>
 <tr><td>1</td><td>Extra-payment what-if calculator <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Loans</td><td>2</td><td class="impact-medhigh">Medium-High</td></tr>
-<tr><td>2</td><td>Amount-range filter on Transactions</td><td>Idea</td><td>Home</td><td>1</td><td class="impact-low">Low</td></tr>
-<tr><td>3</td><td>Per-card transaction history view + export</td><td>Idea</td><td>Data</td><td>2</td><td class="impact-medium">Medium</td></tr>
+<tr><td>2</td><td>Amount-range filter on Transactions <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Home</td><td>1</td><td class="impact-low">Low</td></tr>
+<tr><td>3</td><td>Per-card transaction history view + export <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Data</td><td>2</td><td class="impact-medium">Medium</td></tr>
 <tr><td>4</td><td>Wire up existing category-prediction matcher</td><td>Bugfix</td><td>Home</td><td>2</td><td class="impact-medium">Medium</td></tr>
 <tr><td>5</td><td>Bulk transaction editing</td><td>Idea</td><td>Home</td><td>3</td><td class="impact-medhigh">Medium-High</td></tr>
 <tr><td>6</td><td>Refinance comparison</td><td>Idea</td><td>Loans</td><td>3</td><td class="impact-medhigh">Medium-High</td></tr>
@@ -362,11 +362,13 @@ loading issue, live under their own domain heading instead — see Prioritizatio
 </dl>
 </details>
 
-<details class="item" data-type="idea" data-status="idea" data-domain="Home" data-points="1" data-impact="Low">
-<summary><span class="badge badge-idea">Idea</span><span class="title">Amount-range filter on Transactions page</span><span class="meta">1 pt · Low impact</span></summary>
+<details class="item" data-type="idea" data-status="shipped" data-domain="Home" data-points="1" data-impact="Low">
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Amount-range filter on Transactions page</span><span class="meta">1 pt · Low impact</span></summary>
 <dl class="field-list">
 <dt>outline</dt><dd>Filter by min/max amount, alongside the existing date/type/category/description filters.</dd>
 <dt>why</dt><dd>Sorting by amount exists; filtering by a range doesn't — small gap, easy win.</dd>
+<dt>plan</dt><dd>Frontend-only, client-side filter — matches the existing <code>description</code> filter's pattern (filtered in the same <code>useMemo</code> after the already-fetched transactions come back, rather than adding new backend query params). Added <code>minAmount</code>/<code>maxAmount</code> to filter state, two new number inputs in the filter bar.</dd>
+<dt>files</dt><dd><code>frontend/src/pages/Transactions.tsx</code> (no backend changes)</dd>
 </dl>
 </details>
 
@@ -591,7 +593,21 @@ loading issue, live under their own domain heading instead — see Prioritizatio
   <code>TaxCalculation</code>, add <code>api.tax.calculateScenario(year, settings, job)</code>.<br>
   5) <code>frontend/src/pages/Taxes.tsx</code>: new "Compare Jobs" tab — two job-scenario forms, live
   side-by-side results (Take Home / Retirement Contributions / Net Worth Increase) with a winner highlight per
-  metric.
+  metric.<br>
+  6) Follow-up: surfaced the actual rates behind those numbers, not just the outputs — <code>POST
+  /api/tax/calculate</code> now also returns <code>federal_brackets</code> (scoped to the comparison's own
+  filing status, which can differ from the real selected year's settings, so it can't just reuse the
+  already-fetched year-level brackets); the response shape changed from a bare calculation to
+  <code>{calculation, federal_brackets}</code> (<code>TaxScenarioResult</code>). Frontend: a shared Federal
+  Brackets panel (shown once, since filing status is shared between both jobs), a live per-job State Rate
+  display reusing the existing <code>StateRateDisplay</code> component (right under each job's State field,
+  since state genuinely differs per job), and two new Comparison rows — "Federal + FICA Tax" and "State/City
+  Tax" (the actual dollar amounts, lower-is-better) alongside "Effective Tax Rate" (the blended %,
+  lower-is-better) — so the comparison shows not just which job nets more but exactly how much of the
+  difference is state-tax-driven vs. federal/FICA. Verified against California (progressive brackets) vs. New
+  Hampshire (no income tax) on identical $120k/10% scenarios: Federal+FICA tied exactly at $24,327 as expected
+  (identical salary/contributions/filing status), State/City Tax showed $5,265 vs $0, and Take Home/Effective
+  Rate deltas reconciled to the cent.
 </dd>
 <dt>files</dt><dd><code>src/tax_calculator.py</code>, <code>api/models.py</code>, <code>api/main.py</code>,
 <code>frontend/src/types/index.ts</code>, <code>frontend/src/api/client.ts</code>,
@@ -603,11 +619,13 @@ loading issue, live under their own domain heading instead — see Prioritizatio
 <section id="data">
 <h2>Data (Subscriptions / Import &amp; Export)</h2>
 
-<details class="item" data-type="idea" data-status="idea" data-domain="Data" data-points="2" data-impact="Medium">
-<summary><span class="badge badge-idea">Idea</span><span class="title">Per-card transaction history view + export</span><span class="meta">2 pts · Medium impact</span></summary>
+<details class="item" data-type="idea" data-status="shipped" data-domain="Data" data-points="2" data-impact="Medium">
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Per-card transaction history view + export</span><span class="meta">2 pts · Medium impact</span></summary>
 <dl class="field-list">
 <dt>outline</dt><dd>A view (and CSV export) scoped to one <code>import_sources</code> entry (e.g. "just this credit card"), not just the global all-transactions table/export.</dd>
 <dt>why</dt><dd><code>transactions.import_source_id</code> and <code>import_sources.source_type = 'credit_card'</code> already exist and link every transaction to the card it came from, but nothing surfaces a per-card history, and <code>/api/export/csv</code> always exports everything with no source filter — the data model already supports this, the UI/route just don't expose it.</dd>
+<dt>plan</dt><dd>Added <code>import_source_id</code> filtering to <code>GET /api/transactions</code> and <code>GET /api/export/csv</code> (pandas-level filter on the already-joined <code>source</code> column, matching the existing style of those two routes). Scoped export derives a sanitized filename from the source name (e.g. <code>transactions_chase.csv</code>). Frontend: added a "Source" filter dropdown to the Transactions page (reusing the <code>importSources</code> query already fetched for the Add modal) and a dynamically-labeled "Export &lt;Source&gt; CSV" button that carries the current filter through to the export link.</dd>
+<dt>files</dt><dd><code>api/main.py</code>, <code>frontend/src/api/client.ts</code>, <code>frontend/src/pages/Transactions.tsx</code></dd>
 </dl>
 </details>
 

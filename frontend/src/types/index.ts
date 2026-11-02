@@ -344,6 +344,11 @@ export interface TaxYearDetail {
   federal_brackets: TaxBracket[];
 }
 
+export interface TaxScenarioResult {
+  calculation: TaxCalculation;
+  federal_brackets: TaxBracket[];
+}
+
 export interface ImportSource {
   id: number;
   name: string;

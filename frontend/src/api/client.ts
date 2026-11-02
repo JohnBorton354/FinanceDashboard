@@ -16,7 +16,7 @@ import type {
   Profile,
   Asset,
   TaxYearSettings,
-  TaxCalculation,
+  TaxScenarioResult,
   TaxJob,
   TaxYearDetail,
   ImportSource,
@@ -81,12 +81,13 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
 export const api = {
   // Transactions
   transactions: {
-    list: (filters?: { startDate?: string; endDate?: string; type?: string; category?: string; limit?: number }) => {
+    list: (filters?: { startDate?: string; endDate?: string; type?: string; category?: string; importSourceId?: number; limit?: number }) => {
       const params = new URLSearchParams();
       if (filters?.startDate) params.set('start_date', filters.startDate);
       if (filters?.endDate) params.set('end_date', filters.endDate);
       if (filters?.type) params.set('type', filters.type);
       if (filters?.category) params.set('category', filters.category);
+      if (filters?.importSourceId) params.set('import_source_id', String(filters.importSourceId));
       params.set('limit', String(filters?.limit || 5000)); // Default to 5000 to get all
       return fetchJson<Transaction[]>(`${API_BASE}/transactions?${params}`);
     },
@@ -447,7 +448,7 @@ export const api = {
       }),
 
     calculateScenario: (year: number, settings: TaxYearSettings, job: Omit<TaxJob, 'id'>) =>
-      fetchJson<TaxCalculation>(`${API_BASE}/tax/calculate`, {
+      fetchJson<TaxScenarioResult>(`${API_BASE}/tax/calculate`, {
         method: 'POST',
         body: JSON.stringify({ year, settings, job }),
       }),
@@ -631,6 +632,7 @@ export const api = {
   },
 
   export: {
-    csv: () => `${API_BASE}/export/csv`,
+    csv: (importSourceId?: number) =>
+      importSourceId ? `${API_BASE}/export/csv?import_source_id=${importSourceId}` : `${API_BASE}/export/csv`,
   },
 };

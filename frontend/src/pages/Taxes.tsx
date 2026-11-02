@@ -208,9 +208,11 @@ function MedicareTooltip({ detail }: { detail: MedicareDetail }) {
 function JobScenarioForm({
   job,
   onChange,
+  stateRate,
 }: {
   job: Omit<TaxJob, 'id'>;
   onChange: React.Dispatch<React.SetStateAction<Omit<TaxJob, 'id'>>>;
+  stateRate?: StateRateInfo;
 }) {
   return (
     <div className="space-y-3">
@@ -219,6 +221,12 @@ function JobScenarioForm({
         <Select label="State" value={job.state} onChange={(e) => onChange((f) => ({ ...f, state: e.target.value }))} options={US_STATES} />
         <Input label="City (optional)" value={job.city} onChange={(e) => onChange((f) => ({ ...f, city: e.target.value }))} />
       </div>
+      {stateRate && (
+        <div className="text-xs bg-gray-700/30 rounded p-2">
+          <span className="text-gray-400">State tax rate ({job.state || 'none'}): </span>
+          <StateRateDisplay info={stateRate} />
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-3">
         <Input label="Salary" type="number" value={job.salary} onChange={(e) => onChange((f) => ({ ...f, salary: parseFloat(e.target.value) || 0 }))} />
         <Input label="Bonus" type="number" value={job.bonus} onChange={(e) => onChange((f) => ({ ...f, bonus: parseFloat(e.target.value) || 0 }))} />
@@ -321,16 +329,21 @@ export default function Taxes() {
   const debouncedJobA = useDebouncedValue(jobA, 400);
   const debouncedJobB = useDebouncedValue(jobB, 400);
 
-  const { data: calcA } = useQuery({
+  const { data: resultA } = useQuery({
     queryKey: ['tax-compare', selectedYear, debouncedCompareSettings, debouncedJobA],
     queryFn: () => api.tax.calculateScenario(selectedYear, debouncedCompareSettings, debouncedJobA),
     placeholderData: keepPreviousData,
   });
-  const { data: calcB } = useQuery({
+  const { data: resultB } = useQuery({
     queryKey: ['tax-compare', selectedYear, debouncedCompareSettings, debouncedJobB],
     queryFn: () => api.tax.calculateScenario(selectedYear, debouncedCompareSettings, debouncedJobB),
     placeholderData: keepPreviousData,
   });
+  const calcA = resultA?.calculation;
+  const calcB = resultB?.calculation;
+  // Federal brackets only depend on year + filing status, which are shared
+  // between both scenarios, so either side's response works here.
+  const compareFederalBrackets = resultA?.federal_brackets ?? [];
 
   const invalidateYear = () => {
     queryClient.invalidateQueries({ queryKey: ['tax-year', selectedYear] });
@@ -866,14 +879,30 @@ export default function Taxes() {
             </p>
           </div>
 
+          {compareFederalBrackets.length > 0 && (
+            <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+              <h2 className="text-sm font-semibold mb-2 text-gray-300">
+                Federal Brackets ({compareSettings.filing_status}) - applies to both jobs, shown once
+              </h2>
+              <div className="grid grid-cols-7 gap-2 text-xs">
+                {formatBracketRange(compareFederalBrackets).map((row, i) => (
+                  <div key={i}>
+                    <div className="text-gray-400">{row.range}</div>
+                    <div className="font-medium">{row.rate}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-6">
             <div className="bg-gray-800 rounded-lg p-4 border border-blue-700">
               <h2 className="font-semibold text-blue-400 mb-3">{jobA.label || 'Job A'}</h2>
-              <JobScenarioForm job={jobA} onChange={setJobA} />
+              <JobScenarioForm job={jobA} onChange={setJobA} stateRate={calcA?.jobs[0]?.state_rate} />
             </div>
             <div className="bg-gray-800 rounded-lg p-4 border border-green-700">
               <h2 className="font-semibold text-green-400 mb-3">{jobB.label || 'Job B'}</h2>
-              <JobScenarioForm job={jobB} onChange={setJobB} />
+              <JobScenarioForm job={jobB} onChange={setJobB} stateRate={calcB?.jobs[0]?.state_rate} />
             </div>
           </div>
 
@@ -891,20 +920,24 @@ export default function Taxes() {
                 </thead>
                 <tbody>
                   {[
-                    { label: 'Take Home', a: calcA.take_home, b: calcB.take_home },
-                    { label: 'Retirement Contributions (incl. employer)', a: calcA.retirement_contributions.total, b: calcB.retirement_contributions.total },
-                    { label: 'Net Worth Increase', a: calcA.net_worth_increase, b: calcB.net_worth_increase, emphasize: true },
+                    { label: 'Federal + FICA Tax', a: calcA.jobs[0].allocated_federal_fica, b: calcB.jobs[0].allocated_federal_fica, lowerIsBetter: true, tieThreshold: 0.5 },
+                    { label: 'State/City Tax', a: calcA.jobs[0].state_tax + calcA.jobs[0].city_tax, b: calcB.jobs[0].state_tax + calcB.jobs[0].city_tax, lowerIsBetter: true, tieThreshold: 0.5 },
+                    { label: 'Effective Tax Rate', a: calcA.effective_rate, b: calcB.effective_rate, lowerIsBetter: true, tieThreshold: 0.01, isPercent: true },
+                    { label: 'Take Home', a: calcA.take_home, b: calcB.take_home, tieThreshold: 0.5 },
+                    { label: 'Retirement Contributions (incl. employer)', a: calcA.retirement_contributions.total, b: calcB.retirement_contributions.total, tieThreshold: 0.5 },
+                    { label: 'Net Worth Increase', a: calcA.net_worth_increase, b: calcB.net_worth_increase, emphasize: true, tieThreshold: 0.5 },
                   ].map((row) => {
-                    const aWins = row.a > row.b;
-                    const bWins = row.b > row.a;
+                    const format = (v: number) => (row.isPercent ? `${v.toFixed(2)}%` : formatMoney(v));
+                    const aWins = row.lowerIsBetter ? row.a < row.b : row.a > row.b;
+                    const bWins = row.lowerIsBetter ? row.b < row.a : row.b > row.a;
                     const diff = Math.abs(row.a - row.b);
                     return (
                       <tr key={row.label} className="border-t border-gray-700">
                         <td className={`py-2 ${row.emphasize ? 'font-semibold text-gray-200' : 'text-gray-400'}`}>{row.label}</td>
-                        <td className={`py-2 text-right font-medium ${aWins ? 'text-green-400' : 'text-white'}`}>{formatMoney(row.a)}</td>
-                        <td className={`py-2 text-right font-medium ${bWins ? 'text-green-400' : 'text-white'}`}>{formatMoney(row.b)}</td>
+                        <td className={`py-2 text-right font-medium ${aWins ? 'text-green-400' : 'text-white'}`}>{format(row.a)}</td>
+                        <td className={`py-2 text-right font-medium ${bWins ? 'text-green-400' : 'text-white'}`}>{format(row.b)}</td>
                         <td className="py-2 text-right text-xs text-gray-400">
-                          {diff > 0.5 ? `${aWins ? (jobA.label || 'Job A') : (jobB.label || 'Job B')} +${formatMoney(diff)}` : 'Tie'}
+                          {diff > row.tieThreshold ? `${aWins ? (jobA.label || 'Job A') : (jobB.label || 'Job B')} ${row.lowerIsBetter ? '-' : '+'}${format(diff)}` : 'Tie'}
                         </td>
                       </tr>
                     );

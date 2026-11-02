@@ -45,6 +45,9 @@ export default function Transactions() {
     type: '',
     category: '',
     description: '',
+    minAmount: '',
+    maxAmount: '',
+    sourceId: '',
   });
   const [selectedType, setSelectedType] = useState<string>('Expense');
   const [sortField, setSortField] = useState<SortField>('date');
@@ -69,12 +72,13 @@ export default function Transactions() {
   const dateRange = getDateRange();
 
   const { data: transactions, isLoading } = useQuery({
-    queryKey: ['transactions', { ...dateRange, type: filters.type, category: filters.category }],
+    queryKey: ['transactions', { ...dateRange, type: filters.type, category: filters.category, sourceId: filters.sourceId }],
     queryFn: () => api.transactions.list({
       startDate: dateRange.startDate,
       endDate: dateRange.endDate,
       type: filters.type || undefined,
       category: filters.category || undefined,
+      importSourceId: filters.sourceId ? parseInt(filters.sourceId) : undefined,
     }),
   });
 
@@ -107,6 +111,16 @@ export default function Transactions() {
       );
     }
 
+    // Filter by amount range
+    const minAmount = parseFloat(filters.minAmount);
+    if (!isNaN(minAmount)) {
+      result = result.filter(tx => tx.amount >= minAmount);
+    }
+    const maxAmount = parseFloat(filters.maxAmount);
+    if (!isNaN(maxAmount)) {
+      result = result.filter(tx => tx.amount <= maxAmount);
+    }
+
     // Sort
     result.sort((a, b) => {
       let comparison = 0;
@@ -131,7 +145,7 @@ export default function Transactions() {
     });
 
     return result;
-  }, [transactions, filters.description, sortField, sortDirection]);
+  }, [transactions, filters.description, filters.minAmount, filters.maxAmount, sortField, sortDirection]);
 
   // Calculate totals for displayed transactions
   const transactionTotals = useMemo(() => {
@@ -231,7 +245,7 @@ export default function Transactions() {
 
   const clearFilters = () => {
     setQuickRange('all');
-    setFilters({ startDate: '', endDate: '', type: '', category: '', description: '' });
+    setFilters({ startDate: '', endDate: '', type: '', category: '', description: '', minAmount: '', maxAmount: '', sourceId: '' });
   };
 
   useEffect(() => {
@@ -290,6 +304,14 @@ export default function Transactions() {
             ...(allExpenseCategories?.categories || []).map((c) => ({ value: c, label: c })),
           ]}
         />
+        <Select
+          value={filters.sourceId}
+          onChange={(e) => setFilters({ ...filters, sourceId: e.target.value })}
+          options={[
+            { value: '', label: 'All Sources' },
+            ...importSources.map((s) => ({ value: String(s.id), label: s.name })),
+          ]}
+        />
         <Input
           type="text"
           placeholder="Search description..."
@@ -297,9 +319,28 @@ export default function Transactions() {
           onChange={(e) => setFilters({ ...filters, description: e.target.value })}
           className="min-w-[200px]"
         />
+        <Input
+          type="number"
+          placeholder="Min Amount"
+          value={filters.minAmount}
+          onChange={(e) => setFilters({ ...filters, minAmount: e.target.value })}
+          className="w-32"
+        />
+        <Input
+          type="number"
+          placeholder="Max Amount"
+          value={filters.maxAmount}
+          onChange={(e) => setFilters({ ...filters, maxAmount: e.target.value })}
+          className="w-32"
+        />
         <Button variant="secondary" onClick={clearFilters}>
           Clear
         </Button>
+        <a href={api.export.csv(filters.sourceId ? parseInt(filters.sourceId) : undefined)} download>
+          <Button variant="secondary">
+            {filters.sourceId ? `Export ${importSources.find((s) => String(s.id) === filters.sourceId)?.name ?? 'Source'} CSV` : 'Export CSV'}
+          </Button>
+        </a>
         <div className="flex-1" />
         <div className="text-right self-center">
           <span className="text-gray-400">{filteredAndSortedTransactions.length} transactions</span>
