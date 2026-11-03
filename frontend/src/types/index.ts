@@ -356,6 +356,27 @@ export interface TaxScenarioResult {
   federal_brackets: TaxBracket[];
 }
 
+export interface RetirementWithdrawalOutcome {
+  federal_tax: number;
+  state_tax: number;
+  total_tax: number;
+  net_spendable: number;
+  effective_rate: number;
+}
+
+export interface RetirementWithdrawalResult {
+  years_until_retirement: number;
+  inflation_rate: number;
+  base_year: number;
+  future_withdrawal: number;
+  inflated_standard_deduction: number;
+  inflated_federal_brackets: TaxBracket[];
+  taxable_income: number;
+  traditional: RetirementWithdrawalOutcome;
+  roth: RetirementWithdrawalOutcome;
+  roth_advantage: number;
+}
+
 export interface ImportSource {
   id: number;
   name: string;

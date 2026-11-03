@@ -55,6 +55,20 @@ class PredictBatchRequest(BaseModel):
     descriptions: List[str]
 
 
+class TransactionBulkUpdateRequest(BaseModel):
+    """Applies the same type/category/subcategory to many transactions at
+    once. Any field left as None is not touched on any of them - matches
+    the single-transaction update's "omit to leave unchanged" convention."""
+    transaction_ids: List[int]
+    type: Optional[str] = None
+    category: Optional[str] = None
+    subcategory: Optional[str] = None
+
+
+class TransactionBulkDeleteRequest(BaseModel):
+    transaction_ids: List[int]
+
+
 class TransactionResponse(BaseModel):
     id: int
     date: str
@@ -524,12 +538,25 @@ class TaxJobResponse(TaxJobCreate):
 
 
 class TaxScenarioRequest(BaseModel):
-    """A single hypothetical job, evaluated statelessly - never persisted to
-    tax_jobs. Powers the Taxes tab's "Compare Jobs" tool (e.g. comparing two
-    job offers) without polluting real tax history with scratch entries."""
+    """One or more hypothetical jobs, evaluated statelessly - never persisted
+    to tax_jobs. Powers the Taxes tab's "Compare Jobs" and "Roth vs
+    Traditional" tools (e.g. comparing two job offers, or a different
+    contribution split on the real jobs) without polluting real tax history
+    with scratch entries."""
     year: int
     settings: TaxYearSettings
-    job: TaxJobCreate
+    jobs: List[TaxJobCreate]
+
+
+class RetirementWithdrawalRequest(BaseModel):
+    """Projects the tax on a hypothetical retirement withdrawal, inflating
+    both the withdrawal and the federal/state brackets forward by
+    years_until_retirement at inflation_rate (e.g. 0.025 for 2.5%/year)."""
+    annual_withdrawal: float
+    years_until_retirement: int
+    inflation_rate: float = 0.025
+    filing_status: str = "Single"
+    state: str = ""
 
 
 # =============================================================================

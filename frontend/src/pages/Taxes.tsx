@@ -255,7 +255,7 @@ function JobScenarioForm({
   );
 }
 
-type ViewMode = 'calculator' | 'history' | 'contributions' | 'compare';
+type ViewMode = 'calculator' | 'history' | 'contributions' | 'compare' | 'rothVsTraditional';
 
 export default function Taxes() {
   const queryClient = useQueryClient();
@@ -280,6 +280,16 @@ export default function Taxes() {
   const [compareSettings, setCompareSettings] = useState<TaxYearSettings>(DEFAULT_SETTINGS);
   const [jobA, setJobA] = useState<Omit<TaxJob, 'id'>>({ ...EMPTY_JOB, label: 'Job A' });
   const [jobB, setJobB] = useState<Omit<TaxJob, 'id'>>({ ...EMPTY_JOB, label: 'Job B' });
+
+  // Roth vs Traditional: shift the real jobs' retirement split (traditional
+  // vs Roth %) while holding every other number constant, to isolate the
+  // tax effect of the split itself - and project the tax on an expected
+  // retirement withdrawal under each approach.
+  const [rothShiftPct, setRothShiftPct] = useState(50);
+  const [withdrawalAmount, setWithdrawalAmount] = useState(60000);
+  const [yearsUntilRetirement, setYearsUntilRetirement] = useState(25);
+  const [withdrawalInflationRate, setWithdrawalInflationRate] = useState(2.5);
+  const [withdrawalState, setWithdrawalState] = useState('');
 
   const { data: yearsData } = useQuery({ queryKey: ['tax-years'], queryFn: api.tax.listYears });
   const years = yearsData?.years ?? [];
@@ -307,6 +317,17 @@ export default function Taxes() {
     if (yearDetail?.settings) setCompareSettings(yearDetail.settings);
   }, [yearDetail?.settings, selectedYear]);
 
+  // Default the slider to the real jobs' actual current split (so it starts
+  // showing "no change") and the withdrawal state to the first real job's
+  // state, re-syncing whenever the selected year's jobs load/change.
+  useEffect(() => {
+    const realJobs = yearDetail?.jobs ?? [];
+    const totalPct = realJobs.reduce((s, j) => s + j.retirement_pct_traditional + j.retirement_pct_roth, 0);
+    const rothPct = realJobs.reduce((s, j) => s + j.retirement_pct_roth, 0);
+    setRothShiftPct(totalPct > 0 ? Math.round((rothPct / totalPct) * 100) : 50);
+    setWithdrawalState(realJobs[0]?.state ?? '');
+  }, [yearDetail?.jobs, selectedYear]);
+
   const jobs = yearDetail?.jobs ?? [];
   const calc = yearDetail?.calculation;
   const federalBrackets = yearDetail?.federal_brackets ?? [];
@@ -320,12 +341,12 @@ export default function Taxes() {
 
   const { data: resultA } = useQuery({
     queryKey: ['tax-compare', selectedYear, debouncedCompareSettings, debouncedJobA],
-    queryFn: () => api.tax.calculateScenario(selectedYear, debouncedCompareSettings, debouncedJobA),
+    queryFn: () => api.tax.calculateScenario(selectedYear, debouncedCompareSettings, [debouncedJobA]),
     placeholderData: keepPreviousData,
   });
   const { data: resultB } = useQuery({
     queryKey: ['tax-compare', selectedYear, debouncedCompareSettings, debouncedJobB],
-    queryFn: () => api.tax.calculateScenario(selectedYear, debouncedCompareSettings, debouncedJobB),
+    queryFn: () => api.tax.calculateScenario(selectedYear, debouncedCompareSettings, [debouncedJobB]),
     placeholderData: keepPreviousData,
   });
   const calcA = resultA?.calculation;
@@ -333,6 +354,47 @@ export default function Taxes() {
   // Federal brackets only depend on year + filing status, which are shared
   // between both scenarios, so either side's response works here.
   const compareFederalBrackets = resultA?.federal_brackets ?? [];
+
+  // Roth vs Traditional - current year: redistribute the real jobs' total
+  // retirement % between traditional/Roth per the slider, keeping every
+  // other number (salary, employer match, state, HSA...) identical, so the
+  // comparison isolates just the tax effect of the split.
+  const debouncedRothShiftPct = useDebouncedValue(rothShiftPct, 300);
+  const whatIfJobs = useMemo(
+    () =>
+      jobs.map((j) => {
+        const totalPct = j.retirement_pct_traditional + j.retirement_pct_roth;
+        const rothShareDollars = totalPct * (debouncedRothShiftPct / 100);
+        return { ...j, retirement_pct_roth: rothShareDollars, retirement_pct_traditional: totalPct - rothShareDollars };
+      }),
+    [jobs, debouncedRothShiftPct]
+  );
+  const { data: rothShiftResult } = useQuery({
+    queryKey: ['tax-roth-shift', selectedYear, settingsForm, whatIfJobs],
+    queryFn: () => api.tax.calculateScenario(selectedYear, settingsForm, whatIfJobs),
+    enabled: jobs.length > 0,
+    placeholderData: keepPreviousData,
+  });
+  const rothShiftCalc = rothShiftResult?.calculation;
+
+  // Roth vs Traditional - at retirement: project the tax on an expected
+  // annual withdrawal, inflating brackets/deduction/the withdrawal itself
+  // forward by years_until_retirement at the assumed inflation rate.
+  const debouncedWithdrawalInputs = useDebouncedValue(
+    {
+      annual_withdrawal: withdrawalAmount,
+      years_until_retirement: yearsUntilRetirement,
+      inflation_rate: withdrawalInflationRate / 100,
+      filing_status: settingsForm.filing_status,
+      state: withdrawalState,
+    },
+    400
+  );
+  const { data: withdrawalResult } = useQuery({
+    queryKey: ['tax-retirement-withdrawal', debouncedWithdrawalInputs],
+    queryFn: () => api.tax.calculateRetirementWithdrawal(debouncedWithdrawalInputs),
+    placeholderData: keepPreviousData,
+  });
 
   const invalidateYear = () => {
     queryClient.invalidateQueries({ queryKey: ['tax-year', selectedYear] });
@@ -496,6 +558,12 @@ export default function Taxes() {
           onClick={() => setViewMode('compare')}
         >
           Compare Jobs
+        </button>
+        <button
+          className={`px-4 py-2 rounded-t font-medium ${viewMode === 'rothVsTraditional' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}
+          onClick={() => setViewMode('rothVsTraditional')}
+        >
+          Roth vs Traditional
         </button>
       </div>
 
@@ -935,6 +1003,199 @@ export default function Taxes() {
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {viewMode === 'rothVsTraditional' && (
+        <div className="space-y-6">
+          <p className="text-sm text-gray-400">
+            Traditional contributions lower your taxable income now but are taxed as ordinary income when
+            withdrawn in retirement. Roth contributions are taxed now but withdraw tax-free later. These two
+            tools show both halves of that trade-off using your real {selectedYear} jobs.
+          </p>
+
+          <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+            <h2 className="text-lg font-semibold mb-1">This Year: Shift the Contribution Split</h2>
+            <p className="text-xs text-gray-400 mb-4">
+              Keeps every job's total retirement contribution % the same - only how much of it is Traditional
+              vs Roth changes. Uses the real {selectedYear} jobs from the Tax Calculator tab; nothing here is saved.
+            </p>
+            {jobs.length === 0 ? (
+              <p className="text-sm text-gray-400">Add a job for {selectedYear} in the Tax Calculator tab first.</p>
+            ) : (
+              <>
+                <div className="mb-4">
+                  <div className="flex justify-between text-sm mb-1">
+                    <span className="text-gray-400">All Traditional</span>
+                    <span className="font-semibold">
+                      {rothShiftPct}% Roth / {100 - rothShiftPct}% Traditional
+                    </span>
+                    <span className="text-gray-400">All Roth</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={rothShiftPct}
+                    onChange={(e) => setRothShiftPct(parseInt(e.target.value, 10))}
+                    className="w-full accent-primary"
+                  />
+                </div>
+                {calc && rothShiftCalc && (
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="text-gray-400 text-left">
+                        <th className="pb-2 font-normal"></th>
+                        <th className="pb-2 font-normal text-right">Current Split</th>
+                        <th className="pb-2 font-normal text-right">What-If</th>
+                        <th className="pb-2 font-normal text-right">Difference</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[
+                        { label: 'AGI', a: calc.agi, b: rothShiftCalc.agi, lowerIsBetter: true },
+                        { label: 'Federal Tax', a: calc.federal_tax, b: rothShiftCalc.federal_tax, lowerIsBetter: true },
+                        { label: 'Take Home', a: calc.take_home, b: rothShiftCalc.take_home },
+                        { label: 'Net Worth Increase', a: calc.net_worth_increase, b: rothShiftCalc.net_worth_increase, emphasize: true },
+                      ].map((row) => {
+                        const diff = row.b - row.a;
+                        const diffGood = row.lowerIsBetter ? diff < 0 : diff > 0;
+                        return (
+                          <tr key={row.label} className="border-t border-gray-700">
+                            <td className={`py-2 ${row.emphasize ? 'font-semibold text-gray-200' : 'text-gray-400'}`}>{row.label}</td>
+                            <td className="py-2 text-right">{formatMoney(row.a)}</td>
+                            <td className="py-2 text-right font-medium">{formatMoney(row.b)}</td>
+                            <td className={`py-2 text-right font-medium ${diff === 0 ? 'text-gray-400' : diffGood ? 'text-green-400' : 'text-red-400'}`}>
+                              {diff === 0 ? '—' : `${diff > 0 ? '+' : ''}${formatMoney(diff)}`}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+            <h2 className="text-lg font-semibold mb-1">At Retirement: Estimate the Withdrawal Tax</h2>
+            <p className="text-xs text-gray-400 mb-4">
+              Projects your expected annual withdrawal and today's tax brackets/standard deduction forward by
+              the assumed inflation rate, then compares what you'd actually keep: a Traditional withdrawal is
+              taxed as ordinary income (no FICA on retirement distributions); a Roth withdrawal is tax-free.
+            </p>
+            <div className="grid grid-cols-4 gap-4 mb-4">
+              <Input
+                label="Expected Annual Withdrawal (today's $)"
+                type="number"
+                value={withdrawalAmount}
+                onChange={(e) => setWithdrawalAmount(parseFloat(e.target.value) || 0)}
+              />
+              <Input
+                label="Years Until Retirement"
+                type="number"
+                value={yearsUntilRetirement}
+                onChange={(e) => setYearsUntilRetirement(parseInt(e.target.value, 10) || 0)}
+              />
+              <Input
+                label="Assumed Inflation Rate (%/yr)"
+                type="number"
+                step="0.1"
+                value={withdrawalInflationRate}
+                onChange={(e) => setWithdrawalInflationRate(parseFloat(e.target.value) || 0)}
+              />
+              <Select
+                label="State in Retirement"
+                value={withdrawalState}
+                onChange={(e) => setWithdrawalState(e.target.value)}
+                options={US_STATES}
+              />
+            </div>
+
+            {withdrawalResult && (
+              <>
+                <p className="text-sm text-gray-300 mb-3">
+                  By then, {formatMoney(withdrawalAmount)}/year in today's dollars is about{' '}
+                  <span className="font-semibold">{formatMoney(withdrawalResult.future_withdrawal)}</span>/year,
+                  with the standard deduction projected to{' '}
+                  {formatMoney(withdrawalResult.inflated_standard_deduction)} (filing {settingsForm.filing_status}).
+                </p>
+                <div className="grid grid-cols-2 gap-6">
+                  <div className="rounded-lg border border-gray-700 p-3">
+                    <h3 className="font-semibold text-red-400 mb-2">Traditional Withdrawal</h3>
+                    <div className="space-y-1 text-sm">
+                      <div className="flex justify-between">
+                        <span className="text-gray-400">Federal Tax</span>
+                        <span>{formatMoney(withdrawalResult.traditional.federal_tax)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-400">State Tax</span>
+                        <span>{formatMoney(withdrawalResult.traditional.state_tax)}</span>
+                      </div>
+                      <div className="flex justify-between border-t border-gray-700 pt-1">
+                        <span className="text-gray-400 font-semibold">Total Tax</span>
+                        <span className="font-semibold text-red-400">{formatMoney(withdrawalResult.traditional.total_tax)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-300">Effective Rate</span>
+                        <span>{withdrawalResult.traditional.effective_rate.toFixed(2)}%</span>
+                      </div>
+                      <div className="flex justify-between font-bold pt-1">
+                        <span>Net Spendable</span>
+                        <span className="text-green-400">{formatMoney(withdrawalResult.traditional.net_spendable)}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-green-700 p-3 bg-green-900/10">
+                    <h3 className="font-semibold text-green-400 mb-2">Roth Withdrawal</h3>
+                    <div className="space-y-1 text-sm">
+                      <div className="flex justify-between">
+                        <span className="text-gray-400">Federal Tax</span>
+                        <span>$0</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-400">State Tax</span>
+                        <span>$0</span>
+                      </div>
+                      <div className="flex justify-between border-t border-gray-700 pt-1">
+                        <span className="text-gray-400 font-semibold">Total Tax</span>
+                        <span className="font-semibold">$0</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-300">Effective Rate</span>
+                        <span>0.00%</span>
+                      </div>
+                      <div className="flex justify-between font-bold pt-1">
+                        <span>Net Spendable</span>
+                        <span className="text-green-400">{formatMoney(withdrawalResult.roth.net_spendable)}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <p className="text-sm text-center mt-4 text-gray-300">
+                  Withdrawing from Roth instead of Traditional keeps an extra{' '}
+                  <span className="font-semibold text-green-400">{formatMoney(withdrawalResult.roth_advantage)}</span>
+                  /year at this withdrawal level - assuming the same {withdrawalInflationRate.toFixed(1)}%/yr
+                  bracket inflation applies to both.
+                </p>
+
+                <details className="mt-4 text-xs text-gray-400">
+                  <summary className="cursor-pointer hover:text-gray-200">
+                    Projected federal brackets in {withdrawalResult.base_year + yearsUntilRetirement} ({settingsForm.filing_status})
+                  </summary>
+                  <div className="grid grid-cols-7 gap-2 mt-2">
+                    {formatBracketRange(withdrawalResult.inflated_federal_brackets).map((row, i) => (
+                      <div key={i}>
+                        <div>{row.range}</div>
+                        <div className="font-medium text-gray-200">{row.rate}</div>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              </>
+            )}
+          </div>
         </div>
       )}
 

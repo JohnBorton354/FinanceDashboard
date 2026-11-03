@@ -26,7 +26,7 @@ from data_manager import DataManager
 import tax_calculator
 from models import (
     TransactionCreate, TransactionUpdate, TransactionResponse,
-    CategoryPrediction, PredictBatchRequest,
+    CategoryPrediction, PredictBatchRequest, TransactionBulkUpdateRequest, TransactionBulkDeleteRequest,
     SavingsAccountCreate, SavingsAccountUpdate, SavingsAccountResponse,
     LoanCreate, LoanUpdate, LoanResponse,
     AssetCreate, AssetUpdate, AssetResponse,
@@ -43,7 +43,7 @@ from models import (
     BudgetCreate, BudgetResponse,
     DashboardSummary, SpendingByCategory,
     CategoryList, ProfileData,
-    TaxYearSettings, TaxJobCreate, TaxJobResponse, TaxScenarioRequest,
+    TaxYearSettings, TaxJobCreate, TaxJobResponse, TaxScenarioRequest, RetirementWithdrawalRequest,
     ImportSourceCreate, ImportSourceResponse, ImportHistoryResponse, ImportConfirmRequest,
     ImportSourceStats,
 )
@@ -151,6 +151,23 @@ def predict_transaction_categories_batch(request: PredictBatchRequest):
     """Same prediction, for many descriptions at once - used by the CSV
     import preview, which may need a guess for dozens/hundreds of rows."""
     return data_manager.predict_transaction_types_batch(request.descriptions)
+
+
+@app.post("/api/transactions/bulk-update")
+def bulk_update_transactions(request: TransactionBulkUpdateRequest):
+    """Reassign type/category/subcategory on many selected transactions at
+    once. Any field left null is not touched on any of them."""
+    updated = data_manager.bulk_update_transactions(
+        request.transaction_ids, type=request.type, category=request.category, subcategory=request.subcategory
+    )
+    return {"updated": updated}
+
+
+@app.post("/api/transactions/bulk-delete")
+def bulk_delete_transactions(request: TransactionBulkDeleteRequest):
+    """Delete many selected transactions at once."""
+    deleted = data_manager.bulk_delete_transactions(request.transaction_ids)
+    return {"deleted": deleted}
 
 
 @app.get("/api/transactions/{transaction_id}", response_model=TransactionResponse)
@@ -1131,10 +1148,11 @@ def delete_tax_job(year: int, job_id: int):
 
 @app.post("/api/tax/calculate")
 def calculate_tax_scenario(request: TaxScenarioRequest):
-    """Stateless tax calculation for one hypothetical job - never written to
-    tax_jobs. Used by the Taxes tab's "Compare Jobs" tool to evaluate a job
-    offer (or any other what-if) without persisting a scratch entry into
-    real tax history."""
+    """Stateless tax calculation for one or more hypothetical jobs - never
+    written to tax_jobs. Used by the Taxes tab's "Compare Jobs" tool (one job
+    per scenario) and "Roth vs Traditional" tool (the real year's full jobs
+    list, with contribution percents redistributed) without persisting a
+    scratch entry into real tax history."""
     year_data = {
         'year': request.year,
         'filing_status': request.settings.filing_status,
@@ -1142,13 +1160,29 @@ def calculate_tax_scenario(request: TaxScenarioRequest):
         'deduction_type': request.settings.deduction_type,
         'other_credits': request.settings.other_credits,
     }
-    job_dict = request.job.model_dump(mode='json')
-    calculation = tax_calculator.calculate_combined_year_taxes(year_data, [job_dict])
+    job_dicts = [job.model_dump(mode='json') for job in request.jobs]
+    calculation = tax_calculator.calculate_combined_year_taxes(year_data, job_dicts)
     # Scoped to this scenario's own filing status, which can differ from the
     # real selected year's settings - can't just reuse the year's already-
     # fetched federal_brackets like the main calculator does.
     federal_brackets = tax_calculator.get_federal_brackets_formatted(request.year, request.settings.filing_status)
     return {"calculation": calculation, "federal_brackets": federal_brackets}
+
+
+@app.post("/api/tax/retirement-withdrawal")
+def calculate_retirement_withdrawal(request: RetirementWithdrawalRequest):
+    """Projects the tax on an expected annual retirement withdrawal, comparing
+    a fully-traditional withdrawal (taxed as ordinary income then, no FICA)
+    against a fully-Roth withdrawal (tax-free). Inflates federal/state
+    brackets and the withdrawal amount forward by years_until_retirement at
+    the given inflation_rate so the comparison uses future-dollar numbers."""
+    return tax_calculator.calculate_retirement_withdrawal_tax(
+        request.annual_withdrawal,
+        request.years_until_retirement,
+        request.inflation_rate,
+        request.filing_status,
+        request.state,
+    )
 
 
 # =============================================================================

@@ -476,6 +476,76 @@ def calculate_city_tax(taxable_income: float, state: str, city: str) -> float:
     return _bracket_tax(taxable_income, brackets)
 
 
+def _inflate_brackets(brackets: list, factor: float) -> list:
+    """Scale bracket dollar limits by an inflation factor, leaving the
+    marginal rates unchanged - mirrors how the IRS actually cost-of-living
+    adjusts bracket thresholds and the standard deduction each year."""
+    return [(limit if limit == float('inf') else limit * factor, rate) for limit, rate in brackets]
+
+
+def calculate_retirement_withdrawal_tax(
+    annual_withdrawal: float,
+    years_until_retirement: int,
+    inflation_rate: float,
+    filing_status: str,
+    state: str = "",
+) -> Dict:
+    """Project the tax on a given annual retirement withdrawal, inflating both
+    the withdrawal amount and the federal/state brackets + standard deduction
+    forward by `years_until_retirement` years at `inflation_rate` (e.g. 0.025
+    for 2.5%/year) from the latest year this module has real bracket data for.
+
+    Traditional 401(k)/IRA withdrawals are taxed as ordinary income (federal +
+    state, no FICA - payroll tax doesn't apply to retirement distributions).
+    Roth withdrawals are qualified distributions of money already taxed going
+    in, so they owe nothing on the way out.
+    """
+    base_year = max(FEDERAL_TAX_BRACKETS_BY_YEAR.keys())
+    factor = (1 + inflation_rate) ** years_until_retirement
+
+    future_withdrawal = annual_withdrawal * factor
+    inflated_standard_deduction = get_standard_deduction(base_year, filing_status) * factor
+    inflated_federal_brackets = _inflate_brackets(get_federal_brackets(base_year, filing_status), factor)
+
+    taxable = max(0, future_withdrawal - inflated_standard_deduction)
+    federal_tax = _bracket_tax(taxable, inflated_federal_brackets)
+
+    flat_rate, state_brackets = STATE_TAX_RATES.get(state, (0, []))
+    if flat_rate is not None:
+        state_tax = taxable * flat_rate
+    else:
+        state_tax = _bracket_tax(taxable, _inflate_brackets(state_brackets, factor))
+
+    traditional_tax = federal_tax + state_tax
+    traditional_net = future_withdrawal - traditional_tax
+    roth_net = future_withdrawal
+
+    return {
+        'years_until_retirement': years_until_retirement,
+        'inflation_rate': inflation_rate,
+        'base_year': base_year,
+        'future_withdrawal': future_withdrawal,
+        'inflated_standard_deduction': inflated_standard_deduction,
+        'inflated_federal_brackets': _brackets_to_dicts(inflated_federal_brackets),
+        'taxable_income': taxable,
+        'traditional': {
+            'federal_tax': federal_tax,
+            'state_tax': state_tax,
+            'total_tax': traditional_tax,
+            'net_spendable': traditional_net,
+            'effective_rate': (traditional_tax / future_withdrawal * 100) if future_withdrawal > 0 else 0,
+        },
+        'roth': {
+            'federal_tax': 0,
+            'state_tax': 0,
+            'total_tax': 0,
+            'net_spendable': roth_net,
+            'effective_rate': 0,
+        },
+        'roth_advantage': traditional_tax,
+    }
+
+
 def calculate_child_tax_credit(agi: float, dependents: int, filing_status: str, year: int) -> float:
     if dependents <= 0:
         return 0

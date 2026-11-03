@@ -216,9 +216,9 @@ questions blocking a move to Planned).</p>
 <tr><td>2</td><td>Amount-range filter on Transactions <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Home</td><td>1</td><td class="impact-low">Low</td></tr>
 <tr><td>3</td><td>Per-card transaction history view + export <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Data</td><td>2</td><td class="impact-medium">Medium</td></tr>
 <tr><td>4</td><td>Wire up existing category-prediction matcher <span class="badge badge-shipped">Shipped</span></td><td>Bugfix</td><td>Home</td><td>2</td><td class="impact-medium">Medium</td></tr>
-<tr><td>5</td><td>Bulk transaction editing</td><td>Idea</td><td>Home</td><td>3</td><td class="impact-medhigh">Medium-High</td></tr>
-<tr><td>6</td><td>Refinance comparison</td><td>Idea</td><td>Loans</td><td>3</td><td class="impact-medhigh">Medium-High</td></tr>
-<tr><td>7</td><td>Traditional vs Roth what-if comparison</td><td>Idea</td><td>Taxes</td><td>3</td><td class="impact-medhigh">Medium-High</td></tr>
+<tr><td>5</td><td>Bulk transaction editing <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Home</td><td>3</td><td class="impact-medhigh">Medium-High</td></tr>
+<tr><td>6</td><td>Refinance comparison <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Loans</td><td>3</td><td class="impact-medhigh">Medium-High</td></tr>
+<tr><td>7</td><td>Traditional vs Roth what-if comparison <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Taxes</td><td>3</td><td class="impact-medhigh">Medium-High</td></tr>
 <tr><td>8</td><td>WAL mode + connection hygiene</td><td>Bugfix</td><td>Infrastructure</td><td>2</td><td class="impact-lowmed">Low-Medium</td></tr>
 <tr><td>9</td><td>Round-up savings simulator</td><td>Idea</td><td>Savings</td><td>2</td><td class="impact-lowmed">Low-Medium</td></tr>
 <tr><td>10</td><td>Insurance policy tracking</td><td>Idea</td><td>Assets</td><td>2</td><td class="impact-lowmed">Low-Medium</td></tr>
@@ -376,11 +376,52 @@ newly-shared debounce hook instead of its own inline copy)</dd>
 </dl>
 </details>
 
-<details class="item" data-type="idea" data-status="idea" data-domain="Home" data-points="3" data-impact="Medium-High">
-<summary><span class="badge badge-idea">Idea</span><span class="title">Bulk transaction editing</span><span class="meta">3 pts · Medium-High impact</span></summary>
+<details class="item" data-type="idea" data-status="shipped" data-domain="Home" data-points="3" data-impact="Medium-High" open>
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Bulk transaction editing</span><span class="meta">3 pts · Medium-High impact</span></summary>
 <dl class="field-list">
 <dt>outline</dt><dd>Select multiple rows in the Transactions table and recategorize/retag/delete them in one action.</dd>
 <dt>why</dt><dd>Today the only "apply to many" path is <code>update_all_similar_transactions</code> (same description, everywhere) — there's no way to multi-select an arbitrary set and edit them together.</dd>
+<dt>design</dt><dd>
+  Checkbox column (header select-all-visible + per-row) feeding a <code>Set&lt;number&gt;</code> of selected ids
+  that persists across filter changes - a row that scrolls out of the current filter stays selected, same as
+  e.g. Gmail, rather than silently dropping from the selection. A bulk action bar appears above the table
+  whenever the set is non-empty ("N selected" · Edit Selected · Delete Selected · Clear).<br><br>
+  The edit modal exposes exactly the three fields <code>update_transaction</code> already treats as optional
+  (type, category, subcategory), each defaulted to "Don't change" - omitted fields are left untouched on every
+  selected row, reusing <code>update_transaction</code>'s existing "falsy means don't touch" convention
+  one-for-one instead of inventing a new partial-update shape. The Category dropdown's option list follows
+  whichever Type is picked in the same modal (defaulting to Expense's categories when Type is left at "Don't
+  change", since recategorizing mis-tagged Expense rows after an import is the common case) rather than
+  showing every category across every type at once.<br><br>
+  Deliberately reused the server as the batching boundary instead of firing one PUT/DELETE per selected row
+  from the client: <code>bulk_update_transactions</code> loops <code>update_transaction</code> inside the
+  repository layer, and <code>bulk_delete_transactions</code> is a single <code>DELETE ... WHERE id IN (...)</code>
+  - one request and one invalidation either way, regardless of how many rows are selected. Since
+  <code>transaction_types</code> maps description→category (not transaction→category), bulk-recategorizing
+  rows that happen to share a description also updates every other transaction with that description, same as
+  a single edit already does - not a new sharp edge, just the existing data model applied to more rows at once.
+</dd>
+<dt>plan</dt><dd>
+  1) <code>src/repositories/transactions.py</code>: <code>bulk_update_transactions(transaction_ids, type,
+  category, subcategory)</code> and <code>bulk_delete_transactions(transaction_ids)</code>.<br>
+  2) <code>api/models.py</code>: <code>TransactionBulkUpdateRequest</code>, <code>TransactionBulkDeleteRequest</code>.<br>
+  3) <code>api/main.py</code>: <code>POST /api/transactions/bulk-update</code>, <code>POST
+  /api/transactions/bulk-delete</code> - registered as literal paths ahead of the existing
+  <code>/api/transactions/{transaction_id}</code> routes.<br>
+  4) <code>frontend/src/api/client.ts</code>: <code>api.transactions.bulkUpdate(ids, updates)</code> /
+  <code>bulkDelete(ids)</code>.<br>
+  5) <code>frontend/src/pages/Transactions.tsx</code>: selection state, checkbox column, bulk action bar, Edit
+  Selected modal (Type/Category/Subcategory, each optional), Delete Selected confirm modal
+  (<code>confirmOnClose={false}</code>, matching every other destructive-confirm modal in this app).<br>
+  6) Verified via curl against disposable test rows (bulk-update applied category+subcategory to 2 rows at
+  once; bulk-delete removed 2 real ids while silently skipping a third nonexistent id, matching
+  <code>WHERE id IN (...)</code> semantics; both endpoints no-op cleanly on an empty id list) and in-browser
+  with Playwright: filtered to 3 disposable test rows, selected all via the header checkbox, bulk-edited
+  category+subcategory, confirmed the table reflected the change, bulk-deleted all 3, and confirmed zero
+  matching rows remained anywhere in the real database afterward.
+</dd>
+<dt>files</dt><dd><code>src/repositories/transactions.py</code>, <code>api/models.py</code>,
+<code>api/main.py</code>, <code>frontend/src/api/client.ts</code>, <code>frontend/src/pages/Transactions.tsx</code></dd>
 </dl>
 </details>
 
@@ -544,10 +585,41 @@ newly-shared debounce hook instead of its own inline copy)</dd>
 </details>
 
 <details class="item" data-type="idea" data-status="idea" data-domain="Loans" data-points="3" data-impact="Medium-High">
-<summary><span class="badge badge-idea">Idea</span><span class="title">Refinance comparison</span><span class="meta">3 pts · Medium-High impact</span></summary>
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Refinance comparison</span><span class="meta">3 pts · Medium-High impact</span></summary>
 <dl class="field-list">
 <dt>outline</dt><dd>Enter a hypothetical new rate/term for a loan and see the payoff-date and total-interest delta against the current loan.</dd>
 <dt>why</dt><dd>Reuses the amortization math that already exists; answers a real decision ("is refinancing worth it") the app can't currently help with.</dd>
+<dt>design</dt><dd>
+  New "Refinance comparison" icon on each loan card (alongside the existing Extra Payment What-If and Payment
+  History icons), opening a modal with New Rate / New Term (years) / Closing Costs inputs. Entirely client-side,
+  no backend route - matches how the two most similar existing tools (Extra Payment What-If, Compare Payoff
+  Strategies) already work, both pure-frontend simulations against <code>calculateAmortization</code>, so this
+  is the third tool sharing that one payoff simulator rather than a fourth slightly-different implementation.
+  New monthly payment is derived from balance/rate/term via <code>calculateRequiredPayment</code> - the same
+  function the Add/Edit Loan form's "Target Payoff Date" helper already uses - rather than asking the user to
+  guess a payment amount.<br><br>
+  Closing costs are modeled as cash paid upfront, not rolled into the refinanced balance, so they can be
+  weighed directly against the interest saved: shows total-interest delta, a net-savings figure (interest saved
+  minus closing costs), and - when the new plan actually lowers the monthly payment - a break-even time
+  (closing costs ÷ monthly savings). The term defaults to the current loan's own remaining payoff time rounded
+  to the nearest year, so opening the modal starts from a "same payoff date, what does a different rate do"
+  comparison before the user adjusts anything.<br><br>
+  Verified the default-term math deliberately surfaces a real, non-obvious result: refinancing a loan at its
+  own current rate but a rounded-up term (17y6mo → 18y) lowers the monthly payment but still costs more in
+  total interest - exactly the kind of "is this actually worth it" nuance a flat payment-comparison would miss.
+</dd>
+<dt>plan</dt><dd>
+  1) <code>frontend/src/pages/Loans.tsx</code>: refinance state (rate/term/closing costs), a memoized
+  current-vs-refinanced comparison (reusing <code>calculateAmortization</code> + <code>calculateRequiredPayment</code>),
+  a refinance icon button per loan card, and a modal mirroring the Extra Payment What-If modal's layout
+  (two comparison cards, verdict sentence, dual-line balance chart).<br>
+  2) Verified via Playwright against a disposable test loan ($250k balance, 6.5%, $2,000/mo): confirmed the
+  default term/payment prefill, confirmed lowering the rate to 5% with $3,000 closing costs produced a
+  correct $242.41/mo savings, $38,856.83 interest savings, $35,856.83 net savings, and a 1y1mo break-even
+  (3000 / 242.41 ≈ 12.4 → 13 months); deleted the test loan afterward and confirmed the real loan list was
+  unaffected.
+</dd>
+<dt>files</dt><dd><code>frontend/src/pages/Loans.tsx</code></dd>
 </dl>
 </details>
 </section>
@@ -583,11 +655,62 @@ newly-shared debounce hook instead of its own inline copy)</dd>
 </dl>
 </details>
 
-<details class="item" data-type="idea" data-status="idea" data-domain="Taxes" data-points="3" data-impact="Medium-High">
-<summary><span class="badge badge-idea">Idea</span><span class="title">Traditional vs Roth "what-if" comparison</span><span class="meta">3 pts · Medium-High impact</span></summary>
+<details class="item" data-type="idea" data-status="shipped" data-domain="Taxes" data-points="3" data-impact="Medium-High" open>
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Traditional vs Roth "what-if" comparison</span><span class="meta">3 pts · Medium-High impact</span></summary>
 <dl class="field-list">
 <dt>outline</dt><dd>Reuse <code>tax_calculator.py</code> to show the take-home/tax difference of shifting contribution % between traditional and Roth for the current year, as a side-by-side comparison rather than just the actual split already entered.</dd>
 <dt>why</dt><dd>Builds directly on the traditional/Roth split-contribution work already shipped — right now it reports the result of what you entered, not what a different split would have done.</dd>
+<dt>design</dt><dd>
+  Two halves, both on a new "Roth vs Traditional" tab: <strong>this year's split</strong> (uses the real,
+  already-saved jobs for the selected year — not a scratch scenario) and <strong>the withdrawal side</strong>
+  (what the deferred tax actually costs decades later), since the contribution-side number alone makes
+  Traditional look strictly better and doesn't show the other half of the trade-off.<br><br>
+  <em>This year:</em> a single 0–100% slider redistributes each real job's <em>existing</em> total retirement
+  % between traditional/Roth (e.g. a job contributing 10% stays at 10% total; only the traditional/Roth mix
+  moves) and re-evaluates via the same stateless <code>POST /api/tax/calculate</code> endpoint Compare Jobs
+  uses — which had to be generalized from one job to a <code>jobs: TaxJobCreate[]</code> list first, since a
+  real tax year can have more than one job and FICA/the SS wage base cap are computed on combined income, not
+  per job. The slider defaults to the jobs' actual current split (so it opens showing "no change") and the
+  "Current Split" column reuses the year's already-fetched real calculation — no extra request for the
+  baseline.<br><br>
+  <em>At retirement:</em> per the user's explicit request, added a second panel that asks for an expected
+  annual withdrawal (in today's dollars), years until retirement, and an assumed inflation rate, then projects
+  <strong>both</strong> the withdrawal and the federal/state brackets + standard deduction forward by that many
+  years at that rate (new <code>tax_calculator.calculate_retirement_withdrawal_tax</code>, scaling bracket
+  <em>limits</em> while leaving marginal rates unchanged — this is literally how the IRS cost-of-living-adjusts
+  brackets each year) from the latest year the module has real bracket data for (2027), rather than relying on
+  <code>get_federal_brackets</code>'s fallback-to-2024 behavior for out-of-range years. Traditional withdrawals
+  are taxed as ordinary income with <strong>no FICA</strong> (payroll tax doesn't apply to retirement plan
+  distributions — a real asymmetry worth surfacing, separate from the inflation math); Roth withdrawals are
+  qualified distributions of already-taxed money, so they're $0. New stateless <code>POST
+  /api/tax/retirement-withdrawal</code> endpoint.
+</dd>
+<dt>plan</dt><dd>
+  1) <code>src/tax_calculator.py</code>: <code>_inflate_brackets()</code> helper (scales bracket dollar limits
+  by a factor, keeps rates) and <code>calculate_retirement_withdrawal_tax(annual_withdrawal,
+  years_until_retirement, inflation_rate, filing_status, state)</code>.<br>
+  2) <code>api/models.py</code>: changed <code>TaxScenarioRequest.job: TaxJobCreate</code> to <code>jobs:
+  List[TaxJobCreate]</code> (breaking change, no external consumers); added
+  <code>RetirementWithdrawalRequest</code>.<br>
+  3) <code>api/main.py</code>: updated <code>POST /api/tax/calculate</code> for the list shape; added
+  <code>POST /api/tax/retirement-withdrawal</code>.<br>
+  4) <code>frontend/src/types/index.ts</code> + <code>client.ts</code>: <code>calculateScenario</code> now
+  takes <code>jobs: Omit&lt;TaxJob,'id'&gt;[]</code>; added <code>RetirementWithdrawalResult</code> +
+  <code>api.tax.calculateRetirementWithdrawal(...)</code>.<br>
+  5) <code>frontend/src/pages/Taxes.tsx</code>: updated Compare Jobs' two queries to send single-element
+  arrays; new "Roth vs Traditional" tab with the slider/comparison-table section and the
+  withdrawal-inputs/Traditional-vs-Roth-outcome section, both debounced (300/400ms) with
+  <code>keepPreviousData</code>, matching this app's established pattern for any query keyed on live-typed
+  state.<br>
+  6) Verified via curl (years=0 edge case returns unchanged base-year numbers; CA-state case cross-checked by
+  hand) and in-browser against the real 2026 BAE Systems job: moving the slider 0%→100% Roth increased AGI by
+  exactly the job's traditional contribution dollar amount and decreased Take Home/Net Worth Increase by
+  exactly the resulting tax increase, confirming the split math is internally consistent; Compare Jobs
+  re-verified with a $120k vs $135k scenario to confirm the array-shape change didn't regress it.
+</dd>
+<dt>files</dt><dd><code>src/tax_calculator.py</code>, <code>api/models.py</code>, <code>api/main.py</code>,
+<code>frontend/src/types/index.ts</code>, <code>frontend/src/api/client.ts</code>,
+<code>frontend/src/pages/Taxes.tsx</code></dd>
 </dl>
 </details>
 

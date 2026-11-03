@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2, Edit2, Copy, ArrowUp, ArrowDown, ArrowUpDown, Sparkles } from 'lucide-react';
+import { Plus, Trash2, Edit2, Copy, ArrowUp, ArrowDown, ArrowUpDown, Sparkles, X } from 'lucide-react';
 import { api } from '../api/client';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
@@ -54,6 +54,14 @@ export default function Transactions() {
   const [sortField, setSortField] = useState<SortField>('date');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
 
+  // Bulk editing: select rows by id (persists across filter changes - a
+  // filtered-out row stays selected, same as e.g. Gmail), act on them via a
+  // bulk-update/bulk-delete call instead of one request per row.
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [showBulkEditModal, setShowBulkEditModal] = useState(false);
+  const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
+  const [bulkEditForm, setBulkEditForm] = useState({ type: '', category: '', subcategory: '' });
+
   const getDateRange = () => {
     if (filters.startDate || filters.endDate) {
       return { startDate: filters.startDate, endDate: filters.endDate };
@@ -91,6 +99,17 @@ export default function Transactions() {
   const { data: allExpenseCategories } = useQuery({
     queryKey: ['categories', 'Expense'],
     queryFn: () => api.categories.list('Expense'),
+  });
+
+  // Which category list the bulk-edit modal's Category dropdown shows -
+  // follows whatever Type is picked in that modal, defaulting to Expense
+  // (the common case: fixing mis-categorized rows from an import) when
+  // Type is left at "Don't change".
+  const bulkCategoryType = bulkEditForm.type || 'Expense';
+  const { data: bulkCategoriesData } = useQuery({
+    queryKey: ['categories', bulkCategoryType],
+    queryFn: () => api.categories.list(bulkCategoryType),
+    enabled: showBulkEditModal,
   });
 
   const { data: importSources = [] } = useQuery({
@@ -206,6 +225,56 @@ export default function Transactions() {
       setDeleteTarget(null);
     },
   });
+
+  const bulkUpdateMutation = useMutation({
+    mutationFn: () =>
+      api.transactions.bulkUpdate(Array.from(selectedIds), {
+        type: bulkEditForm.type || undefined,
+        category: bulkEditForm.category || undefined,
+        subcategory: bulkEditForm.subcategory || undefined,
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      setShowBulkEditModal(false);
+      setBulkEditForm({ type: '', category: '', subcategory: '' });
+      setSelectedIds(new Set());
+    },
+  });
+
+  const bulkDeleteMutation = useMutation({
+    mutationFn: () => api.transactions.bulkDelete(Array.from(selectedIds)),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      setBulkDeleteConfirm(false);
+      setSelectedIds(new Set());
+    },
+  });
+
+  const toggleSelected = (id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const allVisibleSelected =
+    filteredAndSortedTransactions.length > 0 && filteredAndSortedTransactions.every((tx) => selectedIds.has(tx.id));
+  const toggleSelectAllVisible = () => {
+    setSelectedIds((prev) => {
+      if (allVisibleSelected) {
+        const next = new Set(prev);
+        filteredAndSortedTransactions.forEach((tx) => next.delete(tx.id));
+        return next;
+      }
+      const next = new Set(prev);
+      filteredAndSortedTransactions.forEach((tx) => next.add(tx.id));
+      return next;
+    });
+  };
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -388,11 +457,42 @@ export default function Transactions() {
         </div>
       </div>
 
+      {/* Bulk action bar */}
+      {selectedIds.size > 0 && (
+        <div className="flex items-center gap-3 mb-4 bg-primary/10 border border-primary/40 rounded-lg px-4 py-2">
+          <span className="text-sm font-medium">{selectedIds.size} selected</span>
+          <Button size="sm" onClick={() => setShowBulkEditModal(true)}>
+            <Edit2 size={14} className="mr-1" />
+            Edit Selected
+          </Button>
+          <Button size="sm" variant="danger" onClick={() => setBulkDeleteConfirm(true)}>
+            <Trash2 size={14} className="mr-1" />
+            Delete Selected
+          </Button>
+          <button
+            className="flex items-center gap-1 text-sm text-gray-400 hover:text-white ml-auto"
+            onClick={() => setSelectedIds(new Set())}
+          >
+            <X size={14} />
+            Clear
+          </button>
+        </div>
+      )}
+
       {/* Transactions Table */}
       <div className="bg-gray-800 rounded-lg border border-gray-700 overflow-auto max-h-[calc(100vh-280px)]">
         <table className="w-full">
           <thead className="bg-gray-700 sticky top-0 z-10">
             <tr>
+              <th className="p-3 w-10">
+                <input
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  onChange={toggleSelectAllVisible}
+                  className="rounded"
+                  aria-label="Select all visible transactions"
+                />
+              </th>
               <th
                 className="text-left p-3 cursor-pointer hover:bg-gray-600 select-none"
                 onClick={() => handleSort('date')}
@@ -440,19 +540,28 @@ export default function Transactions() {
           <tbody>
             {isLoading ? (
               <tr>
-                <td colSpan={7} className="p-4 text-center text-gray-400">
+                <td colSpan={8} className="p-4 text-center text-gray-400">
                   Loading...
                 </td>
               </tr>
             ) : !filteredAndSortedTransactions.length ? (
               <tr>
-                <td colSpan={7} className="p-4 text-center text-gray-400">
+                <td colSpan={8} className="p-4 text-center text-gray-400">
                   No transactions found
                 </td>
               </tr>
             ) : (
               filteredAndSortedTransactions.map((tx: Transaction) => (
-                <tr key={tx.id} className="border-t border-gray-700 hover:bg-gray-700/50">
+                <tr key={tx.id} className={`border-t border-gray-700 hover:bg-gray-700/50 ${selectedIds.has(tx.id) ? 'bg-primary/5' : ''}`}>
+                  <td className="p-3">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(tx.id)}
+                      onChange={() => toggleSelected(tx.id)}
+                      className="rounded"
+                      aria-label={`Select ${tx.description}`}
+                    />
+                  </td>
                   <td className="p-3">{formatDate(tx.date)}</td>
                   <td className="p-3">{tx.description}</td>
                   <td className="p-3">
@@ -660,6 +769,85 @@ export default function Transactions() {
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Bulk Edit Modal */}
+      <Modal
+        isOpen={showBulkEditModal}
+        onClose={() => setShowBulkEditModal(false)}
+        title={`Edit ${selectedIds.size} Transaction${selectedIds.size === 1 ? '' : 's'}`}
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-gray-400">
+            Only fields you change here are applied - leave a field at "Don't change" to keep each
+            transaction's existing value.
+          </p>
+          <Select
+            label="Type"
+            value={bulkEditForm.type}
+            onChange={(e) => setBulkEditForm((f) => ({ ...f, type: e.target.value, category: '' }))}
+            options={[{ value: '', label: "Don't change" }, ...TRANSACTION_TYPES]}
+          />
+          <Select
+            label="Category"
+            value={bulkEditForm.category}
+            onChange={(e) => setBulkEditForm((f) => ({ ...f, category: e.target.value }))}
+            options={[
+              { value: '', label: "Don't change" },
+              ...(bulkCategoriesData?.categories || []).map((c) => ({ value: c, label: c })),
+            ]}
+          />
+          <Input
+            label="Subcategory"
+            placeholder="Don't change"
+            value={bulkEditForm.subcategory}
+            onChange={(e) => setBulkEditForm((f) => ({ ...f, subcategory: e.target.value }))}
+          />
+          <div className="flex gap-2 pt-2">
+            <Button
+              className="flex-1"
+              onClick={() => bulkUpdateMutation.mutate()}
+              disabled={
+                bulkUpdateMutation.isPending ||
+                (!bulkEditForm.type && !bulkEditForm.category && !bulkEditForm.subcategory)
+              }
+            >
+              {bulkUpdateMutation.isPending ? 'Applying...' : `Apply to ${selectedIds.size}`}
+            </Button>
+            <Button variant="secondary" onClick={() => setShowBulkEditModal(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Bulk Delete Confirmation Modal */}
+      <Modal
+        isOpen={bulkDeleteConfirm}
+        onClose={() => setBulkDeleteConfirm(false)}
+        title="Delete Transactions"
+        size="sm"
+        confirmOnClose={false}
+      >
+        <div className="space-y-4">
+          <p className="text-gray-300">
+            Delete <span className="font-semibold text-white">{selectedIds.size}</span> selected
+            transaction{selectedIds.size === 1 ? '' : 's'}? This can't be undone.
+          </p>
+          <div className="flex gap-2">
+            <Button
+              variant="danger"
+              className="flex-1"
+              onClick={() => bulkDeleteMutation.mutate()}
+              disabled={bulkDeleteMutation.isPending}
+            >
+              {bulkDeleteMutation.isPending ? 'Deleting...' : 'Delete'}
+            </Button>
+            <Button variant="secondary" onClick={() => setBulkDeleteConfirm(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

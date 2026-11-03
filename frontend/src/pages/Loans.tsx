@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2, Pencil, TrendingUp, Zap } from 'lucide-react';
+import { Plus, Trash2, Pencil, TrendingUp, Zap, RefreshCw } from 'lucide-react';
 import { AreaChart, Area, LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { api } from '../api/client';
 import { Button } from '../components/Button';
@@ -385,6 +385,10 @@ export default function Loans() {
   const [extraPayment, setExtraPayment] = useState(200);
   const [whatIfLoan, setWhatIfLoan] = useState<Loan | null>(null);
   const [whatIfExtra, setWhatIfExtra] = useState(100);
+  const [refinanceLoan, setRefinanceLoan] = useState<Loan | null>(null);
+  const [refinanceRate, setRefinanceRate] = useState(0);
+  const [refinanceTermYears, setRefinanceTermYears] = useState(15);
+  const [refinanceClosingCosts, setRefinanceClosingCosts] = useState(0);
 
   const { data: loans, isLoading } = useQuery({
     queryKey: ['loans'],
@@ -532,6 +536,75 @@ export default function Loans() {
     return points;
   }, [whatIfBaseline, whatIfWithExtra]);
 
+  // Refinance comparison: a new rate/term for the same remaining balance,
+  // computing the new required monthly payment the same way the Add/Edit
+  // Loan form's "Target Payoff Date" helper already does
+  // (calculateRequiredPayment), then amortizing both plans the same way the
+  // Extra Payment What-If above does, so the two "what does changing X do"
+  // tools share identical math rather than two slightly different payoff
+  // simulators. Closing costs are treated as cash paid upfront (not rolled
+  // into the new balance) so they can be weighed against the interest saved.
+  const refinanceTermMonths = Math.round(refinanceTermYears * 12);
+  const refinanceValid = !!refinanceLoan && refinanceLoan.remaining_balance > 0 && refinanceRate >= 0 && refinanceTermMonths > 0;
+  const refinanceNewPayment = refinanceValid
+    ? calculateRequiredPayment(refinanceLoan!.remaining_balance, refinanceRate, refinanceTermMonths)
+    : 0;
+
+  const refinanceHasBaseline = !!refinanceLoan?.monthly_payment && !!refinanceLoan?.interest_rate;
+  const refinanceBaseline = useMemo(
+    () =>
+      refinanceHasBaseline
+        ? calculateAmortization(refinanceLoan!.remaining_balance, refinanceLoan!.interest_rate!, refinanceLoan!.monthly_payment!)
+        : [],
+    [refinanceLoan, refinanceHasBaseline]
+  );
+  const refinanceNew = useMemo(
+    () => (refinanceValid ? calculateAmortization(refinanceLoan!.remaining_balance, refinanceRate, refinanceNewPayment) : []),
+    [refinanceLoan, refinanceValid, refinanceRate, refinanceNewPayment]
+  );
+
+  const refinanceBaselineMonths = refinanceBaseline.length - 1;
+  const refinanceBaselineInterest = refinanceBaseline.reduce((sum, p) => sum + p.interest, 0);
+  const refinanceNewMonths = refinanceNew.length - 1;
+  const refinanceNewInterest = refinanceNew.reduce((sum, p) => sum + p.interest, 0);
+
+  const refinanceMonthlyDelta = refinanceLoan ? refinanceNewPayment - (refinanceLoan.monthly_payment || 0) : 0;
+  const refinanceInterestSaved = refinanceHasBaseline ? refinanceBaselineInterest - refinanceNewInterest : 0;
+  const refinanceNetSavings = refinanceInterestSaved - refinanceClosingCosts;
+  // Only meaningful when the new plan actually lowers the monthly payment -
+  // if it doesn't, there's no monthly cash flow to recoup the closing costs
+  // from (the loan might still save money overall via total interest, just
+  // not via a break-even-on-cash-flow framing).
+  const refinanceBreakEvenMonths =
+    refinanceMonthlyDelta < -0.01 && refinanceClosingCosts > 0
+      ? Math.ceil(refinanceClosingCosts / Math.abs(refinanceMonthlyDelta))
+      : null;
+
+  const refinanceChartData = useMemo(() => {
+    const maxMonth = Math.max(refinanceBaseline.length, refinanceNew.length) - 1;
+    const points = [];
+    for (let m = 0; m <= maxMonth; m++) {
+      points.push({
+        month: m,
+        current: refinanceBaseline[m]?.balance ?? 0,
+        refinanced: refinanceNew[m]?.balance ?? 0,
+      });
+    }
+    return points;
+  }, [refinanceBaseline, refinanceNew]);
+
+  const openRefinanceModal = (loan: Loan) => {
+    const baseline =
+      loan.monthly_payment && loan.interest_rate
+        ? calculateAmortization(loan.remaining_balance, loan.interest_rate, loan.monthly_payment)
+        : [];
+    const baselineMonths = baseline.length > 1 ? baseline.length - 1 : 360;
+    setRefinanceLoan(loan);
+    setRefinanceRate(loan.interest_rate || 0);
+    setRefinanceTermYears(Math.max(1, Math.round(baselineMonths / 12)));
+    setRefinanceClosingCosts(0);
+  };
+
   return (
     <div className="p-6">
       <div className="flex justify-between items-center mb-6">
@@ -586,6 +659,13 @@ export default function Loans() {
                         title="Extra payment what-if"
                       >
                         <Zap size={16} />
+                      </button>
+                      <button
+                        className="p-1 hover:bg-gray-600 rounded"
+                        onClick={() => openRefinanceModal(loan)}
+                        title="Refinance comparison"
+                      >
+                        <RefreshCw size={16} />
                       </button>
                       <button
                         className="p-1 hover:bg-gray-600 rounded"
@@ -744,6 +824,122 @@ export default function Loans() {
                 <Line type="monotone" dataKey="withExtra" name="With Extra" stroke="#6bcf7f" strokeWidth={2} dot={false} />
               </LineChart>
             </ResponsiveContainer>
+          </div>
+        )}
+      </Modal>
+
+      {/* Refinance Comparison Modal */}
+      <Modal
+        isOpen={!!refinanceLoan}
+        onClose={() => setRefinanceLoan(null)}
+        title={`${refinanceLoan?.name ?? ''} - Refinance Comparison`}
+        size="lg"
+        confirmOnClose={false}
+      >
+        {refinanceLoan && refinanceLoan.remaining_balance <= 0 ? (
+          <p className="text-green-400 text-sm">This loan is already paid off - nothing to refinance.</p>
+        ) : (
+          <div className="space-y-6">
+            <div className="grid grid-cols-3 gap-4 max-w-xl">
+              <Input
+                label="New Rate (%)"
+                type="number"
+                step="0.01"
+                min="0"
+                value={refinanceRate}
+                onChange={(e) => setRefinanceRate(Math.max(0, parseFloat(e.target.value) || 0))}
+              />
+              <Input
+                label="New Term (years)"
+                type="number"
+                step="1"
+                min="1"
+                value={refinanceTermYears}
+                onChange={(e) => setRefinanceTermYears(Math.max(1, parseFloat(e.target.value) || 1))}
+              />
+              <Input
+                label="Closing Costs"
+                type="number"
+                step="100"
+                min="0"
+                value={refinanceClosingCosts}
+                onChange={(e) => setRefinanceClosingCosts(Math.max(0, parseFloat(e.target.value) || 0))}
+              />
+            </div>
+
+            <div className={`grid gap-4 ${refinanceHasBaseline ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              {refinanceHasBaseline && (
+                <div className="bg-gray-700/50 rounded-lg p-4 border border-gray-600">
+                  <h3 className="font-semibold text-gray-300 mb-2">Current Loan</h3>
+                  <div className="text-sm text-gray-300 space-y-1">
+                    <div>{refinanceLoan!.interest_rate}% · {formatMoney(refinanceLoan!.monthly_payment!)}/mo</div>
+                    <div>Debt-free in <span className="text-white font-medium">{formatPayoffTime(refinanceBaselineMonths)}</span></div>
+                    <div>Total interest: <span className="text-white font-medium">{formatMoney(refinanceBaselineInterest)}</span></div>
+                  </div>
+                </div>
+              )}
+              <div className="bg-gray-700/50 rounded-lg p-4 border border-green-700">
+                <h3 className="font-semibold text-green-400 mb-2">Refinanced</h3>
+                <div className="text-sm text-gray-300 space-y-1">
+                  <div>{refinanceRate}% · {formatMoney(refinanceNewPayment)}/mo</div>
+                  <div>Debt-free in <span className="text-white font-medium">{formatPayoffTime(refinanceNewMonths)}</span></div>
+                  <div>Total interest: <span className="text-white font-medium">{formatMoney(refinanceNewInterest)}</span></div>
+                  {refinanceClosingCosts > 0 && (
+                    <div>Closing costs: <span className="text-white font-medium">{formatMoney(refinanceClosingCosts)}</span></div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {!refinanceHasBaseline && (
+              <p className="text-xs text-gray-500">
+                This loan has no current rate/payment set, so only the refinanced plan is shown - add both to
+                the loan to see a side-by-side comparison.
+              </p>
+            )}
+
+            {refinanceHasBaseline && (
+              <div className="text-sm text-center text-gray-300 space-y-1">
+                <p>
+                  Monthly payment {refinanceMonthlyDelta <= 0 ? 'drops' : 'rises'} by{' '}
+                  <span className="text-white font-medium">{formatMoney(Math.abs(refinanceMonthlyDelta))}</span>
+                  {' '}and total interest {refinanceInterestSaved >= 0 ? 'saves' : 'costs'}{' '}
+                  <span className="text-white font-medium">{formatMoney(Math.abs(refinanceInterestSaved))}</span>
+                  {refinanceClosingCosts > 0 && (
+                    <>
+                      {' '}before closing costs, netting{' '}
+                      <span className={refinanceNetSavings >= 0 ? 'text-green-400 font-medium' : 'text-red-400 font-medium'}>
+                        {refinanceNetSavings >= 0 ? '+' : '-'}{formatMoney(Math.abs(refinanceNetSavings))}
+                      </span>
+                      {' '}overall
+                    </>
+                  )}.
+                </p>
+                {refinanceBreakEvenMonths !== null && (
+                  <p className="text-gray-400">
+                    Breaks even on closing costs after{' '}
+                    <span className="text-white font-medium">{formatPayoffTime(refinanceBreakEvenMonths)}</span>{' '}
+                    of lower payments.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {refinanceHasBaseline && (
+              <ResponsiveContainer width="100%" height={240}>
+                <LineChart data={refinanceChartData}>
+                  <XAxis dataKey="month" stroke="#888" tick={{ fill: '#888', fontSize: 12 }} label={{ value: 'Months', position: 'insideBottom', offset: -5, fill: '#888' }} />
+                  <YAxis stroke="#888" tick={{ fill: '#888', fontSize: 12 }} tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
+                    formatter={(value: number, name: string) => [formatMoney(value), name]}
+                    labelFormatter={(label) => `Month ${label}`}
+                  />
+                  <Line type="monotone" dataKey="current" name="Current Loan" stroke="#9ca3af" strokeWidth={2} dot={false} />
+                  <Line type="monotone" dataKey="refinanced" name="Refinanced" stroke="#6bcf7f" strokeWidth={2} dot={false} />
+                </LineChart>
+              </ResponsiveContainer>
+            )}
           </div>
         )}
       </Modal>

@@ -20,6 +20,7 @@ import type {
   TaxScenarioResult,
   TaxJob,
   TaxYearDetail,
+  RetirementWithdrawalResult,
   ImportSource,
   ImportHistoryEntry,
   ImportGap,
@@ -122,6 +123,18 @@ export const api = {
       fetchJson<Record<string, CategoryPrediction | null>>(`${API_BASE}/transactions/predict-batch`, {
         method: 'POST',
         body: JSON.stringify({ descriptions }),
+      }),
+
+    bulkUpdate: (transactionIds: number[], updates: { type?: string; category?: string; subcategory?: string }) =>
+      fetchJson<{ updated: number }>(`${API_BASE}/transactions/bulk-update`, {
+        method: 'POST',
+        body: JSON.stringify({ transaction_ids: transactionIds, ...updates }),
+      }),
+
+    bulkDelete: (transactionIds: number[]) =>
+      fetchJson<{ deleted: number }>(`${API_BASE}/transactions/bulk-delete`, {
+        method: 'POST',
+        body: JSON.stringify({ transaction_ids: transactionIds }),
       }),
   },
 
@@ -460,10 +473,22 @@ export const api = {
         method: 'DELETE',
       }),
 
-    calculateScenario: (year: number, settings: TaxYearSettings, job: Omit<TaxJob, 'id'>) =>
+    calculateScenario: (year: number, settings: TaxYearSettings, jobs: Omit<TaxJob, 'id'>[]) =>
       fetchJson<TaxScenarioResult>(`${API_BASE}/tax/calculate`, {
         method: 'POST',
-        body: JSON.stringify({ year, settings, job }),
+        body: JSON.stringify({ year, settings, jobs }),
+      }),
+
+    calculateRetirementWithdrawal: (params: {
+      annual_withdrawal: number;
+      years_until_retirement: number;
+      inflation_rate: number;
+      filing_status: string;
+      state: string;
+    }) =>
+      fetchJson<RetirementWithdrawalResult>(`${API_BASE}/tax/retirement-withdrawal`, {
+        method: 'POST',
+        body: JSON.stringify(params),
       }),
   },
 

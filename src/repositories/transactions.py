@@ -230,6 +230,40 @@ class TransactionsMixin:
             self.logger.error(f"Error updating transaction: {e}")
             return False
 
+    def bulk_update_transactions(self, transaction_ids: List[int], type: str = None,
+                                 category: str = None, subcategory: str = None) -> int:
+        """Apply the same type/category/subcategory to multiple transactions
+        by id, reusing update_transaction's own "omit a field to leave it
+        unchanged" semantics for each one. Each transaction keeps its own
+        description, so - same as a single edit already does - this also
+        updates the shared transaction_types row for every description
+        touched, which other transactions sharing that description pick up
+        too, not just the ones selected here.
+        Returns how many of the given ids were found and updated."""
+        self.logger.debug("Entered")
+        updated = 0
+        for transaction_id in transaction_ids:
+            if self.update_transaction(transaction_id, type=type, category=category, subcategory=subcategory):
+                updated += 1
+        return updated
+
+    def bulk_delete_transactions(self, transaction_ids: List[int]) -> int:
+        """Delete multiple transactions by id in one statement. Returns how
+        many were actually deleted (ids that didn't exist are silently
+        skipped, same as the DB's own DELETE ... WHERE id IN (...) behavior)."""
+        self.logger.debug("Entered")
+        if not transaction_ids:
+            return 0
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                placeholders = ','.join('?' * len(transaction_ids))
+                cursor.execute(f'DELETE FROM transactions WHERE id IN ({placeholders})', transaction_ids)
+                return cursor.rowcount
+        except Exception as e:
+            self.logger.error(f"Error bulk deleting transactions: {e}")
+            return 0
+
     def update_all_similar_transactions(self, description: str, type: str,
                                        category: str, subcategory: str = None) -> int:
         """
