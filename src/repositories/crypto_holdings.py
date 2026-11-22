@@ -65,7 +65,7 @@ class CryptoHoldingsMixin:
                       date, holding['portfolio_id'], notes))
 
                 cursor.execute('''
-                    UPDATE crypto_holdings SET amount = ?, purchase_price = ?, updated_at = CURRENT_TIMESTAMP
+                    UPDATE crypto_holdings SET amount = ?, purchase_price = ?, archived = 0, updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                 ''', (new_amount, new_avg_price, holding_id))
                 return True
@@ -106,7 +106,12 @@ class CryptoHoldingsMixin:
 
                 remaining = current_amount - amount_to_sell
                 if remaining < 1e-9:
-                    cursor.execute('DELETE FROM crypto_holdings WHERE id = ?', (holding_id,))
+                    # Archive rather than delete - mirrors
+                    # StockHoldingsMixin.sell_stock_holding.
+                    cursor.execute('''
+                        UPDATE crypto_holdings SET amount = 0, archived = 1, updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                    ''', (holding_id,))
                 else:
                     cursor.execute('''
                         UPDATE crypto_holdings SET amount = ?, updated_at = CURRENT_TIMESTAMP
@@ -193,6 +198,48 @@ class CryptoHoldingsMixin:
             self.logger.error(f"Error getting crypto realized gains: {e}")
             return []
 
+    def get_crypto_tax_loss_candidates(self) -> List[Dict]:
+        """Currently-held crypto priced below its average cost basis -
+        candidates to sell for a deductible capital loss. Mirrors
+        StockHoldingsMixin.get_stock_tax_loss_candidates; queries only the
+        coins actually held, not the full cached-crypto universe."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT h.id, h.symbol, h.amount, h.purchase_price,
+                           latest_price.close_price as current_price
+                    FROM crypto_holdings h
+                    LEFT JOIN crypto_cache cc ON h.coin_id = cc.coin_id
+                    LEFT JOIN (
+                        SELECT cph.crypto_id, cph.close_price
+                        FROM crypto_price_history cph
+                        INNER JOIN (
+                            SELECT crypto_id, MAX(date) as max_date
+                            FROM crypto_price_history GROUP BY crypto_id
+                        ) latest ON cph.crypto_id = latest.crypto_id AND cph.date = latest.max_date
+                    ) latest_price ON cc.id = latest_price.crypto_id
+                ''')
+                rows = [dict(r) for r in cursor.fetchall()]
+
+            candidates = []
+            for r in rows:
+                current = r['current_price']
+                cost = r['purchase_price'] or 0
+                if current is None or cost <= 0 or current >= cost:
+                    continue
+                candidates.append({
+                    'id': r['id'], 'symbol': r['symbol'], 'quantity': r['amount'],
+                    'cost_basis': cost, 'current_price': current,
+                    'unrealized_loss': (current - cost) * r['amount'],
+                    'unrealized_loss_pct': (current - cost) / cost * 100,
+                })
+            return candidates
+        except Exception as e:
+            self.logger.error(f"Error getting crypto tax-loss candidates: {e}")
+            return []
+
     def get_total_crypto_realized_gains(self) -> float:
         self.logger.debug("Entered")
         try:
@@ -242,36 +289,42 @@ class CryptoHoldingsMixin:
             return False
 
     def delete_crypto_holding(self, holding_id: int) -> bool:
-        """Delete a crypto holding"""
+        """Delete a crypto holding the user explicitly removed - also
+        deletes its buy/sell ledger. See StockHoldingsMixin.delete_stock_holding
+        for why this can't rely on a database-level cascade."""
         self.logger.debug("Entered")
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
+                cursor.execute('DELETE FROM crypto_transactions WHERE crypto_holding_id = ?', (holding_id,))
                 cursor.execute('DELETE FROM crypto_holdings WHERE id = ?', (holding_id,))
                 return cursor.rowcount > 0
         except Exception as e:
             self.logger.error(f"Error deleting crypto holding: {e}")
             return False
 
-    def get_crypto_holdings_df(self, portfolio_id: int = None) -> pd.DataFrame:
-        """Get crypto holdings as DataFrame, optionally filtered by portfolio"""
+    def get_crypto_holdings_df(self, portfolio_id: int = None, include_archived: bool = False) -> pd.DataFrame:
+        """Get crypto holdings as DataFrame, optionally filtered by portfolio.
+        Fully-sold (archived) holdings are excluded by default."""
         self.logger.debug("Entered")
         try:
             with self.get_connection() as conn:
+                archived_clause = '' if include_archived else 'AND COALESCE(ch.archived, 0) = 0'
                 if portfolio_id is not None:
                     df = pd.read_sql_query(
-                        '''SELECT ch.*, p.name as portfolio_name
+                        f'''SELECT ch.*, p.name as portfolio_name
                            FROM crypto_holdings ch
                            LEFT JOIN portfolios p ON ch.portfolio_id = p.id
-                           WHERE ch.portfolio_id = ?
+                           WHERE ch.portfolio_id = ? {archived_clause}
                            ORDER BY ch.symbol''',
                         conn, params=(portfolio_id,)
                     )
                 else:
                     df = pd.read_sql_query(
-                        '''SELECT ch.*, p.name as portfolio_name
+                        f'''SELECT ch.*, p.name as portfolio_name
                            FROM crypto_holdings ch
                            LEFT JOIN portfolios p ON ch.portfolio_id = p.id
+                           WHERE 1=1 {archived_clause}
                            ORDER BY ch.symbol''',
                         conn
                     )

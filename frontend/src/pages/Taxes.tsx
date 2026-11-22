@@ -21,6 +21,7 @@ import { Input } from '../components/Input';
 import { Select } from '../components/Select';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
+import { parseLocalDate, formatDate } from '../utils/date';
 import type {
   TaxJob,
   TaxYearSettings,
@@ -29,6 +30,7 @@ import type {
   FederalTaxDetail,
   SocialSecurityDetail,
   MedicareDetail,
+  TaxCalculation,
 } from '../types';
 
 const FILING_STATUSES = [
@@ -83,6 +85,24 @@ const EMPTY_JOB: Omit<TaxJob, 'id'> = {
 
 function formatMoney(amount: number): string {
   return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+}
+
+// Weekday (Mon-Fri) count between two dates, inclusive of both endpoints -
+// doesn't account for holidays, just a standard business-day count. Used to
+// prorate an annual salary rate down to what a job's own start/end date
+// range actually earned.
+function countWorkdays(startStr: string, endStr: string): number {
+  const start = parseLocalDate(startStr);
+  const end = parseLocalDate(endStr);
+  if (start > end) return 0;
+  let count = 0;
+  const d = new Date(start);
+  while (d <= end) {
+    const day = d.getDay();
+    if (day !== 0 && day !== 6) count++;
+    d.setDate(d.getDate() + 1);
+  }
+  return count;
 }
 
 function formatBracketRange(brackets: TaxBracket[]): { range: string; rate: string }[] {
@@ -198,11 +218,15 @@ function JobScenarioForm({
   job,
   onChange,
   stateRate,
+  deferralLimit,
 }: {
   job: Omit<TaxJob, 'id'>;
   onChange: React.Dispatch<React.SetStateAction<Omit<TaxJob, 'id'>>>;
   stateRate?: StateRateInfo;
+  deferralLimit?: number;
 }) {
+  const contributionTotal = (job.salary * (job.retirement_pct_traditional + job.retirement_pct_roth)) / 100;
+  const overLimit = !!deferralLimit && contributionTotal > deferralLimit;
   return (
     <div className="space-y-3">
       <Input label="Label" value={job.label} onChange={(e) => onChange((f) => ({ ...f, label: e.target.value }))} />
@@ -236,6 +260,12 @@ function JobScenarioForm({
           onChange={(e) => onChange((f) => ({ ...f, retirement_pct_roth: parseFloat(e.target.value) || 0 }))}
         />
       </div>
+      {!!deferralLimit && (
+        <p className={`text-xs ${overLimit ? 'text-red-400 font-medium' : 'text-gray-500'}`}>
+          {formatMoney(contributionTotal)} of {formatMoney(deferralLimit)} employee deferral limit
+          (traditional + roth combined){overLimit ? ' - exceeds the limit' : ''}
+        </p>
+      )}
       <Input
         label="Employer Match %"
         type="number"
@@ -269,6 +299,10 @@ export default function Taxes() {
   const [editingJob, setEditingJob] = useState<TaxJob | null>(null);
   const [jobForm, setJobForm] = useState<Omit<TaxJob, 'id'>>(EMPTY_JOB);
   const [confirmDeleteJob, setConfirmDeleteJob] = useState(false);
+  // Scratch input for the "prorate salary from an annual rate" helper below
+  // the Salary field - never persisted itself, just used to compute a
+  // suggested Salary value from the job's own date range.
+  const [annualRateInput, setAnnualRateInput] = useState('');
 
   const pctDollars = (pct: number) => (jobForm.salary * pct) / 100;
 
@@ -331,6 +365,14 @@ export default function Taxes() {
   const jobs = yearDetail?.jobs ?? [];
   const calc = yearDetail?.calculation;
   const federalBrackets = yearDetail?.federal_brackets ?? [];
+  // 401(k)/403(b) elective deferral limit for the selected year - Traditional
+  // and Roth employee contributions share one combined cap (the IRS doesn't
+  // give each its own limit), so this is checked against their sum, not
+  // either one individually. Excludes employer match (separate, higher
+  // limit) and the age-50+ catch-up allowance (not trackable - no DOB here).
+  const retirementDeferralLimit = yearDetail?.retirement_deferral_limit ?? 0;
+  const jobContributionTotal = pctDollars(jobForm.retirement_pct_traditional) + pctDollars(jobForm.retirement_pct_roth);
+  const jobOverDeferralLimit = retirementDeferralLimit > 0 && jobContributionTotal > retirementDeferralLimit;
 
   // Debounced so typing in any Compare Jobs field doesn't fire a network
   // request - and flash the comparison table to empty while it's in
@@ -454,6 +496,29 @@ export default function Taxes() {
     (r) => r.calculation.jobs.length > 0 && r.calculation.gross_income > 0
   );
 
+  // Year-over-year % change for the Tax History table - looked up by the
+  // literal prior calendar year (year - 1), not just "the previous row in
+  // the sorted list," so a gap year (no data entered) correctly shows no
+  // comparison instead of a misleading multi-year jump.
+  const calcByYear = new Map(historyRows.map((r) => [r.calculation.year, r.calculation]));
+  const yoyChange = (year: number, getValue: (c: TaxCalculation) => number): number | null => {
+    const current = calcByYear.get(year);
+    const previous = calcByYear.get(year - 1);
+    if (!current || !previous) return null;
+    const prevValue = getValue(previous);
+    if (prevValue === 0) return null;
+    return ((getValue(current) - prevValue) / prevValue) * 100;
+  };
+  const YoYBadge = ({ change }: { change: number | null }) => {
+    if (change === null) return null;
+    const color = change > 0 ? 'text-green-400' : change < 0 ? 'text-red-400' : 'text-gray-400';
+    return (
+      <span className={`text-xs ml-1 ${color}`}>
+        ({change >= 0 ? '+' : ''}{change.toFixed(1)}%)
+      </span>
+    );
+  };
+
   const contributionsChartData = chartHistoryRows
     .map((r) => r.calculation)
     .slice()
@@ -483,6 +548,7 @@ export default function Taxes() {
     setEditingJob(null);
     setJobForm({ ...EMPTY_JOB, start_date: `${selectedYear}-01-01`, end_date: `${selectedYear}-12-31` });
     setConfirmDeleteJob(false);
+    setAnnualRateInput('');
     setShowJobModal(true);
   };
 
@@ -499,10 +565,25 @@ export default function Taxes() {
       employer_match_pct: round2(job.employer_match_pct),
     });
     setConfirmDeleteJob(false);
+    setAnnualRateInput('');
     setShowJobModal(true);
   };
 
   const editingJobBreakdown = editingJob ? calc?.jobs.find((j) => j.id === editingJob.id) : undefined;
+
+  // Prorate-from-annual-rate helper (job modal): workdays actually worked
+  // in this job's own date range vs. workdays in the whole selected year,
+  // applied to an annual rate the user types in - a suggestion that still
+  // has to be explicitly applied to the real Salary field, not an automatic
+  // reinterpretation of it (existing jobs' Salary values are already actual
+  // earned amounts for their period, not annual rates - silently re-
+  // prorating them would corrupt real history).
+  const jobWorkdays = jobForm.start_date && jobForm.end_date ? countWorkdays(jobForm.start_date, jobForm.end_date) : 0;
+  const yearWorkdays = countWorkdays(`${selectedYear}-01-01`, `${selectedYear}-12-31`);
+  const proratedSalaryFromRate =
+    annualRateInput && jobWorkdays > 0 && yearWorkdays > 0
+      ? (parseFloat(annualRateInput) || 0) * (jobWorkdays / yearWorkdays)
+      : 0;
 
   const retirementHsaTotal = jobs.reduce(
     (sum, j) => sum + (j.salary * (j.retirement_pct_traditional + j.retirement_pct_roth)) / 100 + j.hsa_contrib,
@@ -747,6 +828,12 @@ export default function Taxes() {
                     <span className="font-semibold text-green-400">{formatMoney((calc?.take_home ?? 0) / 12)}</span>
                   </div>
                   <div className="flex justify-between">
+                    <span className="text-gray-300">
+                      Expected Paycheck <span className="text-xs text-gray-500">(biweekly, 26/yr)</span>
+                    </span>
+                    <span className="font-semibold text-green-400">{formatMoney((calc?.take_home ?? 0) / 26)}</span>
+                  </div>
+                  <div className="flex justify-between">
                     <span className="text-gray-300">Effective Tax Rate</span>
                     <span className="font-semibold">{(calc?.effective_rate ?? 0).toFixed(2)}%</span>
                   </div>
@@ -790,9 +877,10 @@ export default function Taxes() {
                     formatter={(value: number) => [formatMoney(value)]}
                   />
                   <Legend />
-                  <Line type="monotone" dataKey="gross_income" name="Gross Income" stroke="#4a90e2" strokeWidth={2} />
+                  <Line type="monotone" dataKey="gross_income" name="Gross Income (Salary)" stroke="#4a90e2" strokeWidth={2} />
                   <Line type="monotone" dataKey="take_home" name="Take Home" stroke="#6bcf7f" strokeWidth={2} />
                   <Line type="monotone" dataKey="total_tax" name="Total Tax" stroke="#ff6b6b" strokeWidth={2} />
+                  <Line type="monotone" dataKey="net_worth_increase" name="Net Worth Added" stroke="#ffd93d" strokeWidth={2} strokeDasharray="5 5" />
                 </LineChart>
               </ResponsiveContainer>
             </div>
@@ -804,9 +892,11 @@ export default function Taxes() {
                 <tr>
                   <th className="text-left p-3">Year</th>
                   <th className="text-right p-3">Jobs</th>
-                  <th className="text-right p-3">Gross Income</th>
+                  <th className="text-right p-3">Gross Income (Salary)</th>
                   <th className="text-right p-3">Total Tax</th>
                   <th className="text-right p-3">Take Home</th>
+                  <th className="text-right p-3">Retirement Contributions</th>
+                  <th className="text-right p-3">Net Worth Added</th>
                   <th className="text-right p-3">Eff. Rate</th>
                   <th className="text-center p-3">Actions</th>
                 </tr>
@@ -814,7 +904,7 @@ export default function Taxes() {
               <tbody>
                 {historyRows.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="p-4 text-center text-gray-400">
+                    <td colSpan={9} className="p-4 text-center text-gray-400">
                       No tax years yet. Use "Tax Calculator" to add one.
                     </td>
                   </tr>
@@ -823,9 +913,23 @@ export default function Taxes() {
                     <tr key={calculation.year} className="border-t border-gray-700 hover:bg-gray-700/50">
                       <td className="p-3 font-semibold">{calculation.year}</td>
                       <td className="p-3 text-right">{calculation.jobs.length}</td>
-                      <td className="p-3 text-right">{formatMoney(calculation.gross_income)}</td>
+                      <td className="p-3 text-right">
+                        {formatMoney(calculation.gross_income)}
+                        <YoYBadge change={yoyChange(calculation.year, (c) => c.gross_income)} />
+                      </td>
                       <td className="p-3 text-right text-red-400">{formatMoney(calculation.total_tax)}</td>
-                      <td className="p-3 text-right text-green-400 font-semibold">{formatMoney(calculation.take_home)}</td>
+                      <td className="p-3 text-right text-green-400 font-semibold">
+                        {formatMoney(calculation.take_home)}
+                        <YoYBadge change={yoyChange(calculation.year, (c) => c.take_home)} />
+                      </td>
+                      <td className="p-3 text-right">
+                        {formatMoney(calculation.retirement_contributions.total)}
+                        <YoYBadge change={yoyChange(calculation.year, (c) => c.retirement_contributions.total)} />
+                      </td>
+                      <td className="p-3 text-right text-yellow-400 font-semibold">
+                        {formatMoney(calculation.net_worth_increase)}
+                        <YoYBadge change={yoyChange(calculation.year, (c) => c.net_worth_increase)} />
+                      </td>
                       <td className="p-3 text-right">{calculation.effective_rate.toFixed(1)}%</td>
                       <td className="p-3 text-center">
                         <button
@@ -955,11 +1059,11 @@ export default function Taxes() {
           <div className="grid grid-cols-2 gap-6">
             <div className="bg-gray-800 rounded-lg p-4 border border-blue-700">
               <h2 className="font-semibold text-blue-400 mb-3">{jobA.label || 'Job A'}</h2>
-              <JobScenarioForm job={jobA} onChange={setJobA} stateRate={calcA?.jobs[0]?.state_rate} />
+              <JobScenarioForm job={jobA} onChange={setJobA} stateRate={calcA?.jobs[0]?.state_rate} deferralLimit={retirementDeferralLimit} />
             </div>
             <div className="bg-gray-800 rounded-lg p-4 border border-green-700">
               <h2 className="font-semibold text-green-400 mb-3">{jobB.label || 'Job B'}</h2>
-              <JobScenarioForm job={jobB} onChange={setJobB} stateRate={calcB?.jobs[0]?.state_rate} />
+              <JobScenarioForm job={jobB} onChange={setJobB} stateRate={calcB?.jobs[0]?.state_rate} deferralLimit={retirementDeferralLimit} />
             </div>
           </div>
 
@@ -1318,6 +1422,42 @@ export default function Taxes() {
             />
           </div>
 
+          <div className="bg-gray-700/30 rounded-lg p-3">
+            <div className="flex items-end gap-3">
+              <div className="flex-1">
+                <Input
+                  label="Prorate Salary From an Annual Rate (optional)"
+                  type="number"
+                  placeholder="e.g. 120000"
+                  value={annualRateInput}
+                  onChange={(e) => setAnnualRateInput(e.target.value)}
+                />
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={!annualRateInput || jobWorkdays === 0}
+                onClick={() => {
+                  setJobForm((f) => ({ ...f, salary: Math.round(proratedSalaryFromRate) }));
+                  setAnnualRateInput('');
+                }}
+              >
+                Apply to Salary
+              </Button>
+            </div>
+            {jobForm.start_date && jobForm.end_date ? (
+              <p className="text-xs text-gray-400 mt-2">
+                {jobWorkdays} workdays worked ({formatDate(jobForm.start_date)} - {formatDate(jobForm.end_date)}) of{' '}
+                {yearWorkdays} workdays in {selectedYear}
+                {annualRateInput && jobWorkdays > 0 && (
+                  <> = <span className="text-white font-medium">{formatMoney(proratedSalaryFromRate)}</span> for this period</>
+                )}
+              </p>
+            ) : (
+              <p className="text-xs text-gray-500 mt-2">Set a start/end date above to prorate a rate by workdays.</p>
+            )}
+          </div>
+
           <div className="border-t border-gray-700 pt-3">
             <h3 className="font-semibold text-sm mb-2">Retirement & HSA Contributions</h3>
             <div className="grid grid-cols-3 gap-4">
@@ -1350,6 +1490,13 @@ export default function Taxes() {
               {' '}{formatMoney(jobForm.salary)} salary. Traditional and Roth can both be nonzero at
               once (a split contribution).
             </p>
+            {retirementDeferralLimit > 0 && (
+              <p className={`text-xs mt-1 ${jobOverDeferralLimit ? 'text-red-400 font-medium' : 'text-gray-500'}`}>
+                {formatMoney(jobContributionTotal)} of {formatMoney(retirementDeferralLimit)} {selectedYear} employee
+                deferral limit used (traditional + roth combined - doesn't include an age-50+ catch-up).
+                {jobOverDeferralLimit && ' Reduce the traditional/roth % before saving.'}
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-4 mt-3">
               <Input
                 label="My HSA Contribution"
@@ -1559,7 +1706,7 @@ export default function Taxes() {
             </div>
           ) : (
             <div className="flex gap-2 pt-2">
-              <Button className="flex-1" onClick={() => saveJobMutation.mutate(jobForm)}>
+              <Button className="flex-1" onClick={() => saveJobMutation.mutate(jobForm)} disabled={jobOverDeferralLimit}>
                 {editingJob ? 'Save Changes' : 'Add Job'}
               </Button>
               {editingJob && (

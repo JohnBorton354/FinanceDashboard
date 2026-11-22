@@ -223,16 +223,16 @@ questions blocking a move to Planned).</p>
 <tr><td>9</td><td>Round-up savings simulator</td><td>Idea</td><td>Savings</td><td>2</td><td class="impact-lowmed">Low-Medium</td></tr>
 <tr><td>10</td><td>Insurance policy tracking</td><td>Idea</td><td>Assets</td><td>2</td><td class="impact-lowmed">Low-Medium</td></tr>
 <tr><td>11</td><td>Watchlist</td><td>Idea</td><td>Investments</td><td>3</td><td class="impact-medium">Medium</td></tr>
-<tr><td>12</td><td>Tax-loss harvesting finder</td><td>Idea</td><td>Investments</td><td>3</td><td class="impact-medium">Medium</td></tr>
-<tr><td>13</td><td>Savings rate over time</td><td>Idea</td><td>Savings</td><td>3</td><td class="impact-medium">Medium</td></tr>
-<tr><td>14</td><td>Asset expense log</td><td>Idea</td><td>Assets</td><td>3</td><td class="impact-medium">Medium</td></tr>
+<tr><td>12</td><td>Tax-loss harvesting finder <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Investments</td><td>3</td><td class="impact-medium">Medium</td></tr>
+<tr><td>13</td><td>Savings rate over time <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Savings</td><td>3</td><td class="impact-medium">Medium</td></tr>
+<tr><td>14</td><td>Asset expense log <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Assets</td><td>3</td><td class="impact-medium">Medium</td></tr>
 <tr><td>15</td><td>Estimated quarterly payment helper</td><td>Idea</td><td>Taxes</td><td>3</td><td class="impact-medium">Medium</td></tr>
 <tr><td>16</td><td>Transaction tags/labels</td><td>Idea</td><td>Home</td><td>5</td><td class="impact-high">High</td></tr>
 <tr><td>17</td><td>Dividend income tracking</td><td>Idea</td><td>Investments</td><td>5</td><td class="impact-high">High</td></tr>
-<tr><td>18</td><td>Financial health score</td><td>Idea</td><td>Home</td><td>5</td><td class="impact-medhigh">Medium-High</td></tr>
+<tr><td>18</td><td>Financial health score <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Home</td><td>5</td><td class="impact-medhigh">Medium-High</td></tr>
 <tr><td>19</td><td>Benchmark comparison</td><td>Idea</td><td>Investments</td><td>5</td><td class="impact-medhigh">Medium-High</td></tr>
 <tr><td>20</td><td>Multiple goals per account</td><td>Idea</td><td>Savings</td><td>5</td><td class="impact-medhigh">Medium-High</td></tr>
-<tr><td>21</td><td>Cash-back category tracking per card</td><td>Idea</td><td>Data</td><td>5</td><td class="impact-medhigh">Medium-High</td></tr>
+<tr><td>21</td><td>Cash-back category tracking per card <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Data</td><td>5</td><td class="impact-medhigh">Medium-High</td></tr>
 <tr><td>22</td><td>Spending anomaly alerts</td><td>Idea</td><td>Home</td><td>5</td><td class="impact-medium">Medium</td></tr>
 <tr><td>23</td><td>Year-in-review summary</td><td>Idea</td><td>Home</td><td>5</td><td class="impact-medium">Medium</td></tr>
 <tr><td>24</td><td>Shared /api/forecast endpoint</td><td>Bugfix</td><td>Infrastructure</td><td>5</td><td class="impact-medium">Medium</td></tr>
@@ -443,11 +443,53 @@ newly-shared debounce hook instead of its own inline copy)</dd>
 </dl>
 </details>
 
-<details class="item" data-type="idea" data-status="idea" data-domain="Home" data-points="5" data-impact="Medium-High">
-<summary><span class="badge badge-idea">Idea</span><span class="title">Financial health score</span><span class="meta">5 pts · Medium-High impact</span></summary>
+<details class="item" data-type="idea" data-status="shipped" data-domain="Home" data-points="5" data-impact="Medium-High" open>
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Financial health score</span><span class="meta">5 pts · Medium-High impact</span></summary>
 <dl class="field-list">
 <dt>outline</dt><dd>A single composite Dashboard stat blending savings rate, emergency-fund months-covered, debt-to-income, and budget adherence into one trackable number, charted over time like net worth.</dd>
 <dt>why</dt><dd>Ties together several stats that already exist individually (emergency fund runway, budget vs actual, net worth) into one "how am I doing" number instead of making the user synthesize it.</dd>
+<dt>design</dt><dd>
+  New "Financial Health Score" card on the Home dashboard, right before the existing Emergency Fund Runway
+  card: a headline 0-100 score + qualitative label (Poor/Needs Attention/Fair/Good/Excellent), the four
+  sub-scores, and a line chart of the combined score over time. Entirely client-side in
+  <code>Dashboard.tsx</code> - no new backend endpoint, since every sub-metric's source data was already
+  exposed by existing endpoints (three of the four already built earlier this session): monthly savings rate
+  (<code>GET /api/savings-accounts/rate-history</code>), combined debt/savings-over-time
+  (<code>GET /api/dashboard/net-worth-history</code>, unfiltered - a second, date-range-independent fetch
+  alongside the chart's own filtered one, matching how Emergency Fund Runway already ignores the page's date
+  controls), and budgets-by-year (<code>GET /api/budgets?year=</code>, one per year spanned by the savings-rate
+  history, mirroring <code>Budgets.tsx</code>'s own <code>budgetsByYear</code> pattern exactly - budget
+  <code>amount</code> is already treated as a flat monthly limit per category there, so no
+  <code>period_type</code> handling was needed here either).<br><br>
+  Each of the four sub-scores is 0-100 on its own documented scale: savings rate scored against a 20%-of-income
+  benchmark (20%+ = 100); debt-to-income scored against trailing (up to 12-month, annualized if less is
+  available) income, 0 debt = 100 down to 0 at a full year's income in debt; emergency-fund coverage scored
+  against the user's own <code>emergency_fund_months</code> profile target (defaulting to 6); budget adherence
+  = % of that year's budgeted categories whose spending stayed under their monthly limit that month. The
+  combined score is an equal-weight average of whichever sub-scores have enough data for that month - a month
+  with no budget set, for instance, averages the remaining three instead of being dragged toward 0, since a
+  missing budget isn't the same as blowing one.<br><br>
+  Deliberate scope choice: the historical emergency-fund sub-score uses the net-worth-history's total combined
+  savings balance, not the one specific account the headline Emergency Fund Runway stat tracks - fetching that
+  one account's full balance history separately would be the more literally-matching definition, but the total
+  balance is both already-available from data already being fetched and arguably more appropriate for an
+  overall health metric anyway (a cushion spread across multiple accounts still counts).
+</dd>
+<dt>plan</dt><dd>
+  1) <code>frontend/src/pages/Dashboard.tsx</code>: <code>valueAtOrBefore</code> helper (latest point at-or-before
+  a date, for reading debt/savings as of a given month from the per-event net-worth-history series),
+  <code>healthScoreLabel</code>/<code>healthScoreColor</code>, new queries (full net-worth-history,
+  savings-rate-history, all-time Expense transactions, per-year budgets), the <code>healthScoreHistory</code>
+  memo computing all four sub-scores + combined score per month, and the new card (headline score, sub-score
+  grid, recharts <code>LineChart</code> matching the existing Net Worth Over Time chart's styling).<br>
+  2) Verified in-browser with Playwright against real data: score computed to 75/100 ("Good"), with sub-scores
+  that independently reconciled against other real numbers already visible elsewhere on the same dashboard -
+  Debt-to-Income scored 100 matching the page's own $0.00 Total Debt stat, Emergency Fund scored 100 matching
+  the Emergency Fund Runway card's own 7.9-of-6-month coverage (131% capped at 100), and Savings Rate scored 0
+  matching the most recent month's $0 contributions - confirming the sub-scores are reading the same underlying
+  data other parts of the dashboard already display, not a disconnected recomputation.
+</dd>
+<dt>files</dt><dd><code>frontend/src/pages/Dashboard.tsx</code></dd>
 </dl>
 </details>
 
@@ -514,11 +556,54 @@ newly-shared debounce hook instead of its own inline copy)</dd>
 </dl>
 </details>
 
-<details class="item" data-type="idea" data-status="idea" data-domain="Investments" data-points="3" data-impact="Medium">
-<summary><span class="badge badge-idea">Idea</span><span class="title">Tax-loss harvesting finder</span><span class="meta">3 pts · Medium impact</span></summary>
+<details class="item" data-type="idea" data-status="shipped" data-domain="Investments" data-points="3" data-impact="Medium" open>
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Tax-loss harvesting finder</span><span class="meta">3 pts · Medium impact</span></summary>
 <dl class="field-list">
 <dt>outline</dt><dd>Surface currently-unrealized losing positions that could be sold to offset this year's realized gains.</dd>
 <dt>why</dt><dd>Directly complements the realized-gains tracking and tax-withholding work already shipped — the data (current price vs. purchase price) is already there, just not surfaced as an actionable suggestion.</dd>
+<dt>design</dt><dd>
+  New panel on the Investments page's Portfolio Summary tab, right after Realized Gains/Losses. Backend:
+  <code>get_stock_tax_loss_candidates()</code> / <code>get_crypto_tax_loss_candidates()</code> join
+  <code>stock_holdings</code>/<code>crypto_holdings</code> directly to the latest cached price for just the
+  symbols actually held, rather than reusing <code>get_all_securities_with_data()</code>/
+  <code>get_all_crypto_with_data()</code> (the full cached-universe query the existing Investments page already
+  uses, and the one flagged elsewhere on this roadmap as a slow full-table scan) - a holdings-scoped query is
+  both cheaper and the correct shape for this feature regardless of that other performance issue. A candidate
+  is any held position where current price &lt; average cost basis; new <code>GET
+  /api/investments/tax-loss-harvesting</code> returns the candidate list plus three summary numbers:
+  total harvestable losses, this year's realized gains (filtering the existing realized-gains query by
+  transaction date, since it was previously all-time only), and the net of the two. Explicitly does not
+  attempt wash-sale detection (disallowing a loss if the same security was rebought within 30 days) - flagged
+  as a disclaimer in the UI rather than modeled, since correctly tracking it needs lot-level purchase history
+  this app's weighted-average cost basis doesn't keep.<br><br>
+  Found and fixed a real, pre-existing bug while building this: <code>frontend/src/pages/Investments.tsx</code>'s
+  <code>holdingCryptoPrices</code> map had no fallback to <code>cachedCrypto</code> (unlike its stock
+  counterpart, <code>holdingStockPrices</code>), and <code>liveCryptoPrices</code> - the state it was reading
+  from - has no setter called anywhere in the file. Every crypto holding's current price was silently always 0,
+  so crypto unrealized gain/loss has been showing $0 everywhere on the Investments page (portfolio totals, the
+  Crypto Holdings table, etc.) regardless of actual price movement. Fixed by mirroring the stock price map's
+  fallback chain (live price → cached price → 0).
+</dd>
+<dt>plan</dt><dd>
+  1) <code>src/repositories/stock_holdings.py</code> / <code>crypto_holdings.py</code>:
+  <code>get_stock_tax_loss_candidates()</code> / <code>get_crypto_tax_loss_candidates()</code>.<br>
+  2) <code>api/models.py</code>: <code>TaxLossCandidate</code>, <code>TaxLossHarvestingResponse</code>.<br>
+  3) <code>api/main.py</code>: <code>GET /api/investments/tax-loss-harvesting</code>, combining both asset
+  types and computing the three summary numbers (filtering the existing realized-gains lists to the current
+  calendar year for the "this year" figure).<br>
+  4) <code>frontend/src/api/client.ts</code> + <code>types/index.ts</code>: <code>api.investments.taxLossHarvesting()</code>.<br>
+  5) <code>frontend/src/pages/Investments.tsx</code>: new panel (summary cards + candidate table) on Portfolio
+  Summary; fixed the <code>holdingCryptoPrices</code> bug described above.<br>
+  6) Verified via curl against the real portfolio (correctly returned zero candidates - one real holding has no
+  cached price data, the other is at breakeven - and $500 in real realized gains this year) and against a
+  disposable test holding (10 shares at a $200 cost basis vs. a real $136.50 cached price): confirmed
+  -$635.00/-31.75% unrealized loss, correct $635 total, and a -$135 net-after-harvesting figure
+  ($500 real gains − $635 loss); re-verified in-browser with Playwright, then deleted the test holding and
+  confirmed the endpoint and database returned to the original clean state.
+</dd>
+<dt>files</dt><dd><code>src/repositories/stock_holdings.py</code>, <code>src/repositories/crypto_holdings.py</code>,
+<code>api/models.py</code>, <code>api/main.py</code>, <code>frontend/src/api/client.ts</code>,
+<code>frontend/src/types/index.ts</code>, <code>frontend/src/pages/Investments.tsx</code></dd>
 </dl>
 </details>
 </section>
@@ -534,11 +619,46 @@ newly-shared debounce hook instead of its own inline copy)</dd>
 </dl>
 </details>
 
-<details class="item" data-type="idea" data-status="idea" data-domain="Savings" data-points="3" data-impact="Medium">
-<summary><span class="badge badge-idea">Idea</span><span class="title">Savings rate over time</span><span class="meta">3 pts · Medium impact</span></summary>
+<details class="item" data-type="idea" data-status="shipped" data-domain="Savings" data-points="3" data-impact="Medium" open>
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Savings rate over time</span><span class="meta">3 pts · Medium impact</span></summary>
 <dl class="field-list">
 <dt>outline</dt><dd>% of income saved per month/year, tracked as its own trend chart.</dd>
 <dt>why</dt><dd>Distinct from the existing goal-projection feature (which projects toward a target) — this tracks the underlying behavior (how much of income gets saved) regardless of any specific goal.</dd>
+<dt>design</dt><dd>
+  New bar chart on the Savings page, above the accounts grid: monthly <code>Contribution ÷ Income</code> (the
+  same ratio <code>TransactionsMixin.get_financial_summary</code> already computes, but only as a single
+  all-time aggregate - never exposed via any API route, in fact unused/dead code entirely). New
+  <code>get_savings_rate_history()</code> reuses the same <code>get_transactions_df("All Time")</code> pandas
+  DataFrame and groups it by calendar month instead, returning <code>{month, income, contributions,
+  savings_rate}</code> per month.<br><br>
+  Deliberately sourced from <code>transactions</code> (Income vs Contribution-type rows), not
+  <code>account_transactions</code> (the per-account activity ledger behind the existing goal-projection
+  feature and each account's History chart) - account balance deltas also reflect interest/market movement,
+  not just how much of income actually got set aside, and the two tables aren't linked (logging a Contribution
+  transaction doesn't create a matching account_transactions row). This is what makes the new chart a genuinely
+  different question from the existing goal projections, not a restyled duplicate.<br><br>
+  Headline "overall average" stat is income-weighted (<code>total contributions ÷ total income</code> across
+  all months) rather than a simple average of each month's rate, so a single low-income or zero-activity month
+  doesn't distort it.
+</dd>
+<dt>plan</dt><dd>
+  1) <code>src/repositories/transactions.py</code>: <code>get_savings_rate_history()</code>.<br>
+  2) <code>api/models.py</code>: <code>SavingsRatePoint</code>.<br>
+  3) <code>api/main.py</code>: <code>GET /api/savings-accounts/rate-history</code> (registered as a literal
+  path ahead of the existing <code>/api/savings-accounts/{account_id}</code> routes).<br>
+  4) <code>frontend/src/api/client.ts</code> + <code>types/index.ts</code>: <code>api.savingsAccounts.rateHistory()</code>.<br>
+  5) <code>frontend/src/pages/Savings.tsx</code>: new bar chart section (recharts <code>BarChart</code>, matching
+  this app's existing dark-theme chart styling) with an income-weighted average-rate headline stat.<br>
+  6) Verified via curl against the real transaction history (24 months, correctly computed per-month rates
+  from $0 up to ~78%) and in-browser with Playwright. The first full-page screenshot showed an apparently
+  empty chart despite correct axis scaling and correct headline numbers; inspected the live DOM directly
+  (bar `&lt;path&gt;` elements, computed opacity/fill/clipPath) and confirmed every bar had correct geometry,
+  full opacity, and the intended fill color - then captured a screenshot cropped to just the chart element and
+  confirmed all 24 bars render correctly. Concluded the empty appearance was a <code>fullPage: true</code>
+  screenshot-stitching artifact in headless Chromium on a long scrolled page, not an application bug.
+</dd>
+<dt>files</dt><dd><code>src/repositories/transactions.py</code>, <code>api/models.py</code>, <code>api/main.py</code>,
+<code>frontend/src/api/client.ts</code>, <code>frontend/src/types/index.ts</code>, <code>frontend/src/pages/Savings.tsx</code></dd>
 </dl>
 </details>
 
@@ -554,11 +674,48 @@ newly-shared debounce hook instead of its own inline copy)</dd>
 <section id="assets">
 <h2>Assets</h2>
 
-<details class="item" data-type="idea" data-status="idea" data-domain="Assets" data-points="3" data-impact="Medium">
-<summary><span class="badge badge-idea">Idea</span><span class="title">Asset expense log</span><span class="meta">3 pts · Medium impact</span></summary>
+<details class="item" data-type="idea" data-status="shipped" data-domain="Assets" data-points="3" data-impact="Medium" open>
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Asset expense log</span><span class="meta">3 pts · Medium impact</span></summary>
 <dl class="field-list">
 <dt>outline</dt><dd>Maintenance/repair/insurance costs per asset, rolled into a "true cost of ownership" stat alongside the depreciation projection already built.</dd>
 <dt>why</dt><dd>Depreciation alone understates what an asset (especially a car) actually costs to keep — upkeep spend isn't tracked anywhere today.</dd>
+<dt>design</dt><dd>
+  New <code>asset_expenses</code> table (id, possession_id FK CASCADE, date, category, amount, notes,
+  created_at) mirroring the existing <code>asset_value_events</code> table structurally, but deliberately
+  <strong>without</strong> its "update current_value on insert" side effect - a maintenance cost is a separate
+  running expense, not a change in what the asset is worth, so it must never feed back into the depreciation
+  numbers it's being compared against.<br><br>
+  The existing per-asset "Value History" modal became a two-tab "Value History / Expense Log" modal (same
+  modal, same <code>historyAsset</code> state) rather than a new modal, with a "True Cost of Ownership" stat
+  (<code>(purchase_price − current_value) + sum(expenses)</code>) shown above both tabs so it's visible
+  regardless of which one is open - this directly answers the roadmap item's framing (depreciation lost +
+  upkeep spent = what the asset has actually cost) using data from both tabs at once, without needing a new
+  combined backend endpoint.
+</dd>
+<dt>plan</dt><dd>
+  1) <code>src/database_schema.py</code>: new <code>asset_expenses</code> table + index, added to
+  <code>TABLE_CREATION_ORDER</code> (new tables are picked up automatically by <code>init_database()</code>'s
+  <code>CREATE TABLE IF NOT EXISTS</code> loop on next restart - no migration entry needed, those are only for
+  adding columns to existing tables).<br>
+  2) <code>src/repositories/possessions.py</code>: <code>add_asset_expense</code> / <code>delete_asset_expense</code>
+  / <code>get_asset_expenses</code>, mirroring the value-event methods in the same file minus the current_value
+  write-back.<br>
+  3) <code>api/models.py</code>: <code>AssetExpenseCreate</code>, <code>AssetExpenseResponse</code>.<br>
+  4) <code>api/main.py</code>: <code>GET/POST /api/assets/{asset_id}/expenses</code>,
+  <code>DELETE /api/assets/expenses/{expense_id}</code> - same shape as the existing value-events routes.<br>
+  5) <code>frontend/src/api/client.ts</code> + <code>types/index.ts</code>: <code>api.assets.expenses/addExpense/deleteExpense</code>.<br>
+  6) <code>frontend/src/pages/Assets.tsx</code>: tab switcher inside the renamed "Value & Expenses" modal, the
+  True Cost of Ownership stat, an expense table with per-row delete, and a "Log a Cost" form (date/category/amount/notes)
+  mirroring the existing "Log a Value Update" form's structure.<br>
+  7) Verified via curl against the real "2024 Corolla" asset (logged Maintenance + Insurance costs, confirmed
+  <code>current_value</code> stayed exactly 23000 unaffected by either, deleted one and confirmed a 404 on
+  re-deleting a nonexistent id) and in-browser with Playwright: logged an $85 Maintenance cost and watched True
+  Cost of Ownership update live from $5,000.00 to $5,085.00, then deleted it and confirmed it returned to
+  exactly $5,000.00 with the real database left clean.
+</dd>
+<dt>files</dt><dd><code>src/database_schema.py</code>, <code>src/repositories/possessions.py</code>,
+<code>api/models.py</code>, <code>api/main.py</code>, <code>frontend/src/api/client.ts</code>,
+<code>frontend/src/types/index.ts</code>, <code>frontend/src/pages/Assets.tsx</code></dd>
 </dl>
 </details>
 
@@ -782,11 +939,59 @@ newly-shared debounce hook instead of its own inline copy)</dd>
 </dl>
 </details>
 
-<details class="item" data-type="idea" data-status="idea" data-domain="Data" data-points="5" data-impact="Medium-High">
-<summary><span class="badge badge-idea">Idea</span><span class="title">Cash-back category tracking per card</span><span class="meta">5 pts · Medium-High impact</span></summary>
+<details class="item" data-type="idea" data-status="shipped" data-domain="Data" data-points="5" data-impact="Medium-High" open>
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Cash-back category tracking per card</span><span class="meta">5 pts · Medium-High impact</span></summary>
 <dl class="field-list">
 <dt>outline</dt><dd>Let the user define cash-back rules on a credit-card import source (e.g. "2% on Groceries, 1% on everything else"), then compute total cash back earned over time by matching that card's transactions against the rules.</dd>
 <dt>why</dt><dd>Natural extension of <code>import_sources</code> (already typed as <code>credit_card</code>) + the existing category taxonomy — turns "which card should I use for this purchase" from a guess into a real number, and the spending-by-category math already exists to build on.</dd>
+<dt>design</dt><dd>
+  New <code>cashback_rules</code> table (import_source_id FK CASCADE, category TEXT nullable, rate REAL) - a row
+  with <code>category = NULL</code> is the catch-all "everything else" rate, matching how category is already
+  nullable/optional elsewhere in this schema rather than inventing a sentinel string. New dedicated
+  <code>CashbackMixin</code> (<code>src/repositories/cashback.py</code>) rather than folding into
+  <code>ImportHistoryMixin</code>, since this is CRUD plus a real calculation, not just source bookkeeping.<br><br>
+  <code>save_cashback_rule</code> is an upsert keyed on <code>(import_source_id, category)</code> - checked with
+  <code>category IS ?</code>, not <code>=</code>, since SQL's <code>=</code> never matches <code>NULL</code>
+  against itself and a naive equality check would let every edit to the catch-all rate insert a new duplicate
+  row instead of updating the one that exists. <code>calculate_cashback_earned</code> reuses
+  <code>TransactionsMixin.get_transactions_df</code> (available via the same composed <code>DataManager</code>
+  instance - mixins call across each other's methods here, not just within their own file) filtered to this
+  source's Expense transactions, grouped by category, each category's spend multiplied by its specific rule's
+  rate if one exists, else the catch-all rate if one exists, else reported separately as
+  <code>unmatched_spent</code> (spending that isn't earning tracked cash back, rather than silently
+  mis-reporting it as $0 earned).<br><br>
+  Frontend home is the existing Import page's Coverage tab, inside each source's already-existing expand row
+  (<code>SourceCoverageRow</code>) - a new "Cash-Back Rules" section appears only for <code>credit_card</code>
+  sources, showing each rule with live spent/earned figures, an "Earned so far" total, and an inline
+  category+rate add form. No new page or modal needed.
+</dd>
+<dt>plan</dt><dd>
+  1) <code>src/database_schema.py</code>: new <code>cashback_rules</code> table + index, added to
+  <code>TABLE_CREATION_ORDER</code>.<br>
+  2) <code>src/repositories/cashback.py</code> (new file): <code>get_cashback_rules</code>,
+  <code>save_cashback_rule</code>, <code>delete_cashback_rule</code>, <code>calculate_cashback_earned</code>;
+  wired into <code>DataManager</code> in <code>src/data_manager.py</code>.<br>
+  3) <code>api/models.py</code>: <code>CashbackRuleCreate/Response</code>, <code>CashbackCategoryEarned</code>,
+  <code>CashbackEarnedResponse</code>.<br>
+  4) <code>api/main.py</code>: <code>GET/POST /api/import-sources/{id}/cashback-rules</code>,
+  <code>DELETE /api/import-sources/cashback-rules/{rule_id}</code>,
+  <code>GET /api/import-sources/{id}/cashback-earned</code>.<br>
+  5) <code>frontend/src/api/client.ts</code> + <code>types/index.ts</code>: <code>api.importSources.cashbackRules/saveCashbackRule/deleteCashbackRule/cashbackEarned</code>.<br>
+  6) <code>frontend/src/pages/Import.tsx</code>: extended <code>SourceCoverageRow</code> with the Cash-Back
+  Rules section (gated to <code>source_type === 'credit_card'</code>), new per-source <code>useQueries</code>
+  for rules/earned alongside the existing stats/history/gaps ones, and two mutations wired to invalidate both
+  caches per source.<br>
+  7) Verified via curl against the real "Chase" source (its only 2 real transactions are both Travel, totaling
+  $1,715.76): added a 3% Travel rule, confirmed $51.4728 earned; confirmed the upsert path updates the existing
+  rule in place (not a duplicate) when re-saving the same category at a different rate; confirmed
+  <code>unmatched_spent</code> correctly reports the full amount when no rule matches; confirmed a 404 on
+  deleting a nonexistent rule id. Re-verified in-browser with Playwright (exact same $51.47 figure, correct
+  spent/earned breakdown per rule), deleted the test rule via the UI, and confirmed both the API and the real
+  database returned to a clean, rule-free state.
+</dd>
+<dt>files</dt><dd><code>src/database_schema.py</code>, <code>src/repositories/cashback.py</code>,
+<code>src/data_manager.py</code>, <code>api/models.py</code>, <code>api/main.py</code>,
+<code>frontend/src/api/client.ts</code>, <code>frontend/src/types/index.ts</code>, <code>frontend/src/pages/Import.tsx</code></dd>
 </dl>
 </details>
 

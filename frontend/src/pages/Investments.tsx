@@ -339,14 +339,15 @@ export default function Investments() {
     queryFn: () => api.portfolios.list(),
   });
 
+  const [showArchivedHoldings, setShowArchivedHoldings] = useState(false);
   const { data: stockHoldings = [] } = useQuery({
-    queryKey: ['stock-holdings'],
-    queryFn: () => api.stockHoldings.list(),
+    queryKey: ['stock-holdings', showArchivedHoldings],
+    queryFn: () => api.stockHoldings.list(undefined, showArchivedHoldings),
   });
 
   const { data: cryptoHoldings = [] } = useQuery({
-    queryKey: ['crypto-holdings'],
-    queryFn: () => api.cryptoHoldings.list(),
+    queryKey: ['crypto-holdings', showArchivedHoldings],
+    queryFn: () => api.cryptoHoldings.list(undefined, showArchivedHoldings),
   });
 
   const manageStock = stockHoldings.find((h: StockHolding) => h.id === manageStockId) ?? null;
@@ -482,10 +483,17 @@ export default function Investments() {
   const holdingCryptoPrices = useMemo(() => {
     const map: Record<string, number> = {};
     holdingCryptoIds.forEach((coinId) => {
-      map[coinId] = liveCryptoPrices[coinId]?.usd ?? 0;
+      // Prefer live prices, fallback to cached - mirrors holdingStockPrices.
+      // liveCryptoPrices is never populated (no setter is ever called), so
+      // without the cachedCrypto fallback this always fell through to 0,
+      // which made every crypto holding's unrealized gain/loss silently
+      // show $0 everywhere on this page.
+      const livePrice = liveCryptoPrices[coinId]?.usd;
+      const cachedCoin = cachedCrypto.find((c) => c.coinId === coinId);
+      map[coinId] = livePrice ?? cachedCoin?.price ?? 0;
     });
     return map;
-  }, [holdingCryptoIds, liveCryptoPrices]);
+  }, [holdingCryptoIds, liveCryptoPrices, cachedCrypto]);
 
   // Calculate portfolio totals
   const portfolioTotals = useMemo(() => {
@@ -885,6 +893,12 @@ export default function Investments() {
     enabled: activeTab === 'portfolio',
   });
 
+  const { data: taxLossData } = useQuery({
+    queryKey: ['tax-loss-harvesting'],
+    queryFn: () => api.investments.taxLossHarvesting(),
+    enabled: activeTab === 'portfolio',
+  });
+
   const [targetStockPctInput, setTargetStockPctInput] = useState<string | null>(null);
   const targetStockPct = targetStockPctInput !== null
     ? parseFloat(targetStockPctInput) || 0
@@ -1209,6 +1223,17 @@ export default function Investments() {
           </div>
 
           {/* Holdings Tables */}
+          <div className="flex justify-end">
+            <label className="flex items-center gap-2 text-sm text-gray-400">
+              <input
+                type="checkbox"
+                checked={showArchivedHoldings}
+                onChange={(e) => setShowArchivedHoldings(e.target.checked)}
+                className="rounded"
+              />
+              Show fully-sold positions
+            </label>
+          </div>
           <div className="grid grid-cols-2 gap-6">
             {/* Stock Holdings */}
             <div className="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
@@ -1236,8 +1261,13 @@ export default function Investments() {
                       const value = h.shares * price;
                       const gain = value - (h.shares * h.purchase_price);
                       return (
-                        <tr key={h.id} className="border-t border-gray-700">
-                          <td className="p-3 font-semibold">{h.symbol}</td>
+                        <tr key={h.id} className={`border-t border-gray-700 ${h.archived ? 'opacity-60' : ''}`}>
+                          <td className="p-3 font-semibold">
+                            {h.symbol}
+                            {!!h.archived && (
+                              <span className="ml-2 text-xs font-normal bg-gray-700 text-gray-400 px-2 py-0.5 rounded-full">Sold</span>
+                            )}
+                          </td>
                           <td className="p-3 text-right">{h.shares}</td>
                           <td className="p-3 text-right">{formatMoney(value)}</td>
                           <td className={`p-3 text-right ${gain >= 0 ? 'text-green-400' : 'text-red-400'}`}>
@@ -1277,8 +1307,13 @@ export default function Investments() {
                       const value = h.amount * price;
                       const gain = value - (h.amount * h.purchase_price);
                       return (
-                        <tr key={h.id} className="border-t border-gray-700">
-                          <td className="p-3 font-semibold">{h.symbol}</td>
+                        <tr key={h.id} className={`border-t border-gray-700 ${h.archived ? 'opacity-60' : ''}`}>
+                          <td className="p-3 font-semibold">
+                            {h.symbol}
+                            {!!h.archived && (
+                              <span className="ml-2 text-xs font-normal bg-gray-700 text-gray-400 px-2 py-0.5 rounded-full">Sold</span>
+                            )}
+                          </td>
                           <td className="p-3 text-right">{h.amount.toLocaleString()}</td>
                           <td className="p-3 text-right">{formatMoney(value)}</td>
                           <td className={`p-3 text-right ${gain >= 0 ? 'text-green-400' : 'text-red-400'}`}>
@@ -1321,6 +1356,64 @@ export default function Investments() {
                       <td className="p-3 text-right">{formatMoney(g.price)}</td>
                       <td className={`p-3 text-right font-medium ${g.realized_gain >= 0 ? 'text-green-400' : 'text-red-400'}`}>
                         {g.realized_gain >= 0 ? '+' : ''}{formatMoney(g.realized_gain)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Tax-Loss Harvesting */}
+          {taxLossData && taxLossData.candidates.length > 0 && (
+            <div className="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
+              <div className="p-4 border-b border-gray-700">
+                <h2 className="text-lg font-semibold">Tax-Loss Harvesting</h2>
+                <p className="text-sm text-gray-400">
+                  Currently-held positions priced below their average cost basis - selling locks in a deductible
+                  capital loss. Doesn't account for the wash-sale rule (rebuying the same security within 30 days
+                  disallows the loss) - check that yourself before acting on this.
+                </p>
+              </div>
+              <div className="grid grid-cols-3 gap-4 p-4 border-b border-gray-700">
+                <div>
+                  <div className="text-gray-400 text-sm">Harvestable Losses</div>
+                  <div className="text-xl font-bold text-red-400">-{formatMoney(taxLossData.total_unrealized_losses)}</div>
+                </div>
+                <div>
+                  <div className="text-gray-400 text-sm">Realized Gains This Year</div>
+                  <div className={`text-xl font-bold ${taxLossData.realized_gains_this_year >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                    {taxLossData.realized_gains_this_year >= 0 ? '+' : ''}{formatMoney(taxLossData.realized_gains_this_year)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-gray-400 text-sm">Net After Harvesting</div>
+                  <div className={`text-xl font-bold ${taxLossData.net_after_harvesting >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                    {taxLossData.net_after_harvesting >= 0 ? '+' : ''}{formatMoney(taxLossData.net_after_harvesting)}
+                  </div>
+                </div>
+              </div>
+              <table className="w-full">
+                <thead className="bg-gray-700">
+                  <tr>
+                    <th className="text-left p-3">Symbol</th>
+                    <th className="text-left p-3">Type</th>
+                    <th className="text-right p-3">Quantity</th>
+                    <th className="text-right p-3">Cost Basis</th>
+                    <th className="text-right p-3">Current Price</th>
+                    <th className="text-right p-3">Unrealized Loss</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {taxLossData.candidates.map((c) => (
+                    <tr key={`${c.asset_type}-${c.id}`} className="border-t border-gray-700">
+                      <td className="p-3 font-semibold">{c.symbol}</td>
+                      <td className="p-3 text-gray-400">{c.asset_type === 'stock' ? 'Stock' : 'Crypto'}</td>
+                      <td className="p-3 text-right">{c.quantity.toLocaleString()}</td>
+                      <td className="p-3 text-right">{formatMoney(c.cost_basis)}</td>
+                      <td className="p-3 text-right">{formatMoney(c.current_price)}</td>
+                      <td className="p-3 text-right font-medium text-red-400">
+                        -{formatMoney(Math.abs(c.unrealized_loss))} ({c.unrealized_loss_pct.toFixed(1)}%)
                       </td>
                     </tr>
                   ))}

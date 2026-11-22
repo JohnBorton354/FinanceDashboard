@@ -3,7 +3,7 @@ Pydantic models for API request/response validation
 """
 
 from pydantic import BaseModel
-from typing import Optional, List
+from typing import Optional, List, Dict
 from datetime import date
 # Aliased for use in annotations on fields literally named `date` (e.g.
 # TransactionUpdate.date) - `field: Optional[date] = None` with a field also
@@ -49,6 +49,12 @@ class CategoryPrediction(BaseModel):
     type: str
     category: str
     subcategory: Optional[str] = None
+    # 'exact' (same description seen before) | 'normalized' (same merchant,
+    # different store number/POS prefix, or a substring match) | 'fuzzy'
+    # (similarity-scored guess, lowest confidence) - see
+    # IMPORT_CATEGORIZATION_PLAN.html §9 for how the frontend should render
+    # each tier differently.
+    confidence: Optional[str] = None
 
 
 class PredictBatchRequest(BaseModel):
@@ -65,6 +71,20 @@ class TransactionBulkUpdateRequest(BaseModel):
     subcategory: Optional[str] = None
 
 
+class ApplyToSimilarRequest(BaseModel):
+    """"Apply to All Similar" from the edit-transaction form - every
+    transaction with this exact description is set to the same
+    type/category/subcategory/source given here (unlike the bulk-update
+    request above, there's no "leave unchanged" per-field - this always
+    applies all four, since it's copying one row's current values onto
+    every sibling with the same description)."""
+    description: str
+    type: str
+    category: str
+    subcategory: Optional[str] = None
+    import_source_id: Optional[int] = None
+
+
 class TransactionBulkDeleteRequest(BaseModel):
     transaction_ids: List[int]
 
@@ -79,6 +99,32 @@ class TransactionResponse(BaseModel):
     subcategory: Optional[str] = None
     import_source_id: Optional[int] = None
     source: Optional[str] = None
+    # amount stays the original/gross charge (credit card points/cash back are
+    # earned on this); reimbursed_total/net_amount reflect anything logged
+    # against it in reimbursements - see get_transactions_df.
+    reimbursed_total: float = 0
+    net_amount: float = 0
+
+    class Config:
+        from_attributes = True
+
+
+# =============================================================================
+# REIMBURSEMENTS
+# =============================================================================
+
+class ReimbursementCreate(BaseModel):
+    date: date
+    amount: float
+    notes: Optional[str] = None
+
+
+class ReimbursementResponse(BaseModel):
+    id: int
+    transaction_id: int
+    date: str
+    amount: float
+    notes: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -128,6 +174,13 @@ class SavingsAccountResponse(BaseModel):
         from_attributes = True
 
 
+class SavingsRatePoint(BaseModel):
+    month: str  # 'YYYY-MM'
+    income: float
+    contributions: float
+    savings_rate: float  # contributions / income * 100
+
+
 # =============================================================================
 # LOANS
 # =============================================================================
@@ -164,6 +217,7 @@ class LoanResponse(BaseModel):
     monthly_payment: Optional[float] = None
     origination_date: Optional[str] = None
     notes: Optional[str] = None
+    archived: Optional[int] = 0
 
     class Config:
         from_attributes = True
@@ -194,9 +248,22 @@ class AccountTransactionResponse(BaseModel):
     created_at: Optional[str] = None
 
 
+class AccountTransactionUpdate(BaseModel):
+    date: Optional[date] = None
+    event_type: Optional[str] = None
+    amount: Optional[float] = None
+    notes: Optional[str] = None
+
+
 class AssetValueEventCreate(BaseModel):
     date: date
     value: float
+    notes: Optional[str] = None
+
+
+class AssetValueEventUpdate(BaseModel):
+    date: Optional[date] = None
+    value: Optional[float] = None
     notes: Optional[str] = None
 
 
@@ -205,6 +272,23 @@ class AssetValueEventResponse(BaseModel):
     possession_id: int
     date: str
     value: float
+    notes: Optional[str] = None
+    created_at: Optional[str] = None
+
+
+class AssetExpenseCreate(BaseModel):
+    date: date
+    category: str  # Maintenance | Repair | Insurance | Other
+    amount: float
+    notes: Optional[str] = None
+
+
+class AssetExpenseResponse(BaseModel):
+    id: int
+    possession_id: int
+    date: str
+    category: str
+    amount: float
     notes: Optional[str] = None
     created_at: Optional[str] = None
 
@@ -250,6 +334,24 @@ class RealizedGain(BaseModel):
 class RealizedGainsResponse(BaseModel):
     total: float
     gains: List[RealizedGain]
+
+
+class TaxLossCandidate(BaseModel):
+    id: int
+    asset_type: str  # 'stock' | 'crypto'
+    symbol: str
+    quantity: float
+    cost_basis: float  # per-share/unit average cost
+    current_price: float
+    unrealized_loss: float  # negative
+    unrealized_loss_pct: float  # negative
+
+
+class TaxLossHarvestingResponse(BaseModel):
+    candidates: List[TaxLossCandidate]
+    total_unrealized_losses: float  # positive - sum of harvestable losses
+    realized_gains_this_year: float
+    net_after_harvesting: float  # realized_gains_this_year - total_unrealized_losses
 
 
 # =============================================================================
@@ -362,6 +464,7 @@ class StockHoldingResponse(BaseModel):
     purchase_date: Optional[str] = None
     portfolio_id: Optional[int] = None
     notes: Optional[str] = None
+    archived: Optional[int] = 0
 
     class Config:
         from_attributes = True
@@ -390,6 +493,7 @@ class CryptoHoldingResponse(BaseModel):
     purchase_date: Optional[str] = None
     portfolio_id: Optional[int] = None
     notes: Optional[str] = None
+    archived: Optional[int] = 0
 
     class Config:
         from_attributes = True
@@ -437,12 +541,14 @@ class AssetResponse(BaseModel):
 class BudgetCreate(BaseModel):
     category: str
     amount: float
+    period_type: str = 'monthly'  # 'monthly' | 'yearly'
 
 
 class BudgetResponse(BaseModel):
     category: str
     amount: float
     year: Optional[int] = None
+    period_type: str = 'monthly'
 
     class Config:
         from_attributes = True
@@ -590,6 +696,36 @@ class ImportSourceStats(BaseModel):
     count: int
     min_date: Optional[str] = None
     max_date: Optional[str] = None
+
+
+class ColumnMappingRequest(BaseModel):
+    mapping: Dict[str, Optional[str]]  # role -> CSV header (or null to clear)
+
+
+class CashbackRuleCreate(BaseModel):
+    category: Optional[str] = None  # None = catch-all "everything else" rate
+    rate: float  # percent, e.g. 2.0 for 2%
+
+
+class CashbackRuleResponse(BaseModel):
+    id: int
+    import_source_id: int
+    category: Optional[str] = None
+    rate: float
+    created_at: Optional[str] = None
+
+
+class CashbackCategoryEarned(BaseModel):
+    category: str
+    spent: float
+    rate: float
+    earned: float
+
+
+class CashbackEarnedResponse(BaseModel):
+    total_earned: float
+    by_category: List[CashbackCategoryEarned]
+    unmatched_spent: float  # Expense spending with no matching rule (no cash back tracked)
 
 
 class ImportConfirmTransaction(TransactionCreate):

@@ -390,9 +390,10 @@ export default function Loans() {
   const [refinanceTermYears, setRefinanceTermYears] = useState(15);
   const [refinanceClosingCosts, setRefinanceClosingCosts] = useState(0);
 
+  const [showArchived, setShowArchived] = useState(false);
   const { data: loans, isLoading } = useQuery({
-    queryKey: ['loans'],
-    queryFn: () => api.loans.list(),
+    queryKey: ['loans', showArchived],
+    queryFn: () => api.loans.list(showArchived),
   });
 
   const { data: historyData = [] } = useQuery({
@@ -614,16 +615,27 @@ export default function Loans() {
             Total Debt: <span className="text-red-400 font-semibold">{formatMoney(totalDebt)}</span>
           </p>
         </div>
-        <div className="flex gap-2">
-          {strategyLoans.length >= 2 && (
-            <Button variant="secondary" onClick={() => setShowStrategyModal(true)}>
-              Compare Payoff Strategies
+        <div className="flex items-center gap-4">
+          <label className="flex items-center gap-2 text-sm text-gray-400">
+            <input
+              type="checkbox"
+              checked={showArchived}
+              onChange={(e) => setShowArchived(e.target.checked)}
+              className="rounded"
+            />
+            Show paid-off loans
+          </label>
+          <div className="flex gap-2">
+            {strategyLoans.length >= 2 && (
+              <Button variant="secondary" onClick={() => setShowStrategyModal(true)}>
+                Compare Payoff Strategies
+              </Button>
+            )}
+            <Button onClick={openAddModal}>
+              <Plus size={20} className="mr-2" />
+              Add Loan
             </Button>
-          )}
-          <Button onClick={openAddModal}>
-            <Plus size={20} className="mr-2" />
-            Add Loan
-          </Button>
+          </div>
         </div>
       </div>
 
@@ -643,13 +655,20 @@ export default function Loans() {
             return (
               <div
                 key={loan.id}
-                className="bg-gray-800 rounded-lg p-4 border border-gray-700 flex gap-4"
+                className={`bg-gray-800 rounded-lg p-4 border flex gap-4 ${loan.archived ? 'border-gray-600 opacity-60' : 'border-gray-700'}`}
               >
                 {/* Left side - Loan info */}
                 <div className="flex-1 min-w-0">
                   <div className="flex justify-between items-start mb-2">
                     <div>
-                      <h3 className="font-semibold text-lg">{loan.name}</h3>
+                      <h3 className="font-semibold text-lg flex items-center gap-2">
+                        {loan.name}
+                        {!!loan.archived && (
+                          <span className="text-xs font-normal bg-gray-700 text-gray-400 px-2 py-0.5 rounded-full">
+                            Paid Off
+                          </span>
+                        )}
+                      </h3>
                       <div className="text-sm text-gray-400">{loan.type}</div>
                     </div>
                     <div className="flex gap-1">

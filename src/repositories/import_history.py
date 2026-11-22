@@ -5,6 +5,7 @@ files imported under each, so repeat imports can be flagged and gaps in
 date coverage can be detected.
 """
 
+import json
 import sqlite3
 from datetime import date, timedelta
 from typing import Dict, List, Optional
@@ -133,3 +134,37 @@ class ImportHistoryMixin:
                     'gap_end': (curr_start - timedelta(days=1)).isoformat(),
                 })
         return gaps
+
+    def get_import_source_column_mapping(self, source_id: int) -> Optional[Dict[str, Optional[str]]]:
+        """A previously-saved role -> CSV header correction for this source
+        (e.g. {"transaction_date": "Transaction Date"}), or None if the
+        user has never corrected one - callers should fall back to fresh
+        auto-detection in that case."""
+        self.logger.debug(f"Getting column mapping for source {source_id}")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT column_mapping FROM import_sources WHERE id = ?', (source_id,))
+                row = cursor.fetchone()
+                if row and row[0]:
+                    return json.loads(row[0])
+        except Exception as e:
+            self.logger.error(f"Error getting column mapping for source {source_id}: {e}")
+        return None
+
+    def save_import_source_column_mapping(self, source_id: int, mapping: Dict[str, Optional[str]]) -> bool:
+        """Save a user-corrected role -> CSV header mapping for this source,
+        so it's auto-applied (without re-asking) on every later import from
+        the same source."""
+        self.logger.debug(f"Saving column mapping for source {source_id}")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    'UPDATE import_sources SET column_mapping = ? WHERE id = ?',
+                    (json.dumps(mapping), source_id)
+                )
+                return cursor.rowcount > 0
+        except Exception as e:
+            self.logger.error(f"Error saving column mapping for source {source_id}: {e}")
+            return False

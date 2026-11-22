@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2, Edit2 } from 'lucide-react';
 import { api } from '../api/client';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
@@ -45,6 +45,7 @@ function formatMoney(amount: number): string {
 export default function AccountActivity() {
   const queryClient = useQueryClient();
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editTarget, setEditTarget] = useState<AccountTransaction | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AccountTransaction | null>(null);
   const [filterType, setFilterType] = useState<'' | AccountActivityType>('');
   const [formAccountType, setFormAccountType] = useState<AccountActivityType>('savings');
@@ -54,9 +55,13 @@ export default function AccountActivity() {
     queryFn: () => api.savingsAccounts.list(),
   });
 
+  // Includes archived (paid-off) loans - this page's activity log can
+  // reference any loan regardless of its current archived status, and
+  // without this a paid-off loan's past entries would fall back to showing
+  // "Loan #N" instead of its real name.
   const { data: loans = [] } = useQuery({
-    queryKey: ['loans'],
-    queryFn: () => api.loans.list(),
+    queryKey: ['loans', true],
+    queryFn: () => api.loans.list(true),
   });
 
   const { data: entries = [], isLoading } = useQuery({
@@ -93,6 +98,15 @@ export default function AccountActivity() {
     },
   });
 
+  const updateMutation = useMutation({
+    mutationFn: ({ id, data }: { id: number; data: { date: string; event_type: AccountActivityEventType; amount: number; notes?: string } }) =>
+      api.accountTransactions.update(id, data),
+    onSuccess: () => {
+      invalidateEverything();
+      setEditTarget(null);
+    },
+  });
+
   const deleteMutation = useMutation({
     mutationFn: (id: number) => api.accountTransactions.delete(id),
     onSuccess: () => {
@@ -123,6 +137,25 @@ export default function AccountActivity() {
   };
 
   const sortedEntries = [...entries].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+
+  useEffect(() => {
+    if (editTarget) setFormAccountType(editTarget.account_type);
+  }, [editTarget]);
+
+  const handleEditSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    const formData = new FormData(e.currentTarget);
+    updateMutation.mutate({
+      id: editTarget.id,
+      data: {
+        date: formData.get('date') as string,
+        event_type: formData.get('event_type') as AccountActivityEventType,
+        amount: parseFloat(formData.get('amount') as string),
+        notes: (formData.get('notes') as string) || undefined,
+      },
+    });
+  };
 
   return (
     <div className="p-6">
@@ -186,6 +219,13 @@ export default function AccountActivity() {
                   <td className="p-3 text-right font-medium">{formatMoney(entry.amount)}</td>
                   <td className="p-3 text-gray-400">{entry.notes || '—'}</td>
                   <td className="p-3 text-center">
+                    <button
+                      className="p-1 hover:bg-gray-600 rounded mr-1"
+                      onClick={() => setEditTarget(entry)}
+                      title="Edit"
+                    >
+                      <Edit2 size={16} />
+                    </button>
                     <button
                       className="p-1 hover:bg-red-600 rounded"
                       onClick={() => setDeleteTarget(entry)}
@@ -263,6 +303,65 @@ export default function AccountActivity() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Edit Activity Modal - account/account type aren't editable here;
+          moving an entry to a different account is a delete + re-add, not
+          an edit, so those fields are shown read-only for context. */}
+      <Modal
+        isOpen={!!editTarget}
+        onClose={() => setEditTarget(null)}
+        title="Edit Account Activity"
+      >
+        {editTarget && (
+          <form onSubmit={handleEditSubmit} className="space-y-4">
+            <p className="text-sm text-gray-400">
+              {accountName(editTarget.account_type, editTarget.account_id)}
+              <span className="text-gray-500 ml-2">{editTarget.account_type === 'savings' ? 'Savings' : 'Loan'}</span>
+            </p>
+            <Select
+              name="event_type"
+              label="Activity Type"
+              defaultValue={editTarget.event_type}
+              options={editTarget.account_type === 'savings' ? SAVINGS_EVENT_TYPES : LOAN_EVENT_TYPES}
+            />
+            <Input
+              name="date"
+              type="date"
+              label="Date"
+              defaultValue={editTarget.date}
+              required
+            />
+            <Input
+              name="amount"
+              type="number"
+              step="0.01"
+              min="0"
+              label="Amount"
+              defaultValue={editTarget.amount}
+              required
+            />
+            <Input
+              name="notes"
+              label="Notes (optional)"
+              defaultValue={editTarget.notes ?? ''}
+            />
+
+            <div className="flex gap-2 pt-4">
+              <Button
+                type="submit"
+                variant="success"
+                className="flex-1"
+                disabled={updateMutation.isPending}
+              >
+                {updateMutation.isPending ? 'Saving...' : 'Save Changes'}
+              </Button>
+              <Button type="button" variant="secondary" onClick={() => setEditTarget(null)}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        )}
       </Modal>
 
       {/* Delete Confirmation Modal */}

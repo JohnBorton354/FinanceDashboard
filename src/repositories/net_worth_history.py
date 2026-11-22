@@ -290,6 +290,27 @@ class NetWorthHistoryMixin:
         except Exception as e:
             self.logger.error(f"Error backfilling net worth events: {e}")
 
+    def backfill_archived_status(self):
+        """One-time, idempotent: archives any loan/stock/crypto holding that
+        was already at a zero balance before the archived column existed, so
+        it drops out of the active list without needing a new transaction to
+        trigger it. No-ops per-row once archived is already set."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "UPDATE loans SET archived = 1 WHERE COALESCE(remaining_balance, 0) <= 0 AND COALESCE(archived, 0) = 0"
+                )
+                cursor.execute(
+                    "UPDATE stock_holdings SET archived = 1 WHERE COALESCE(shares, 0) <= 0 AND COALESCE(archived, 0) = 0"
+                )
+                cursor.execute(
+                    "UPDATE crypto_holdings SET archived = 1 WHERE COALESCE(amount, 0) <= 0 AND COALESCE(archived, 0) = 0"
+                )
+        except Exception as e:
+            self.logger.error(f"Error backfilling archived status: {e}")
+
     @staticmethod
     def _normalize_date(value) -> str:
         """Returns a YYYY-MM-DD string, or None. Source date columns aren't

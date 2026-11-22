@@ -8,6 +8,26 @@ export interface Transaction {
   subcategory?: string;
   import_source_id?: number | null;
   source?: string | null;
+  // amount stays the original/gross charge (credit card points/cash back are
+  // earned on this); reimbursed_total/net_amount reflect anything logged
+  // against it via api.reimbursements - net_amount is what dashboard/budget/
+  // spending totals should sum instead of amount.
+  reimbursed_total: number;
+  net_amount: number;
+}
+
+export interface Reimbursement {
+  id: number;
+  transaction_id: number;
+  date: string;
+  amount: number;
+  notes?: string | null;
+}
+
+export interface ReimbursementCreate {
+  date: string;
+  amount: number;
+  notes?: string;
 }
 
 export interface TransactionCreate {
@@ -25,6 +45,10 @@ export interface CategoryPrediction {
   type: 'Income' | 'Expense' | 'Contribution';
   category: string;
   subcategory?: string | null;
+  // 'exact' (same description seen before) | 'normalized' (same merchant,
+  // different store number/POS prefix, or a substring match) | 'fuzzy'
+  // (similarity-scored guess - render less confidently than the others).
+  confidence?: 'exact' | 'normalized' | 'fuzzy' | null;
 }
 
 export interface SavingsAccount {
@@ -50,6 +74,7 @@ export interface Loan {
   monthly_payment?: number;
   origination_date?: string;
   notes?: string;
+  archived?: number;
 }
 
 export interface Subscription {
@@ -104,6 +129,7 @@ export interface StockHolding {
   purchase_date?: string;
   portfolio_id?: number;
   notes?: string;
+  archived?: number;
 }
 
 export interface CryptoHolding {
@@ -115,12 +141,14 @@ export interface CryptoHolding {
   purchase_date?: string;
   portfolio_id?: number;
   notes?: string;
+  archived?: number;
 }
 
 export interface Budget {
   category: string;
   amount: number;
   year?: number;
+  period_type?: 'monthly' | 'yearly';
 }
 
 export interface DashboardSummary {
@@ -349,6 +377,7 @@ export interface TaxYearDetail {
   jobs: TaxJob[];
   calculation: TaxCalculation;
   federal_brackets: TaxBracket[];
+  retirement_deferral_limit: number;
 }
 
 export interface TaxScenarioResult {
@@ -406,6 +435,27 @@ export interface ImportSourceStats {
   max_date?: string | null;
 }
 
+export interface CashbackRule {
+  id: number;
+  import_source_id: number;
+  category: string | null; // null = catch-all "everything else" rate
+  rate: number;
+  created_at?: string | null;
+}
+
+export interface CashbackCategoryEarned {
+  category: string;
+  spent: number;
+  rate: number;
+  earned: number;
+}
+
+export interface CashbackEarnedResult {
+  total_earned: number;
+  by_category: CashbackCategoryEarned[];
+  unmatched_spent: number;
+}
+
 // =============================================================================
 // NET WORTH HISTORY (account activity ledger, asset value events, investment
 // buy/sell transactions, combined net-worth-over-time)
@@ -449,6 +499,23 @@ export interface AssetValueEventCreate {
   notes?: string | null;
 }
 
+export interface AssetExpense {
+  id: number;
+  possession_id: number;
+  date: string;
+  category: string;
+  amount: number;
+  notes?: string | null;
+  created_at?: string | null;
+}
+
+export interface AssetExpenseCreate {
+  date: string;
+  category: string;
+  amount: number;
+  notes?: string | null;
+}
+
 export interface StockTransactionCreate {
   shares: number;
   price_per_share: number;
@@ -477,6 +544,13 @@ export interface NetWorthHistoryPoint {
   debt: number;
 }
 
+export interface SavingsRatePoint {
+  month: string;
+  income: number;
+  contributions: number;
+  savings_rate: number;
+}
+
 export interface RealizedGain {
   id: number;
   asset_type: 'stock' | 'crypto';
@@ -490,4 +564,22 @@ export interface RealizedGain {
 export interface RealizedGainsResponse {
   total: number;
   gains: RealizedGain[];
+}
+
+export interface TaxLossCandidate {
+  id: number;
+  asset_type: 'stock' | 'crypto';
+  symbol: string;
+  quantity: number;
+  cost_basis: number;
+  current_price: number;
+  unrealized_loss: number;
+  unrealized_loss_pct: number;
+}
+
+export interface TaxLossHarvestingResponse {
+  candidates: TaxLossCandidate[];
+  total_unrealized_losses: number;
+  realized_gains_this_year: number;
+  net_after_harvesting: number;
 }

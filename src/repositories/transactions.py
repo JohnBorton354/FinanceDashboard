@@ -4,11 +4,34 @@ CRUD and querying for transactions and transaction_types (category mapping),
 plus category/subcategory lookups derived from the transactions table.
 """
 
+import re
+import difflib
 import pandas as pd
 from datetime import datetime, timedelta
 from typing import List, Dict, Optional, Tuple
 
 from constants import *
+
+# Minimum similarity (difflib ratio, 0-1) for a fuzzy merchant-key match to
+# be trusted as a "fuzzy" prediction rather than discarded as no match at
+# all. Seed value from IMPORT_CATEGORIZATION_PLAN.html Phase 3 - tune against
+# real data once this is in use.
+FUZZY_MATCH_THRESHOLD = 0.75
+
+
+def normalize_merchant(description: str) -> str:
+    """Strip common card-statement noise - POS aggregator prefixes
+    (SQ */TST*/PY*/...), trailing store/location numbers, and punctuation -
+    so two visits to the same merchant collapse to the same key even when
+    the raw description differs (different store number, different POS
+    processor tag). Used both to populate transaction_types.normalized_key
+    and to key an unknown description for matching against it."""
+    s = description.upper().strip()
+    s = re.sub(r'^(SQ|TST|PY|SP|PP|IC)\s*\*\s*', '', s)
+    s = re.sub(r'#?\s*\d{3,}$', '', s)
+    s = re.sub(r'[^A-Z0-9 ]', ' ', s)
+    s = re.sub(r'\s+', ' ', s).strip()
+    return s
 
 
 class TransactionsMixin:
@@ -25,6 +48,8 @@ class TransactionsMixin:
 
         if category == "???" or subcategory == "???":
             raise ValueError(f"Invalid transaction category: {category} or subcategory: {subcategory}")
+
+        normalized_key = normalize_merchant(description)
 
         with self.get_connection() as conn:
             cursor = conn.cursor()
@@ -43,19 +68,144 @@ class TransactionsMixin:
                 # Update the transaction type if category/subcategory changed
                 cursor.execute('''
                     UPDATE transaction_types
-                    SET type = ?, category = ?, subcategory = ?, updated_at = CURRENT_TIMESTAMP
+                    SET type = ?, category = ?, subcategory = ?, normalized_key = ?, updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
-                ''', (type, category, subcategory, transaction_type_id))
+                ''', (type, category, subcategory, normalized_key, transaction_type_id))
 
                 return transaction_type_id
             else:
                 # Create new transaction type
                 cursor.execute('''
-                    INSERT INTO transaction_types (description, type, category, subcategory)
-                    VALUES (?, ?, ?, ?)
-                ''', (description, type, category, subcategory))
+                    INSERT INTO transaction_types (description, type, category, subcategory, normalized_key)
+                    VALUES (?, ?, ?, ?, ?)
+                ''', (description, type, category, subcategory, normalized_key))
 
                 return cursor.lastrowid
+
+    def backfill_normalized_keys(self) -> int:
+        """One-time migration: compute normalized_key for every
+        transaction_types row that predates the column (or whose value is
+        still blank). No-ops (0 rows touched) once every row has one -
+        going forward, get_or_create_transaction_type sets it directly, so
+        this only ever has real work to do on the first run after this
+        feature ships. Same pattern as backfill_archived_status/
+        backfill_net_worth_events - called unconditionally from
+        init_database()."""
+        self.logger.debug("Entered")
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('''
+                SELECT id, description FROM transaction_types
+                WHERE normalized_key IS NULL OR normalized_key = ''
+            ''')
+            rows = cursor.fetchall()
+            for row in rows:
+                cursor.execute(
+                    'UPDATE transaction_types SET normalized_key = ? WHERE id = ?',
+                    (normalize_merchant(row['description']), row['id'])
+                )
+            return len(rows)
+
+    def migrate_bills_utilities_breakdown(self) -> int:
+        """One-time migration: split the old single 'Bills & Utilities'
+        category into 'Housing' (rent/mortgage), 'Utilities' (electric/gas/
+        water/internet/phone), and 'Insurance' (now its own top-level
+        category rather than a Bills & Utilities subcategory) - see
+        constants.py for the new taxonomy. Also reclassifies a few
+        Entertainment/Events rows that are really recreational sports
+        (rock climbing, volleyball) into the new 'Sports & Recreation'
+        subcategory, matched by known real descriptions rather than a
+        blind keyword guess. No-ops once no transaction_types row has the
+        old category/subcategory combination, i.e. every run after the
+        first - called unconditionally from init_database()."""
+        self.logger.debug("Entered")
+        # subcategory (as stored under the old category) -> new category.
+        # Old "Insurance" rows default to Home/Renters (the common case for
+        # something billed alongside a Bills & Utilities statement);
+        # specific real descriptions get a more precise subcategory below.
+        SUBCATEGORY_TO_NEW_CATEGORY = {
+            'Rent': 'Housing',
+            'Mortgage': 'Housing',
+            'Electric': 'Utilities',
+            'Electricity': 'Utilities',
+            'Gas': 'Utilities',
+            'Water': 'Utilities',
+            'Internet': 'Utilities',
+            'Phone': 'Utilities',
+            'Insurance': 'Insurance',
+        }
+        INSURANCE_DESCRIPTION_OVERRIDES = {
+            'progressive': 'Auto',
+        }
+        SPORTS_RECREATION_DESCRIPTIONS = {'gravity vault voorhees', 'social sports', 'volleyball'}
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT id, description, subcategory FROM transaction_types WHERE category = 'Bills & Utilities'
+                ''')
+                rows = cursor.fetchall()
+                updated = 0
+                for row in rows:
+                    old_subcategory = row['subcategory']
+                    new_category = SUBCATEGORY_TO_NEW_CATEGORY.get(old_subcategory, 'Utilities')
+                    if new_category == 'Insurance':
+                        override = INSURANCE_DESCRIPTION_OVERRIDES.get((row['description'] or '').strip().lower())
+                        new_subcategory = override or 'Home/Renters'
+                    elif old_subcategory == 'Electricity':
+                        new_subcategory = 'Electric'
+                    else:
+                        new_subcategory = old_subcategory
+                    cursor.execute(
+                        'UPDATE transaction_types SET category = ?, subcategory = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                        (new_category, new_subcategory, row['id'])
+                    )
+                    updated += 1
+
+                # The custom subcategory registration for "Electric" under
+                # the old category needs to move to its new home too, or it
+                # would show up as an orphaned option nobody can select.
+                cursor.execute('''
+                    UPDATE custom_categories SET category = 'Utilities'
+                    WHERE category = 'Bills & Utilities' AND subcategory = 'Electric'
+                ''')
+
+                cursor.execute('''
+                    SELECT id, description FROM transaction_types
+                    WHERE category = 'Entertainment' AND subcategory = 'Events'
+                ''')
+                for row in cursor.fetchall():
+                    if (row['description'] or '').strip().lower() in SPORTS_RECREATION_DESCRIPTIONS:
+                        cursor.execute(
+                            "UPDATE transaction_types SET subcategory = 'Sports & Recreation', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                            (row['id'],)
+                        )
+                        updated += 1
+
+                return updated
+        except Exception as e:
+            self.logger.error(f"Error migrating Bills & Utilities breakdown: {e}")
+            return 0
+
+    def migrate_pet_subcategories(self) -> int:
+        """One-time migration: the old 'Basic Needs & Toys' Pet subcategory
+        becomes 'Food & Litter' (the common case for a general pet-store
+        run) - 'Toys & Accessories' is now a separate, more specific
+        option for new purchases going forward, see constants.py. No-ops
+        once no row has the old subcategory name, i.e. every run after the
+        first - called unconditionally from init_database()."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    UPDATE transaction_types SET subcategory = 'Food & Litter', updated_at = CURRENT_TIMESTAMP
+                    WHERE category = 'Pet' AND subcategory = 'Basic Needs & Toys'
+                ''')
+                return cursor.rowcount
+        except Exception as e:
+            self.logger.error(f"Error migrating Pet subcategories: {e}")
+            return 0
 
     def add_transaction(self, date: str, amount: float, description: str,
                        type: str, category: str, subcategory: str = None,
@@ -265,9 +415,19 @@ class TransactionsMixin:
             return 0
 
     def update_all_similar_transactions(self, description: str, type: str,
-                                       category: str, subcategory: str = None) -> int:
+                                       category: str, subcategory: str = None,
+                                       import_source_id: int = None) -> int:
         """
-        Update all transactions with matching description to have new type/category/subcategory.
+        Update every transaction with this exact description to have the
+        same type/category/subcategory AND import_source_id (source) as
+        given - the "Apply to All Similar" action when editing a
+        transaction, to propagate a correction across every other
+        transaction with the identical description in one step. Always
+        applies import_source_id (including clearing it to None if that's
+        what's given) rather than treating it as "leave unchanged" -
+        unlike the single-transaction update_transaction, there's no
+        partial-edit concept here, the whole point is copying one row's
+        current values onto all its siblings.
         Returns the number of transactions updated.
         """
         self.logger.debug("Entered")
@@ -283,11 +443,11 @@ class TransactionsMixin:
                 # Update all transactions with this description
                 cursor.execute('''
                     UPDATE transactions
-                    SET transaction_type_id = ?
+                    SET transaction_type_id = ?, import_source_id = ?
                     WHERE transaction_type_id IN (
                         SELECT id FROM transaction_types WHERE description = ?
                     )
-                ''', (new_type_id, description))
+                ''', (new_type_id, import_source_id, description))
                 updated_count = cursor.rowcount
 
             return updated_count
@@ -362,7 +522,11 @@ class TransactionsMixin:
 
     def get_transactions_df(self, date_range: str = "All Time") -> pd.DataFrame:
         self.logger.debug("Entered")
-        """Get transactions as pandas DataFrame with date filtering"""
+        """Get transactions as pandas DataFrame with date filtering. amount is
+        always the original/gross value (what was actually charged - used for
+        credit card points/cash back and the CSV export/round-trip format);
+        net_amount subtracts anything logged in reimbursements, and is what
+        dashboard/budget/spending aggregations should sum instead."""
         try:
             with self.get_connection() as conn:
                 query = '''
@@ -376,10 +540,17 @@ class TransactionsMixin:
                         tt.subcategory,
                         t.notes,
                         t.import_source_id,
-                        s.name as source
+                        s.name as source,
+                        COALESCE(r.reimbursed_total, 0) as reimbursed_total,
+                        t.amount - COALESCE(r.reimbursed_total, 0) as net_amount
                     FROM transactions t
                     JOIN transaction_types tt ON t.transaction_type_id = tt.id
                     LEFT JOIN import_sources s ON s.id = t.import_source_id
+                    LEFT JOIN (
+                        SELECT transaction_id, SUM(amount) as reimbursed_total
+                        FROM reimbursements
+                        GROUP BY transaction_id
+                    ) r ON r.transaction_id = t.id
                 '''
 
                 # Add date filtering
@@ -459,6 +630,60 @@ class TransactionsMixin:
             'avg_monthly_expenses': total_expenses / months,
             'avg_monthly_savings': total_savings / months
         }
+
+    def get_savings_rate_history(self) -> List[Dict]:
+        self.logger.debug("Entered")
+        """Monthly savings rate (% of income saved) over time - Contribution
+        amount / Income amount per calendar month, the same ratio
+        get_financial_summary computes as a single all-time aggregate,
+        broken out here as a time series for trend charting.
+
+        "Contribution" here is the union of two otherwise-unlinked sources,
+        so money tracked either way counts without having to be entered
+        twice: type='Contribution' transactions (the day-to-day transaction
+        ledger), AND event_type='contribution' entries logged against a
+        savings account via Account Activity (self.get_account_transactions,
+        from AccountTransactionsMixin - available here since DataManager
+        composes every repository mixin onto one instance). Other
+        account_transactions event types are deliberately excluded:
+        'adjustment' is a balance correction/reconciliation, not necessarily
+        new money saved out of income, and 'interest'/'withdrawal' aren't
+        contributions either."""
+        df = self.get_transactions_df("All Time")
+
+        account_contributions_by_month: Dict[str, float] = {}
+        for event in self.get_account_transactions(account_type='savings'):
+            if event['event_type'] != 'contribution':
+                continue
+            month = str(event['date'])[:7]
+            account_contributions_by_month[month] = account_contributions_by_month.get(month, 0.0) + event['amount']
+
+        if df.empty and not account_contributions_by_month:
+            return []
+
+        pivot = None
+        if not df.empty:
+            df = df.copy()
+            df['month'] = df['date'].dt.strftime('%Y-%m')
+            pivot = df.groupby(['month', 'type'])['amount'].sum().unstack(fill_value=0)
+
+        months = set(account_contributions_by_month.keys())
+        if pivot is not None:
+            months |= set(pivot.index)
+
+        results = []
+        for month in sorted(months):
+            income = float(pivot.loc[month].get('Income', 0)) if pivot is not None and month in pivot.index else 0.0
+            tx_contributions = float(pivot.loc[month].get('Contribution', 0)) if pivot is not None and month in pivot.index else 0.0
+            contributions = tx_contributions + account_contributions_by_month.get(month, 0.0)
+            savings_rate = (contributions / income * 100) if income > 0 else 0
+            results.append({
+                'month': month,
+                'income': income,
+                'contributions': contributions,
+                'savings_rate': savings_rate,
+            })
+        return results
 
     def get_category_breakdown(self, transaction_type: str,
                               date_range: str = "All Time") -> pd.Series:
@@ -576,16 +801,72 @@ class TransactionsMixin:
         """
         pass
 
-    def _predict_transaction_type_with_cursor(self, cursor, description: str, transaction_type: str = None) -> Optional[Dict]:
+    def _get_normalized_candidates(self, cursor, transaction_type: str = None) -> List[Dict]:
+        """Every known (normalized_key, description, type, category,
+        subcategory) row, optionally scoped by type - fetched once and
+        reused across an entire batch of fuzzy lookups rather than re-querying
+        per description. Rows with no normalized_key (shouldn't happen once
+        backfill_normalized_keys has run, but defensive) or no category
+        (real historical rows that predate category prediction entirely -
+        confirmed ~118 of them in the live data - matching into one would
+        just hand back another blank category) are excluded."""
+        if transaction_type:
+            cursor.execute('''
+                SELECT normalized_key, description, type, category, subcategory
+                FROM transaction_types
+                WHERE type = ? AND normalized_key IS NOT NULL AND normalized_key != ''
+                  AND category IS NOT NULL AND category != ''
+            ''', (transaction_type,))
+        else:
+            cursor.execute('''
+                SELECT normalized_key, description, type, category, subcategory
+                FROM transaction_types
+                WHERE normalized_key IS NOT NULL AND normalized_key != ''
+                  AND category IS NOT NULL AND category != ''
+            ''')
+        return [dict(row) for row in cursor.fetchall()]
+
+    def _fuzzy_match_merchant(self, merchant_key: str, candidates: List[Dict]) -> Optional[Dict]:
+        """Best-scoring candidate by normalized-key similarity (difflib),
+        above FUZZY_MATCH_THRESHOLD - lowest-confidence tier, only consulted
+        once exact description/normalized-key/substring matching all miss."""
+        if not merchant_key:
+            return None
+        best_row = None
+        best_score = 0.0
+        for row in candidates:
+            score = difflib.SequenceMatcher(None, merchant_key, row['normalized_key']).ratio()
+            if score > best_score:
+                best_score = score
+                best_row = row
+        if best_row and best_score >= FUZZY_MATCH_THRESHOLD:
+            return best_row
+        return None
+
+    def _predict_transaction_type_with_cursor(self, cursor, description: str, transaction_type: str = None,
+                                               fuzzy_candidates: Optional[List[Dict]] = None) -> Optional[Dict]:
         """Core match logic shared by predict_transaction_type (single) and
         predict_transaction_types_batch (many descriptions, one connection).
-        Matches bidirectionally - either a previously-seen description
-        contains the new one, or the new one contains a previously-seen one
-        - since real bank descriptions can be a short recurring label (e.g.
-        "Liberty") or a long one-off string with a unique per-transaction
-        suffix (e.g. an Amazon order ID) that a one-directional substring
-        match would miss. Shortest stored description wins, as a proxy for
-        "most general/likely merchant name" over a longer coincidental match.
+        Tiered, cheapest/most-confident first - see
+        IMPORT_CATEGORIZATION_PLAN.html §4-5 for the design:
+
+        1. Exact description match (case-insensitive) - always wins
+           regardless of length, so a short, coincidentally-matching
+           substring elsewhere can never outrank a true repeat.
+        2. Exact normalized-merchant-key match - resolves store-number/POS-
+           prefix variance ("SHELL 10001414001" vs a prior "SHELL 55").
+        3. Bidirectional substring match (the original matcher) - either a
+           previously-seen description contains the new one, or vice versa,
+           for whatever normalization doesn't catch. Real bank descriptions
+           can be a short recurring label (e.g. "Liberty") or a long one-off
+           string with a per-transaction suffix (e.g. an Amazon order ID), so
+           both directions are tried; shortest stored description wins ties.
+        4. Fuzzy normalized-key similarity (difflib) - lowest confidence,
+           only tried once 1-3 all miss.
+
+        Every hit is tagged with a 'confidence' key ('exact' | 'normalized' |
+        'fuzzy' - tier 3 is reported as 'normalized' too, since both are
+        still rule-based/deterministic rather than scored heuristics).
         """
         # A trivially short/empty description is never a useful match anchor
         # in either direction - an empty stored description in particular
@@ -595,38 +876,68 @@ class TransactionsMixin:
             return None
 
         normalized_desc = description.lower().strip()
-        pattern = f'%{normalized_desc}%'
-        min_len = 3
+        merchant_key = normalize_merchant(description)
+        type_clause = ' AND type = ?' if transaction_type else ''
+        type_params: Tuple = (transaction_type,) if transaction_type else ()
 
-        if transaction_type:
-            query = '''
-                SELECT description, type, category, subcategory
-                FROM transaction_types
-                WHERE type = ? AND LENGTH(description) >= ?
-                  AND (LOWER(description) LIKE ? OR ? LIKE '%' || LOWER(description) || '%')
-                ORDER BY LENGTH(description) ASC
-                LIMIT 1
-            '''
-            cursor.execute(query, (transaction_type, min_len, pattern, normalized_desc))
-        else:
-            query = '''
-                SELECT description, type, category, subcategory
-                FROM transaction_types
-                WHERE LENGTH(description) >= ?
-                  AND (LOWER(description) LIKE ? OR ? LIKE '%' || LOWER(description) || '%')
-                ORDER BY LENGTH(description) ASC
-                LIMIT 1
-            '''
-            cursor.execute(query, (min_len, pattern, normalized_desc))
+        def row_to_prediction(row, confidence: str) -> Dict:
+            return {
+                'description': row['description'],
+                'type': row['type'],
+                'category': row['category'],
+                'subcategory': row['subcategory'],
+                'confidence': confidence,
+            }
 
+        # A historical row with no category of its own (real data: ~118 rows
+        # that predate category prediction entirely, saved blank via the
+        # add-transaction form or an old import flow) is excluded from every
+        # tier below - matching into one would just hand back another blank
+        # category "confidently" instead of correctly falling through to the
+        # next tier (or to no match at all).
+        has_category_clause = " AND category IS NOT NULL AND category != ''"
+
+        # Tier 1: exact description match.
+        cursor.execute(f'''
+            SELECT description, type, category, subcategory FROM transaction_types
+            WHERE LOWER(description) = ?{type_clause}{has_category_clause}
+            LIMIT 1
+        ''', (normalized_desc, *type_params))
         result = cursor.fetchone()
         if result:
-            return {
-                'description': result['description'],
-                'type': result['type'],
-                'category': result['category'],
-                'subcategory': result['subcategory'],
-            }
+            return row_to_prediction(result, 'exact')
+
+        # Tier 2: exact normalized-merchant-key match.
+        if merchant_key:
+            cursor.execute(f'''
+                SELECT description, type, category, subcategory FROM transaction_types
+                WHERE normalized_key = ?{type_clause}{has_category_clause}
+                ORDER BY LENGTH(description) ASC
+                LIMIT 1
+            ''', (merchant_key, *type_params))
+            result = cursor.fetchone()
+            if result:
+                return row_to_prediction(result, 'normalized')
+
+        # Tier 3: bidirectional substring match (original matcher).
+        pattern = f'%{normalized_desc}%'
+        cursor.execute(f'''
+            SELECT description, type, category, subcategory FROM transaction_types
+            WHERE LENGTH(description) >= 3
+              AND (LOWER(description) LIKE ? OR ? LIKE '%' || LOWER(description) || '%'){type_clause}{has_category_clause}
+            ORDER BY LENGTH(description) ASC
+            LIMIT 1
+        ''', (pattern, normalized_desc, *type_params))
+        result = cursor.fetchone()
+        if result:
+            return row_to_prediction(result, 'normalized')
+
+        # Tier 4: fuzzy normalized-key similarity.
+        candidates = fuzzy_candidates if fuzzy_candidates is not None else self._get_normalized_candidates(cursor, transaction_type)
+        fuzzy_row = self._fuzzy_match_merchant(merchant_key, candidates)
+        if fuzzy_row:
+            return row_to_prediction(fuzzy_row, 'fuzzy')
+
         return None
 
     def predict_transaction_type(self, description: str, transaction_type: str = None) -> Optional[Dict]:
@@ -639,7 +950,8 @@ class TransactionsMixin:
             transaction_type: Optional filter by type ('Income', 'Expense', 'Contribution')
 
         Returns:
-            Dictionary with type, category, subcategory, and full description, or None if no match
+            Dictionary with type, category, subcategory, confidence, and
+            full description, or None if no match
         """
         try:
             with self.get_connection() as conn:
@@ -652,14 +964,19 @@ class TransactionsMixin:
     def predict_transaction_types_batch(self, descriptions: List[str], transaction_type: str = None) -> Dict[str, Optional[Dict]]:
         """Same matching as predict_transaction_type, for many descriptions
         over one connection - used by CSV import preview, which may need a
-        prediction for dozens/hundreds of rows at once."""
+        prediction for dozens/hundreds of rows at once. Fuzzy-match
+        candidates are fetched once and reused across the whole batch rather
+        than once per description."""
         self.logger.debug("Entered")
         results: Dict[str, Optional[Dict]] = {}
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
+                fuzzy_candidates = self._get_normalized_candidates(cursor, transaction_type)
                 for description in set(descriptions):
-                    results[description] = self._predict_transaction_type_with_cursor(cursor, description, transaction_type)
+                    results[description] = self._predict_transaction_type_with_cursor(
+                        cursor, description, transaction_type, fuzzy_candidates=fuzzy_candidates
+                    )
         except Exception as e:
             self.logger.error(f"Error batch-predicting transaction types: {e}")
         return results

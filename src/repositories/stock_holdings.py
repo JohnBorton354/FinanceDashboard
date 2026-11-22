@@ -65,7 +65,7 @@ class StockHoldingsMixin:
                       date, holding['portfolio_id'], notes))
 
                 cursor.execute('''
-                    UPDATE stock_holdings SET shares = ?, purchase_price = ?, updated_at = CURRENT_TIMESTAMP
+                    UPDATE stock_holdings SET shares = ?, purchase_price = ?, archived = 0, updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                 ''', (new_shares, new_avg_price, holding_id))
                 return True
@@ -135,36 +135,46 @@ class StockHoldingsMixin:
             return False
 
     def delete_stock_holding(self, holding_id: int) -> bool:
-        """Delete a stock holding"""
+        """Delete a stock holding the user explicitly removed (as opposed to
+        one fully sold off, which gets archived instead via
+        sell_stock_holding) - also deletes its buy/sell ledger, since an
+        explicitly-deleted holding shouldn't keep contributing value to net
+        worth history. stock_transactions.holding_id has no real FK (by
+        design, so a sold-to-zero holding's history can outlive its row),
+        so this has to be explicit."""
         self.logger.debug("Entered")
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
+                cursor.execute('DELETE FROM stock_transactions WHERE holding_id = ?', (holding_id,))
                 cursor.execute('DELETE FROM stock_holdings WHERE id = ?', (holding_id,))
                 return cursor.rowcount > 0
         except Exception as e:
             self.logger.error(f"Error deleting stock holding: {e}")
             return False
 
-    def get_stock_holdings_df(self, portfolio_id: int = None) -> pd.DataFrame:
-        """Get stock holdings as DataFrame, optionally filtered by portfolio"""
+    def get_stock_holdings_df(self, portfolio_id: int = None, include_archived: bool = False) -> pd.DataFrame:
+        """Get stock holdings as DataFrame, optionally filtered by portfolio.
+        Fully-sold (archived) holdings are excluded by default."""
         self.logger.debug("Entered")
         try:
             with self.get_connection() as conn:
+                archived_clause = '' if include_archived else 'AND COALESCE(sh.archived, 0) = 0'
                 if portfolio_id is not None:
                     df = pd.read_sql_query(
-                        '''SELECT sh.*, p.name as portfolio_name
+                        f'''SELECT sh.*, p.name as portfolio_name
                            FROM stock_holdings sh
                            LEFT JOIN portfolios p ON sh.portfolio_id = p.id
-                           WHERE sh.portfolio_id = ?
+                           WHERE sh.portfolio_id = ? {archived_clause}
                            ORDER BY sh.symbol''',
                         conn, params=(portfolio_id,)
                     )
                 else:
                     df = pd.read_sql_query(
-                        '''SELECT sh.*, p.name as portfolio_name
+                        f'''SELECT sh.*, p.name as portfolio_name
                            FROM stock_holdings sh
                            LEFT JOIN portfolios p ON sh.portfolio_id = p.id
+                           WHERE 1=1 {archived_clause}
                            ORDER BY sh.symbol''',
                         conn
                     )
@@ -304,7 +314,14 @@ class StockHoldingsMixin:
 
                 remaining = current_shares - shares_to_sell
                 if remaining < 1e-9:
-                    cursor.execute('DELETE FROM stock_holdings WHERE id = ?', (holding_id,))
+                    # Archive rather than delete - the sell transaction above
+                    # already carries this position's final history, and
+                    # deleting the row too would just make it harder to find
+                    # ("where did this position go?") for no benefit.
+                    cursor.execute('''
+                        UPDATE stock_holdings SET shares = 0, archived = 1, updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                    ''', (holding_id,))
                 else:
                     cursor.execute('''
                         UPDATE stock_holdings SET shares = ?, updated_at = CURRENT_TIMESTAMP
@@ -338,6 +355,48 @@ class StockHoldingsMixin:
                 return [dict(r) for r in cursor.fetchall()]
         except Exception as e:
             self.logger.error(f"Error getting stock realized gains: {e}")
+            return []
+
+    def get_stock_tax_loss_candidates(self) -> List[Dict]:
+        """Currently-held stocks priced below their average cost basis -
+        candidates to sell for a deductible capital loss. Queries only the
+        symbols actually held (joining stock_holdings -> stock_cache ->
+        stock_price_history), not the full cached-securities universe."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT h.id, h.symbol, h.shares, h.purchase_price,
+                           latest_price.close_price as current_price
+                    FROM stock_holdings h
+                    LEFT JOIN stock_cache sc ON h.symbol = sc.symbol
+                    LEFT JOIN (
+                        SELECT sph.stock_id, sph.close_price
+                        FROM stock_price_history sph
+                        INNER JOIN (
+                            SELECT stock_id, MAX(date) as max_date
+                            FROM stock_price_history GROUP BY stock_id
+                        ) latest ON sph.stock_id = latest.stock_id AND sph.date = latest.max_date
+                    ) latest_price ON sc.id = latest_price.stock_id
+                ''')
+                rows = [dict(r) for r in cursor.fetchall()]
+
+            candidates = []
+            for r in rows:
+                current = r['current_price']
+                cost = r['purchase_price'] or 0
+                if current is None or cost <= 0 or current >= cost:
+                    continue
+                candidates.append({
+                    'id': r['id'], 'symbol': r['symbol'], 'quantity': r['shares'],
+                    'cost_basis': cost, 'current_price': current,
+                    'unrealized_loss': (current - cost) * r['shares'],
+                    'unrealized_loss_pct': (current - cost) / cost * 100,
+                })
+            return candidates
+        except Exception as e:
+            self.logger.error(f"Error getting stock tax-loss candidates: {e}")
             return []
 
     def get_total_stock_realized_gains(self) -> float:

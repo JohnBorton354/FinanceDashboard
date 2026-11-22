@@ -1,8 +1,11 @@
 import type {
   Transaction,
   TransactionCreate,
+  Reimbursement,
+  ReimbursementCreate,
   CategoryPrediction,
   SavingsAccount,
+  SavingsRatePoint,
   Loan,
   Subscription,
   SubscriptionSpendingPoint,
@@ -25,16 +28,21 @@ import type {
   ImportHistoryEntry,
   ImportGap,
   ImportSourceStats,
+  CashbackRule,
+  CashbackEarnedResult,
   AccountTransaction,
   AccountTransactionCreate,
   AccountActivityType,
   AssetValueEvent,
   AssetValueEventCreate,
+  AssetExpense,
+  AssetExpenseCreate,
   StockTransactionCreate,
   CryptoTransactionCreate,
   HistoryPoint,
   NetWorthHistoryPoint,
   RealizedGainsResponse,
+  TaxLossHarvestingResponse,
 } from '../types';
 import { logger } from '../utils/logger';
 
@@ -136,12 +144,43 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ transaction_ids: transactionIds }),
       }),
+
+    applyToSimilar: (data: { description: string; type: string; category: string; subcategory?: string; import_source_id?: number | null }) =>
+      fetchJson<{ updated: number }>(`${API_BASE}/transactions/apply-to-similar`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+  },
+
+  // Reimbursements - money received back from someone else against a
+  // specific transaction (linked, not merged - see types/index.ts Transaction)
+  reimbursements: {
+    list: (transactionId: number) =>
+      fetchJson<Reimbursement[]>(`${API_BASE}/transactions/${transactionId}/reimbursements`),
+
+    create: (transactionId: number, data: ReimbursementCreate) =>
+      fetchJson<Reimbursement>(`${API_BASE}/transactions/${transactionId}/reimbursements`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+
+    update: (id: number, data: ReimbursementCreate) =>
+      fetchJson<{ status: string }>(`${API_BASE}/reimbursements/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(data),
+      }),
+
+    delete: (id: number) =>
+      fetchJson<{ status: string }>(`${API_BASE}/reimbursements/${id}`, {
+        method: 'DELETE',
+      }),
   },
 
   // Savings Accounts
   savingsAccounts: {
     list: () => fetchJson<SavingsAccount[]>(`${API_BASE}/savings-accounts`),
     pinned: () => fetchJson<SavingsAccount[]>(`${API_BASE}/savings-accounts/pinned`),
+    rateHistory: () => fetchJson<SavingsRatePoint[]>(`${API_BASE}/savings-accounts/rate-history`),
 
     create: (data: Omit<SavingsAccount, 'id'>) =>
       fetchJson<SavingsAccount>(`${API_BASE}/savings-accounts`, {
@@ -165,7 +204,8 @@ export const api = {
 
   // Loans
   loans: {
-    list: () => fetchJson<Loan[]>(`${API_BASE}/loans`),
+    list: (includeArchived?: boolean) =>
+      fetchJson<Loan[]>(`${API_BASE}/loans${includeArchived ? '?include_archived=true' : ''}`),
 
     create: (data: Omit<Loan, 'id'>) =>
       fetchJson<Loan>(`${API_BASE}/loans`, {
@@ -201,6 +241,12 @@ export const api = {
     create: (data: AccountTransactionCreate) =>
       fetchJson<AccountTransaction>(`${API_BASE}/account-transactions`, {
         method: 'POST',
+        body: JSON.stringify(data),
+      }),
+
+    update: (id: number, data: Partial<Omit<AccountTransactionCreate, 'account_type' | 'account_id'>>) =>
+      fetchJson<{ status: string }>(`${API_BASE}/account-transactions/${id}`, {
+        method: 'PUT',
         body: JSON.stringify(data),
       }),
 
@@ -241,8 +287,27 @@ export const api = {
         body: JSON.stringify(data),
       }),
 
+    updateValueEvent: (eventId: number, data: Partial<AssetValueEventCreate>) =>
+      fetchJson<{ status: string }>(`${API_BASE}/assets/value-events/${eventId}`, {
+        method: 'PUT',
+        body: JSON.stringify(data),
+      }),
+
     deleteValueEvent: (eventId: number) =>
       fetchJson<{ status: string }>(`${API_BASE}/assets/value-events/${eventId}`, {
+        method: 'DELETE',
+      }),
+
+    expenses: (id: number) => fetchJson<AssetExpense[]>(`${API_BASE}/assets/${id}/expenses`),
+
+    addExpense: (id: number, data: AssetExpenseCreate) =>
+      fetchJson<AssetExpense>(`${API_BASE}/assets/${id}/expenses`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+
+    deleteExpense: (expenseId: number) =>
+      fetchJson<{ status: string }>(`${API_BASE}/assets/expenses/${expenseId}`, {
         method: 'DELETE',
       }),
   },
@@ -304,9 +369,12 @@ export const api = {
 
   // Stock Holdings
   stockHoldings: {
-    list: (portfolioId?: number) => {
-      const params = portfolioId !== undefined ? `?portfolio_id=${portfolioId}` : '';
-      return fetchJson<StockHolding[]>(`${API_BASE}/stock-holdings${params}`);
+    list: (portfolioId?: number, includeArchived?: boolean) => {
+      const params = new URLSearchParams();
+      if (portfolioId !== undefined) params.set('portfolio_id', String(portfolioId));
+      if (includeArchived) params.set('include_archived', 'true');
+      const qs = params.toString();
+      return fetchJson<StockHolding[]>(`${API_BASE}/stock-holdings${qs ? `?${qs}` : ''}`);
     },
 
     create: (data: Omit<StockHolding, 'id'>) =>
@@ -342,9 +410,12 @@ export const api = {
 
   // Crypto Holdings
   cryptoHoldings: {
-    list: (portfolioId?: number) => {
-      const params = portfolioId !== undefined ? `?portfolio_id=${portfolioId}` : '';
-      return fetchJson<CryptoHolding[]>(`${API_BASE}/crypto-holdings${params}`);
+    list: (portfolioId?: number, includeArchived?: boolean) => {
+      const params = new URLSearchParams();
+      if (portfolioId !== undefined) params.set('portfolio_id', String(portfolioId));
+      if (includeArchived) params.set('include_archived', 'true');
+      const qs = params.toString();
+      return fetchJson<CryptoHolding[]>(`${API_BASE}/crypto-holdings${qs ? `?${qs}` : ''}`);
     },
 
     create: (data: Omit<CryptoHolding, 'id'>) =>
@@ -381,6 +452,7 @@ export const api = {
   // Investments (cross-cutting, not specific to stocks or crypto)
   investments: {
     realizedGains: () => fetchJson<RealizedGainsResponse>(`${API_BASE}/investments/realized-gains`),
+    taxLossHarvesting: () => fetchJson<TaxLossHarvestingResponse>(`${API_BASE}/investments/tax-loss-harvesting`),
   },
 
   // Budgets
@@ -625,26 +697,55 @@ export const api = {
 
     stats: (sourceId: number) =>
       fetchJson<ImportSourceStats>(`${API_BASE}/import-sources/${sourceId}/stats`),
+
+    cashbackRules: (sourceId: number) =>
+      fetchJson<CashbackRule[]>(`${API_BASE}/import-sources/${sourceId}/cashback-rules`),
+
+    saveCashbackRule: (sourceId: number, category: string | null, rate: number) =>
+      fetchJson<CashbackRule>(`${API_BASE}/import-sources/${sourceId}/cashback-rules`, {
+        method: 'POST',
+        body: JSON.stringify({ category, rate }),
+      }),
+
+    deleteCashbackRule: (ruleId: number) =>
+      fetchJson<{ status: string }>(`${API_BASE}/import-sources/cashback-rules/${ruleId}`, {
+        method: 'DELETE',
+      }),
+
+    cashbackEarned: (sourceId: number) =>
+      fetchJson<CashbackEarnedResult>(`${API_BASE}/import-sources/${sourceId}/cashback-earned`),
+
+    columnMapping: (sourceId: number) =>
+      fetchJson<{ mapping: Record<string, string | null> | null }>(`${API_BASE}/import-sources/${sourceId}/column-mapping`),
+
+    saveColumnMapping: (sourceId: number, mapping: Record<string, string | null>) =>
+      fetchJson<{ status: string }>(`${API_BASE}/import-sources/${sourceId}/column-mapping`, {
+        method: 'PUT',
+        body: JSON.stringify({ mapping }),
+      }),
   },
 
   // Import/Export
   import: {
-    preview: async (file: File, sourceId?: number) => {
+    preview: async (file: File, sourceId?: number, columnMapping?: Record<string, string | null>) => {
       const formData = new FormData();
       formData.append('file', file);
       if (sourceId !== undefined) formData.append('source_id', String(sourceId));
+      if (columnMapping) formData.append('column_mapping', JSON.stringify(columnMapping));
       const response = await fetch(`${API_BASE}/import/csv`, {
         method: 'POST',
         body: formData,
       });
       return response.json() as Promise<{
-        transactions: Array<TransactionCreate & { is_duplicate: boolean; source_name: string | null }>;
+        transactions: Array<TransactionCreate & { raw_type: string; is_duplicate: boolean; possible_duplicate: boolean; source_name: string | null }>;
         total: number;
         file_hash: string;
         date_range_start?: string;
         date_range_end?: string;
         duplicate_import?: { filename: string; source_name: string; created_at: string } | null;
         gap_warning?: { previous_import_end: string; this_import_start: string } | null;
+        available_columns: string[];
+        detected_mapping: Record<string, string | null>;
       }>;
     },
 
@@ -658,7 +759,7 @@ export const api = {
       filename?: string,
       fileHash?: string
     ) =>
-      fetchJson<{ imported: number; associated: number; total: number }>(`${API_BASE}/import/csv/confirm`, {
+      fetchJson<{ imported: number; associated: number; total: number; failed_indices: number[] }>(`${API_BASE}/import/csv/confirm`, {
         method: 'POST',
         body: JSON.stringify({
           transactions,

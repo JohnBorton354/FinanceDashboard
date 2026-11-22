@@ -256,6 +256,19 @@ CHILD_TAX_CREDIT_PHASE_OUT = {
 
 SALT_CAP = 10000
 
+# 401(k)/403(b) elective deferral limit: the combined cap on employee
+# contributions - pretax Traditional AND after-tax Roth together - per the
+# IRS's actual rule that these share one limit, not two separate ones.
+# Deliberately excludes: employer match (a separate, higher combined limit
+# that doesn't share this cap) and the age-50+ catch-up allowance (this app
+# doesn't track date of birth, so eligibility can't be determined).
+RETIREMENT_ELECTIVE_DEFERRAL_LIMIT_BY_YEAR = {
+    2017: 18000, 2018: 18500, 2019: 19000, 2020: 19500, 2021: 19500,
+    2022: 20500, 2023: 22500, 2024: 23000, 2025: 23500,
+    2026: 24500,  # IRS-announced
+    2027: 24500,  # not yet announced - repeats 2026 as a placeholder
+}
+
 # State tax rates: {state: (flat_rate_or_None, [(bracket_limit, rate), ...])}
 STATE_TAX_RATES = {
     "": (0, []),
@@ -389,6 +402,16 @@ def _brackets_to_dicts(brackets: list) -> list:
     # float('inf') isn't valid JSON (json.dumps emits the non-standard token
     # `Infinity`, which browsers' JSON.parse rejects) - use None for "no upper limit".
     return [{'limit': None if limit == float('inf') else limit, 'rate': rate} for limit, rate in brackets]
+
+
+def get_retirement_deferral_limit(year: int) -> float:
+    """401(k)/403(b) combined Traditional+Roth employee elective deferral
+    limit for a year, falling back to the latest known year for anything
+    beyond this module's table (matches get_federal_brackets's pattern)."""
+    if year in RETIREMENT_ELECTIVE_DEFERRAL_LIMIT_BY_YEAR:
+        return RETIREMENT_ELECTIVE_DEFERRAL_LIMIT_BY_YEAR[year]
+    latest_year = max(RETIREMENT_ELECTIVE_DEFERRAL_LIMIT_BY_YEAR)
+    return RETIREMENT_ELECTIVE_DEFERRAL_LIMIT_BY_YEAR[latest_year]
 
 
 def get_state_rate_info(state: str) -> Dict:

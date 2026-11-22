@@ -171,6 +171,11 @@ TABLES["transaction_types"] = Table(
         Column("type", ColumnType.TEXT, nullable=False, check=TRANSACTION_TYPE_CHECK),
         Column("category", ColumnType.TEXT, nullable=False),
         Column("subcategory", ColumnType.TEXT),
+        # Noise-stripped merchant key (POS prefixes/store numbers/punctuation
+        # removed - see normalize_merchant() in repositories/transactions.py)
+        # so two visits to the same merchant match even when the raw
+        # description differs (different store number, POS processor tag).
+        Column("normalized_key", ColumnType.TEXT),
         created_at_column(),
         updated_at_column(),
     ]
@@ -192,6 +197,27 @@ TABLES["transactions"] = Table(
         ForeignKey("transaction_type_id", "transaction_types", on_delete="RESTRICT"),
         ForeignKey("subscription_id", "subscriptions"),
         ForeignKey("import_source_id", "import_sources", on_delete="SET NULL"),
+    ]
+)
+
+# Money received from someone else against a specific expense (e.g. a friend
+# Venmos back their share of a dinner) - linked to the original transaction so
+# it stays intact (unchanged amount, still counted for credit card points/
+# cash back) while the reimbursed amount offsets what actually counts as
+# "spent" elsewhere (dashboard/budgets/spending). One transaction can have
+# multiple reimbursements (partial paybacks over time).
+TABLES["reimbursements"] = Table(
+    name="reimbursements",
+    columns=[
+        id_column(),
+        Column("transaction_id", ColumnType.INTEGER, nullable=False),
+        Column("date", ColumnType.DATE, nullable=False),
+        Column("amount", ColumnType.REAL, nullable=False, check="amount > 0"),
+        notes_column(),
+        created_at_column(),
+    ],
+    foreign_keys=[
+        ForeignKey("transaction_id", "transactions", on_delete="CASCADE"),
     ]
 )
 
@@ -259,6 +285,11 @@ TABLES["loans"] = Table(
         notes_column(),
         created_at_column(),
         updated_at_column(),
+        # Auto-set whenever remaining_balance reaches 0 via a logged payment
+        # (and cleared if it moves back above 0) - paid-off loans drop out of
+        # the active list but keep their full history, rather than being
+        # deleted (which would erase their contribution to net worth history).
+        Column("archived", ColumnType.INTEGER, default=0),
     ]
 )
 
@@ -291,6 +322,11 @@ TABLES["stock_holdings"] = Table(
         Column("portfolio_id", ColumnType.INTEGER),
         created_at_column(),
         updated_at_column(),
+        # Auto-set when a full sell brings shares to 0 (replacing the old
+        # behavior of deleting the row outright, which silently dropped the
+        # position's history from net worth too, since the row carried the
+        # cost-basis fallback used before cached price history exists).
+        Column("archived", ColumnType.INTEGER, default=0),
     ],
     foreign_keys=[
         ForeignKey("portfolio_id", "portfolios"),
@@ -332,6 +368,8 @@ TABLES["crypto_holdings"] = Table(
         Column("portfolio_id", ColumnType.INTEGER),
         created_at_column(),
         updated_at_column(),
+        # See stock_holdings.archived - same reasoning, mirrored for crypto.
+        Column("archived", ColumnType.INTEGER, default=0),
     ],
     foreign_keys=[
         ForeignKey("portfolio_id", "portfolios"),
@@ -401,6 +439,22 @@ TABLES["asset_value_events"] = Table(
         Column("possession_id", ColumnType.INTEGER, nullable=False),
         Column("date", ColumnType.DATE, nullable=False),
         Column("value", ColumnType.REAL, nullable=False),  # absolute snapshot, not a delta
+        notes_column(),
+        created_at_column(),
+    ],
+    foreign_keys=[
+        ForeignKey("possession_id", "possessions", on_delete="CASCADE"),
+    ]
+)
+
+TABLES["asset_expenses"] = Table(
+    name="asset_expenses",
+    columns=[
+        id_column(),
+        Column("possession_id", ColumnType.INTEGER, nullable=False),
+        Column("date", ColumnType.DATE, nullable=False),
+        Column("category", ColumnType.TEXT, nullable=False),  # Maintenance/Repair/Insurance/Other
+        Column("amount", ColumnType.REAL, nullable=False),
         notes_column(),
         created_at_column(),
     ],
@@ -583,6 +637,11 @@ TABLES["import_sources"] = Table(
         id_column(),
         Column("name", ColumnType.TEXT, nullable=False, unique=True),
         Column("source_type", ColumnType.TEXT, default="other"),  # 'credit_card' | 'income_statement' | 'other'
+        # JSON object: role -> actual CSV header name (e.g. {"transaction_date":
+        # "Transaction Date", "amount": "Amount", ...}) - a user correction to
+        # auto-detection, saved once and auto-applied on every later import
+        # from this same source. NULL until the user corrects a mapping.
+        Column("column_mapping", ColumnType.TEXT),
         created_at_column(),
     ]
 )
@@ -597,6 +656,20 @@ TABLES["import_history"] = Table(
         Column("row_count", ColumnType.INTEGER, default=0),
         Column("date_range_start", ColumnType.DATE),
         Column("date_range_end", ColumnType.DATE),
+        created_at_column(),
+    ],
+    foreign_keys=[
+        ForeignKey("import_source_id", "import_sources", on_delete="CASCADE"),
+    ]
+)
+
+TABLES["cashback_rules"] = Table(
+    name="cashback_rules",
+    columns=[
+        id_column(),
+        Column("import_source_id", ColumnType.INTEGER, nullable=False),
+        Column("category", ColumnType.TEXT),  # NULL = catch-all "everything else" rate
+        Column("rate", ColumnType.REAL, nullable=False),  # percent, e.g. 2.0 for 2%
         created_at_column(),
     ],
     foreign_keys=[
@@ -832,6 +905,7 @@ INDEXES: List[Index] = [
     Index("idx_transactions_type_id", "transactions", ["transaction_type_id"]),
     Index("idx_transaction_types_description", "transaction_types", ["description"]),
     Index("idx_transaction_types_type_category", "transaction_types", ["type", "category"]),
+    Index("idx_transaction_types_normalized_key", "transaction_types", ["normalized_key"]),
 
     # Stock cache indexes
     Index("idx_stock_price_history_stock_date", "stock_price_history", ["stock_id", "date"]),
@@ -846,6 +920,9 @@ INDEXES: List[Index] = [
     # Tax indexes
     Index("idx_tax_jobs_year_id", "tax_jobs", ["year_id"]),
 
+    # Reimbursement indexes
+    Index("idx_reimbursements_transaction_id", "reimbursements", ["transaction_id"]),
+
     # Import tracking indexes
     Index("idx_import_history_source_id", "import_history", ["import_source_id"]),
     Index("idx_import_history_file_hash", "import_history", ["file_hash"]),
@@ -854,6 +931,8 @@ INDEXES: List[Index] = [
     # Net worth history indexes
     Index("idx_account_transactions_account", "account_transactions", ["account_type", "account_id", "date"]),
     Index("idx_asset_value_events_possession_date", "asset_value_events", ["possession_id", "date"]),
+    Index("idx_asset_expenses_possession_date", "asset_expenses", ["possession_id", "date"]),
+    Index("idx_cashback_rules_source_id", "cashback_rules", ["import_source_id"]),
     Index("idx_crypto_transactions_holding_date", "crypto_transactions", ["crypto_holding_id", "transaction_date"]),
 ]
 
@@ -884,6 +963,7 @@ TABLE_CREATION_ORDER: List[str] = [
 
     # Dependent tables (have foreign keys)
     "transactions",
+    "reimbursements",
     "tax_jobs",
     "import_history",
     "stock_holdings",
@@ -898,6 +978,8 @@ TABLE_CREATION_ORDER: List[str] = [
     "crypto_daily_metrics",
     "account_transactions",
     "asset_value_events",
+    "asset_expenses",
+    "cashback_rules",
 ]
 
 # =============================================================================
@@ -952,6 +1034,11 @@ MIGRATIONS: List[Migration] = [
     Migration("tax_jobs", "retirement_pct_traditional", ColumnType.REAL, 0),
     Migration("tax_jobs", "retirement_pct_roth", ColumnType.REAL, 0),
     Migration("tax_jobs", "employer_match_pct", ColumnType.REAL, 0),
+    Migration("loans", "archived", ColumnType.INTEGER, 0),
+    Migration("stock_holdings", "archived", ColumnType.INTEGER, 0),
+    Migration("crypto_holdings", "archived", ColumnType.INTEGER, 0),
+    Migration("transaction_types", "normalized_key", ColumnType.TEXT),
+    Migration("import_sources", "column_mapping", ColumnType.TEXT),
 ]
 
 

@@ -78,10 +78,16 @@ class SavingsMixin:
 
     def delete_savings_account(self, account_id: int) -> bool:
         self.logger.debug("Entered")
-        """Delete a savings account"""
+        """Delete a savings account and its logged account_transactions
+        history - see LoansMixin.delete_loan for why this can't rely on a
+        database-level cascade."""
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
+                cursor.execute(
+                    "DELETE FROM account_transactions WHERE account_type = 'savings' AND account_id = ?",
+                    (account_id,)
+                )
                 cursor.execute('DELETE FROM savings_accounts WHERE id = ?', (account_id,))
                 return cursor.rowcount > 0
         except Exception as e:

@@ -377,6 +377,13 @@ export default function Forecast() {
   const retirementData = forecastData.find(d => (d.ageYears as number) >= retirementAge);
   const finalData = forecastData[forecastData.length - 1];
 
+  // Final nominal balance discounted back to today's purchasing power at
+  // the same inflationRate already used for withdrawal adjustment above -
+  // the nominal number alone overstates what that balance will actually
+  // buy `years` from now.
+  const finalNetWorth = (finalData?.netWorth as number) || 0;
+  const finalNetWorthReal = finalNetWorth / Math.pow(1 + inflationRate / 100, years);
+
   // Custom tooltip component for forecast chart
   const ForecastTooltip = ({ active, payload }: { active?: boolean; payload?: Array<{ payload: Record<string, number | string | boolean> }> }) => {
     if (!active || !payload || !payload.length) return null;
@@ -555,10 +562,13 @@ export default function Forecast() {
         </div>
         <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
           <div className="text-gray-400 text-sm">Final Balance (Age {currentAge + years})</div>
-          <div className={`text-2xl font-bold ${((finalData?.netWorth as number) || 0) >= 0 ? 'text-blue-400' : 'text-red-400'}`}>
-            {formatMoney((finalData?.netWorth as number) || 0)}
+          <div className={`text-2xl font-bold ${finalNetWorth >= 0 ? 'text-blue-400' : 'text-red-400'}`}>
+            {formatMoney(finalNetWorth)}
           </div>
           <div className="text-xs text-gray-500 mt-1">{currentYear + years}</div>
+          <div className="text-xs text-gray-400 mt-1" title={`Discounted at ${inflationRate}% annual inflation over ${years} years`}>
+            {formatMoney(finalNetWorthReal)} in today's dollars
+          </div>
         </div>
         <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
           <div className="text-gray-400 text-sm">Years to Retirement</div>

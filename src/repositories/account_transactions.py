@@ -64,14 +64,75 @@ class AccountTransactionsMixin:
                     new_balance = (row[0] or 0) + delta
                     if account_type == 'loan':
                         new_balance = max(0, new_balance)
-                    cursor.execute(
-                        f'UPDATE {table} SET {column} = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-                        (new_balance, account_id)
-                    )
+                        # A payment that pays a loan off archives it (keeps
+                        # its history, drops it from the active list); a
+                        # later event that moves it back above $0 unarchives
+                        # it automatically.
+                        cursor.execute(
+                            f'UPDATE {table} SET {column} = ?, archived = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                            (new_balance, 1 if new_balance <= 0 else 0, account_id)
+                        )
+                    else:
+                        cursor.execute(
+                            f'UPDATE {table} SET {column} = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                            (new_balance, account_id)
+                        )
                 return new_id
         except Exception as e:
             self.logger.error(f"Error adding account transaction: {e}")
             return None
+
+    def update_account_transaction(self, transaction_id: int, date: str = None, event_type: str = None,
+                                    amount: float = None, notes: str = None) -> bool:
+        """Edit a logged event in place (preserving its id/created_at),
+        reversing its old effect on the account's balance and reapplying the
+        new one - fixes a data-entry mistake without the delete+re-add
+        workaround losing the transaction's identity."""
+        self.logger.debug("Entered")
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT * FROM account_transactions WHERE id = ?', (transaction_id,))
+                row = cursor.fetchone()
+                if not row:
+                    return False
+                current = dict(row)
+
+                new_date = date if date is not None else current['date']
+                new_event_type = event_type if event_type is not None else current['event_type']
+                new_amount = amount if amount is not None else current['amount']
+                new_notes = notes if notes is not None else current['notes']
+
+                old_delta = account_transaction_delta(current['account_type'], current['event_type'], current['amount'])
+                new_delta = account_transaction_delta(current['account_type'], new_event_type, new_amount)
+                net_delta = new_delta - old_delta
+
+                table = self._balance_table(current['account_type'])
+                column = self._balance_column(current['account_type'])
+                cursor.execute(f'SELECT {column} FROM {table} WHERE id = ?', (current['account_id'],))
+                balance_row = cursor.fetchone()
+                if balance_row is not None:
+                    new_balance = (balance_row[0] or 0) + net_delta
+                    if current['account_type'] == 'loan':
+                        new_balance = max(0, new_balance)
+                        cursor.execute(
+                            f'UPDATE {table} SET {column} = ?, archived = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                            (new_balance, 1 if new_balance <= 0 else 0, current['account_id'])
+                        )
+                    else:
+                        cursor.execute(
+                            f'UPDATE {table} SET {column} = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                            (new_balance, current['account_id'])
+                        )
+
+                cursor.execute('''
+                    UPDATE account_transactions SET date = ?, event_type = ?, amount = ?, notes = ?
+                    WHERE id = ?
+                ''', (new_date, new_event_type, new_amount, new_notes, transaction_id))
+                return cursor.rowcount > 0
+        except Exception as e:
+            self.logger.error(f"Error updating account transaction: {e}")
+            return False
 
     def delete_account_transaction(self, transaction_id: int) -> bool:
         """Delete a logged event and reverse its effect on the account's balance."""
@@ -95,10 +156,15 @@ class AccountTransactionsMixin:
                     new_balance = (balance_row[0] or 0) - delta
                     if event['account_type'] == 'loan':
                         new_balance = max(0, new_balance)
-                    cursor.execute(
-                        f'UPDATE {table} SET {column} = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-                        (new_balance, event['account_id'])
-                    )
+                        cursor.execute(
+                            f'UPDATE {table} SET {column} = ?, archived = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                            (new_balance, 1 if new_balance <= 0 else 0, event['account_id'])
+                        )
+                    else:
+                        cursor.execute(
+                            f'UPDATE {table} SET {column} = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                            (new_balance, event['account_id'])
+                        )
 
                 cursor.execute('DELETE FROM account_transactions WHERE id = ?', (transaction_id,))
                 return cursor.rowcount > 0

@@ -37,6 +37,36 @@ const QUICK_RANGES = [
 
 type ChartType = 'networth' | 'transactions' | 'portfolio';
 
+// Savings rate that earns a sub-score of 100 - a commonly cited benchmark
+// (save ~20% of income), not a hard rule.
+const SAVINGS_RATE_SCORE_TARGET = 20;
+
+// Latest point in an ascending-by-date series with date <= dateStr - used to
+// find "what was total debt/savings as of the end of month M" from the
+// net-worth-history series, which is logged per-event, not per-month.
+function valueAtOrBefore(points: { date: string; value: number }[], dateStr: string): number | null {
+  let result: number | null = null;
+  for (const p of points) {
+    if (p.date <= dateStr) result = p.value;
+    else break;
+  }
+  return result;
+}
+
+function healthScoreLabel(score: number): string {
+  if (score >= 80) return 'Excellent';
+  if (score >= 60) return 'Good';
+  if (score >= 40) return 'Fair';
+  if (score >= 20) return 'Needs Attention';
+  return 'Poor';
+}
+
+function healthScoreColor(score: number): string {
+  if (score >= 60) return 'text-green-400';
+  if (score >= 40) return 'text-yellow-400';
+  return 'text-red-400';
+}
+
 function formatMoney(amount: number): string {
   return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
@@ -57,7 +87,8 @@ function periodForDateRange(range: { start?: string; end?: string }): string {
 
 export default function Dashboard() {
   const [chartType, setChartType] = useState<ChartType>('networth');
-  const [networthView, setNetworthView] = useState<'trend' | 'composition'>('trend');
+  const [networthView, setNetworthView] = useState<'trend' | 'composition' | 'byAccount'>('trend');
+  const [healthScoreView, setHealthScoreView] = useState<'combined' | 'breakdown'>('combined');
   const [quickRange, setQuickRange] = useState('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -107,6 +138,39 @@ export default function Dashboard() {
     queryFn: () => api.savingsAccounts.list(),
   });
 
+  // "By Account" composition view - per-entity contribution to net worth
+  // over time, not just the 4 category totals the "By Category" view
+  // already shows. Reuses each entity's own /history endpoint (the same
+  // one that powers its single-entity chart on the Savings/Loans/Assets
+  // pages), fetched once per active entity.
+  const { data: allLoans } = useQuery({
+    queryKey: ['loans', false],
+    queryFn: () => api.loans.list(),
+  });
+  const { data: allAssets } = useQuery({
+    queryKey: ['assets'],
+    queryFn: () => api.assets.list(),
+  });
+
+  const savingsHistoryResults = useQueries({
+    queries: (allSavingsAccounts ?? []).map((a) => ({
+      queryKey: ['savings-account-history', a.id],
+      queryFn: () => api.savingsAccounts.history(a.id),
+    })),
+  });
+  const loanHistoryResults = useQueries({
+    queries: (allLoans ?? []).map((l) => ({
+      queryKey: ['loan-history', l.id],
+      queryFn: () => api.loans.history(l.id),
+    })),
+  });
+  const assetHistoryResults = useQueries({
+    queries: (allAssets ?? []).map((a) => ({
+      queryKey: ['asset-history', a.id],
+      queryFn: () => api.assets.history(a.id),
+    })),
+  });
+
   // Fixed trailing 6-month window, independent of the page's own date range
   // picker, so the runway estimate doesn't change just because the user is
   // browsing a different chart period.
@@ -129,6 +193,42 @@ export default function Dashboard() {
     queryFn: () => api.dashboard.netWorthHistory(dateRange.start, dateRange.end),
     enabled: chartType === 'networth',
   });
+
+  // Financial Health Score - like Emergency Fund Runway above, this is a
+  // standalone overview metric independent of the chart tab/date range
+  // controls, so it always needs its own full (unfiltered) history.
+  const { data: netWorthHistoryFull } = useQuery({
+    queryKey: ['net-worth-history', 'full'],
+    queryFn: () => api.dashboard.netWorthHistory(),
+  });
+
+  const { data: savingsRateHistory } = useQuery({
+    queryKey: ['savings-rate-history'],
+    queryFn: () => api.savingsAccounts.rateHistory(),
+  });
+
+  const { data: allExpenseTransactions } = useQuery({
+    queryKey: ['transactions', 'health-score-expenses'],
+    queryFn: () => api.transactions.list({ type: 'Expense' }),
+  });
+
+  const budgetYears = useMemo(
+    () => Array.from(new Set((savingsRateHistory ?? []).map((p) => parseInt(p.month.slice(0, 4), 10)))),
+    [savingsRateHistory]
+  );
+  const budgetYearResults = useQueries({
+    queries: budgetYears.map((year) => ({ queryKey: ['budgets', year], queryFn: () => api.budgets.list(year) })),
+  });
+  const budgetsByYear = useMemo(() => {
+    const map: Record<number, Record<string, number>> = {};
+    budgetYears.forEach((year, i) => {
+      const values: Record<string, number> = {};
+      (budgetYearResults[i]?.data ?? []).forEach((b) => { values[b.category] = b.amount; });
+      map[year] = values;
+    });
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [budgetYears, budgetYearResults]);
 
   const { data: transactions } = useQuery({
     // Must start with 'transactions' so it's swept up by the
@@ -200,7 +300,7 @@ export default function Dashboard() {
     if (tx.type === 'Income') {
       acc[date].income += tx.amount;
     } else if (tx.type === 'Expense') {
-      acc[date].expense += tx.amount;
+      acc[date].expense += tx.net_amount;
     }
     return acc;
   }, {});
@@ -406,7 +506,7 @@ export default function Dashboard() {
 
   const avgMonthlyExpenses6mo = useMemo(() => {
     if (!recentExpenseTransactions) return null;
-    const total = recentExpenseTransactions.reduce((sum, tx) => sum + tx.amount, 0);
+    const total = recentExpenseTransactions.reduce((sum, tx) => sum + tx.net_amount, 0);
     return total / 6;
   }, [recentExpenseTransactions]);
 
@@ -417,6 +517,137 @@ export default function Dashboard() {
   const emergencyFundTargetMonths = profile?.emergency_fund_months
     ? parseFloat(profile.emergency_fund_months)
     : null;
+
+  // Financial Health Score: a monthly composite of four sub-scores, each
+  // 0-100, averaged (equal weight) across whichever are actually available
+  // that month - savings rate is always available (it's the series
+  // backbone), the other three are each omitted (not zeroed) for a month
+  // with no debt/savings history, no expense history, or no budget set for
+  // that year, so missing data doesn't drag the score down artificially.
+  //
+  // Unlike the headline Emergency Fund Runway stat above (which tracks one
+  // specific designated account), the historical EF sub-score uses total
+  // combined savings balance from net-worth-history - a reasonable, already-
+  // available proxy for "savings cushion" without an extra per-account
+  // history fetch for every month in the series.
+  const healthScoreHistory = useMemo(() => {
+    if (!savingsRateHistory || savingsRateHistory.length === 0) return [];
+    const sortedPoints = [...savingsRateHistory].sort((a, b) => a.month.localeCompare(b.month));
+    const months = sortedPoints.map((p) => p.month);
+    const incomeByMonth: Record<string, number> = {};
+    sortedPoints.forEach((p) => { incomeByMonth[p.month] = p.income; });
+
+    const savingsPoints = (netWorthHistoryFull ?? []).map((p) => ({ date: p.date, value: p.savings }));
+    const debtPoints = (netWorthHistoryFull ?? []).map((p) => ({ date: p.date, value: p.debt }));
+
+    const monthlyExpenses: Record<string, number> = {};
+    const categoryExpensesByMonth: Record<string, Record<string, number>> = {};
+    (allExpenseTransactions ?? []).forEach((tx) => {
+      const month = tx.date.substring(0, 7);
+      monthlyExpenses[month] = (monthlyExpenses[month] || 0) + tx.net_amount;
+      if (!categoryExpensesByMonth[month]) categoryExpensesByMonth[month] = {};
+      categoryExpensesByMonth[month][tx.category] = (categoryExpensesByMonth[month][tx.category] || 0) + tx.net_amount;
+    });
+
+    const targetMonths = emergencyFundTargetMonths ?? 6;
+
+    return sortedPoints.map((point, idx) => {
+      const month = point.month;
+      const monthEnd = `${month}-31`; // beyond any real day in the month - fine for a "<=" scan against YYYY-MM-DD strings
+      const subScores: number[] = [];
+
+      // 1. Savings rate
+      const savingsRateScore = Math.max(0, Math.min(100, (point.savings_rate / SAVINGS_RATE_SCORE_TARGET) * 100));
+      subScores.push(savingsRateScore);
+
+      // 2. Debt-to-income (trailing up-to-12-month income, annualized if
+      // fewer months are available, vs. total combined debt as of this month)
+      const trailingIncomeMonths = months.slice(Math.max(0, idx - 11), idx + 1);
+      const trailingIncome = trailingIncomeMonths.reduce((sum, m) => sum + (incomeByMonth[m] ?? 0), 0);
+      const annualizedIncome = trailingIncomeMonths.length > 0 ? (trailingIncome / trailingIncomeMonths.length) * 12 : 0;
+      const debtAtMonth = valueAtOrBefore(debtPoints, monthEnd);
+      let debtToIncomeScore: number | null = null;
+      if (debtAtMonth !== null && annualizedIncome > 0) {
+        const dti = debtAtMonth / annualizedIncome;
+        debtToIncomeScore = Math.max(0, Math.min(100, 100 - dti * 100));
+        subScores.push(debtToIncomeScore);
+      }
+
+      // 3. Emergency fund coverage (total savings balance / trailing-6mo avg expenses)
+      const savingsAtMonth = valueAtOrBefore(savingsPoints, monthEnd);
+      const trailingExpenseMonths = months.slice(Math.max(0, idx - 5), idx + 1);
+      const trailingExpenseTotal = trailingExpenseMonths.reduce((sum, m) => sum + (monthlyExpenses[m] ?? 0), 0);
+      const avgMonthlyExpenses = trailingExpenseMonths.length > 0 ? trailingExpenseTotal / trailingExpenseMonths.length : 0;
+      let emergencyFundScore: number | null = null;
+      if (savingsAtMonth !== null && avgMonthlyExpenses > 0) {
+        const monthsCovered = savingsAtMonth / avgMonthlyExpenses;
+        emergencyFundScore = Math.max(0, Math.min(100, (monthsCovered / targetMonths) * 100));
+        subScores.push(emergencyFundScore);
+      }
+
+      // 4. Budget adherence (% of budgeted categories within that month's limit)
+      const year = parseInt(month.slice(0, 4), 10);
+      const budgetValues = budgetsByYear[year] ?? {};
+      const categoriesWithBudget = Object.keys(budgetValues).filter((c) => budgetValues[c] > 0);
+      let budgetScore: number | null = null;
+      if (categoriesWithBudget.length > 0) {
+        const spending = categoryExpensesByMonth[month] ?? {};
+        const withinBudget = categoriesWithBudget.filter((c) => (spending[c] ?? 0) <= budgetValues[c]).length;
+        budgetScore = (withinBudget / categoriesWithBudget.length) * 100;
+        subScores.push(budgetScore);
+      }
+
+      const score = subScores.reduce((a, b) => a + b, 0) / subScores.length;
+      return { month, score, savingsRateScore, debtToIncomeScore, emergencyFundScore, budgetScore };
+    });
+  }, [savingsRateHistory, netWorthHistoryFull, allExpenseTransactions, budgetsByYear, emergencyFundTargetMonths]);
+
+  const latestHealthScore = healthScoreHistory[healthScoreHistory.length - 1] ?? null;
+
+  // Merges every active savings/loan/asset's own history series into one
+  // dataset, forward-filling each entity's last known value across the
+  // combined date axis - the same forward-fill-and-sum approach the backend
+  // uses for the by-category composition, just done per-entity here since
+  // there's no single endpoint for that breakdown (each entity only exposes
+  // its own history).
+  const byAccountHistory = useMemo(() => {
+    const series: { key: string; points: { date: string; value: number }[] }[] = [];
+    (allSavingsAccounts ?? []).forEach((a, i) => {
+      const points = savingsHistoryResults[i]?.data;
+      if (points?.length) series.push({ key: a.name, points });
+    });
+    (allLoans ?? []).forEach((l, i) => {
+      const points = loanHistoryResults[i]?.data;
+      if (points?.length) series.push({ key: l.name, points });
+    });
+    (allAssets ?? []).forEach((a, i) => {
+      const points = assetHistoryResults[i]?.data;
+      if (points?.length) series.push({ key: a.name, points });
+    });
+    if (series.length === 0) return { rows: [], keys: [] as string[] };
+
+    const allDates = Array.from(new Set(series.flatMap((s) => s.points.map((p) => p.date)))).sort();
+    const lastValues: Record<string, number> = {};
+    const pointers: Record<string, number> = {};
+    series.forEach((s) => { lastValues[s.key] = 0; pointers[s.key] = 0; });
+
+    const rows = allDates.map((date) => {
+      const row: Record<string, string | number> = { date };
+      series.forEach((s) => {
+        let p = pointers[s.key];
+        while (p < s.points.length && s.points[p].date <= date) {
+          lastValues[s.key] = s.points[p].value;
+          p += 1;
+        }
+        pointers[s.key] = p;
+        row[s.key] = lastValues[s.key];
+      });
+      return row;
+    });
+    return { rows, keys: series.map((s) => s.key) };
+  }, [allSavingsAccounts, allLoans, allAssets, savingsHistoryResults, loanHistoryResults, assetHistoryResults]);
+
+  const BY_ACCOUNT_COLORS = ['#4a90e2', '#6bcf7f', '#ff6b6b', '#ffd93d', '#9b59b6', '#1abc9c', '#e67e22', '#3498db', '#e74c3c', '#2ecc71'];
 
   if (summaryLoading) {
     return (
@@ -541,6 +772,12 @@ export default function Dashboard() {
               >
                 Composition
               </button>
+              <button
+                className={`px-3 py-1 rounded text-sm font-medium ${networthView === 'byAccount' ? 'bg-primary text-white' : 'bg-gray-700 hover:bg-gray-600'}`}
+                onClick={() => setNetworthView('byAccount')}
+              >
+                By Account
+              </button>
             </div>
           )}
         </div>
@@ -607,6 +844,51 @@ export default function Dashboard() {
           ) : (
             <p className="text-gray-400 text-sm">
               No net worth history yet - it builds up as you log savings/loan activity, asset value updates, and investment buys/sells.
+            </p>
+          )
+        )}
+
+        {chartType === 'networth' && networthView === 'byAccount' && (
+          byAccountHistory.rows.length > 0 ? (
+            <>
+              <ResponsiveContainer width="100%" height={300}>
+                <AreaChart data={byAccountHistory.rows}>
+                  <XAxis
+                    dataKey="date"
+                    stroke="#888"
+                    tick={{ fill: '#888', fontSize: 12 }}
+                    tickFormatter={(val) => parseLocalDate(String(val)).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}
+                  />
+                  <YAxis stroke="#888" tick={{ fill: '#888', fontSize: 12 }} tickFormatter={(val) => `$${(val / 1000).toFixed(0)}k`} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
+                    formatter={(value: number, name: string) => [formatMoney(value), name]}
+                    labelFormatter={(label) => parseLocalDate(String(label)).toLocaleDateString()}
+                  />
+                  <Legend />
+                  {byAccountHistory.keys.map((key, i) => (
+                    <Area
+                      key={key}
+                      type="monotone"
+                      dataKey={key}
+                      name={key}
+                      stackId="acct"
+                      stroke={BY_ACCOUNT_COLORS[i % BY_ACCOUNT_COLORS.length]}
+                      fill={BY_ACCOUNT_COLORS[i % BY_ACCOUNT_COLORS.length]}
+                      fillOpacity={0.7}
+                    />
+                  ))}
+                </AreaChart>
+              </ResponsiveContainer>
+              <p className="text-xs text-gray-500 mt-2">
+                Each savings account, loan, and asset's own logged history, side by side - investments are shown
+                combined (see the Investments page for a per-holding breakdown). Debt is shown as a positive
+                amount here, same as the Composition view - it still subtracts from net worth overall.
+              </p>
+            </>
+          ) : (
+            <p className="text-gray-400 text-sm">
+              No per-account history yet - it builds up as you log savings/loan activity and asset value updates.
             </p>
           )
         )}
@@ -693,6 +975,100 @@ export default function Dashboard() {
               </div>
             )}
           </div>
+        )}
+      </div>
+
+      {/* Financial Health Score */}
+      <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+        <div className="flex items-center justify-between mb-3">
+          <h2 className="text-lg font-semibold">Financial Health Score</h2>
+          {healthScoreHistory.length > 1 && (
+            <div className="flex gap-1">
+              <button
+                className={`px-3 py-1 rounded text-sm font-medium ${healthScoreView === 'combined' ? 'bg-primary text-white' : 'bg-gray-700 hover:bg-gray-600'}`}
+                onClick={() => setHealthScoreView('combined')}
+              >
+                Combined
+              </button>
+              <button
+                className={`px-3 py-1 rounded text-sm font-medium ${healthScoreView === 'breakdown' ? 'bg-primary text-white' : 'bg-gray-700 hover:bg-gray-600'}`}
+                onClick={() => setHealthScoreView('breakdown')}
+              >
+                Breakdown
+              </button>
+            </div>
+          )}
+        </div>
+        {!latestHealthScore ? (
+          <p className="text-gray-400 text-sm">
+            Not enough transaction history yet to compute a score - it builds up alongside your income/spending history.
+          </p>
+        ) : (
+          <>
+            <div className="flex items-center gap-6 mb-4">
+              <div>
+                <div className={`text-4xl font-bold ${healthScoreColor(latestHealthScore.score)}`}>
+                  {latestHealthScore.score.toFixed(0)}
+                  <span className="text-lg text-gray-500 font-normal">/100</span>
+                </div>
+                <div className={`text-sm font-medium ${healthScoreColor(latestHealthScore.score)}`}>
+                  {healthScoreLabel(latestHealthScore.score)}
+                </div>
+              </div>
+              <div className="flex-1 grid grid-cols-4 gap-3 text-sm">
+                <div>
+                  <div className="text-gray-400">Savings Rate</div>
+                  <div className="font-semibold">{latestHealthScore.savingsRateScore.toFixed(0)}</div>
+                </div>
+                <div>
+                  <div className="text-gray-400">Debt-to-Income</div>
+                  <div className="font-semibold">{latestHealthScore.debtToIncomeScore?.toFixed(0) ?? '—'}</div>
+                </div>
+                <div>
+                  <div className="text-gray-400">Emergency Fund</div>
+                  <div className="font-semibold">{latestHealthScore.emergencyFundScore?.toFixed(0) ?? '—'}</div>
+                </div>
+                <div>
+                  <div className="text-gray-400">Budget Adherence</div>
+                  <div className="font-semibold">{latestHealthScore.budgetScore?.toFixed(0) ?? '—'}</div>
+                </div>
+              </div>
+            </div>
+            {healthScoreHistory.length > 1 && (
+              <ResponsiveContainer width="100%" height={healthScoreView === 'breakdown' ? 220 : 180}>
+                <LineChart data={healthScoreHistory}>
+                  <XAxis
+                    dataKey="month"
+                    stroke="#888"
+                    tick={{ fill: '#888', fontSize: 12 }}
+                    tickFormatter={(val) => parseLocalDate(`${val}-01`).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}
+                  />
+                  <YAxis stroke="#888" tick={{ fill: '#888', fontSize: 12 }} domain={[0, 100]} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
+                    formatter={(value: number, name: string) => [value.toFixed(0), name]}
+                    labelFormatter={(label) => parseLocalDate(`${label}-01`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+                  />
+                  {healthScoreView === 'breakdown' && <Legend />}
+                  {healthScoreView === 'combined' ? (
+                    <Line type="monotone" dataKey="score" name="Score" stroke="#4a90e2" strokeWidth={2} dot={false} />
+                  ) : (
+                    <>
+                      <Line type="monotone" dataKey="score" name="Combined" stroke="#4a90e2" strokeWidth={2.5} dot={false} />
+                      <Line type="monotone" dataKey="savingsRateScore" name="Savings Rate" stroke="#6bcf7f" strokeWidth={1.5} strokeDasharray="4 3" dot={false} connectNulls />
+                      <Line type="monotone" dataKey="debtToIncomeScore" name="Debt-to-Income" stroke="#ff6b6b" strokeWidth={1.5} strokeDasharray="4 3" dot={false} connectNulls />
+                      <Line type="monotone" dataKey="emergencyFundScore" name="Emergency Fund" stroke="#ffd93d" strokeWidth={1.5} strokeDasharray="4 3" dot={false} connectNulls />
+                      <Line type="monotone" dataKey="budgetScore" name="Budget Adherence" stroke="#9b59b6" strokeWidth={1.5} strokeDasharray="4 3" dot={false} connectNulls />
+                    </>
+                  )}
+                </LineChart>
+              </ResponsiveContainer>
+            )}
+            <p className="text-xs text-gray-500 mt-2">
+              Average of savings rate, debt-to-income, emergency fund coverage, and budget adherence (each
+              0-100) - only sub-scores with enough data that month are included.
+            </p>
+          </>
         )}
       </div>
 

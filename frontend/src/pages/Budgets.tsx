@@ -12,6 +12,7 @@ import {
   ScatterChart,
   Scatter,
   ZAxis,
+  ReferenceLine,
 } from 'recharts';
 import { api } from '../api/client';
 import { Button } from '../components/Button';
@@ -23,6 +24,12 @@ import type { Budget, Transaction } from '../types';
 import { parseLocalDate } from '../utils/date';
 
 type ViewMode = 'history' | 'yearly' | 'trend';
+type PeriodType = 'monthly' | 'yearly';
+
+interface BudgetEntry {
+  amount: number;
+  period_type: PeriodType;
+}
 
 interface CategoryHistoryRow {
   category: string;
@@ -31,10 +38,19 @@ interface CategoryHistoryRow {
   variance: number;
   percentUsed: number;
   metBudget: boolean;
+  periodType: PeriodType;
 }
 
 function formatMoney(amount: number): string {
   return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+// A monthly-period category's budget already applies to one month -
+// multiply by 12 to compare against a full year. A yearly-period
+// category's amount already IS the annual figure - never multiplied.
+function annualAmount(entry: BudgetEntry | undefined): number {
+  if (!entry) return 0;
+  return entry.period_type === 'yearly' ? entry.amount : entry.amount * 12;
 }
 
 function CategoryBreakdownRow({
@@ -55,6 +71,11 @@ function CategoryBreakdownRow({
           <span className="inline-flex items-center gap-1">
             {expanded ? <ChevronDown size={14} className="text-gray-400" /> : <ChevronRight size={14} className="text-gray-400" />}
             {cat.category}
+            {cat.periodType === 'yearly' && (
+              <span className="text-xs px-1.5 py-0.5 rounded bg-purple-900/50 text-purple-300" title="Annual budget - not multiplied from a monthly amount">
+                annual
+              </span>
+            )}
           </span>
         </td>
         <td className="p-3 text-right">{formatMoney(cat.budget)}</td>
@@ -96,8 +117,11 @@ function CategoryBreakdownRow({
                     <span className="text-gray-300">
                       {tx.date} · {tx.description}
                       {tx.subcategory && <span className="text-gray-500"> ({tx.subcategory})</span>}
+                      {tx.reimbursed_total > 0 && (
+                        <span className="text-gray-500" title={`Original charge ${formatMoney(tx.amount)}, reimbursed ${formatMoney(tx.reimbursed_total)}`}> (reimbursed)</span>
+                      )}
                     </span>
-                    <span className="text-gray-200 flex-shrink-0">{formatMoney(tx.amount)}</span>
+                    <span className="text-gray-200 flex-shrink-0">{formatMoney(tx.net_amount)}</span>
                   </div>
                 ))}
               </div>
@@ -121,7 +145,7 @@ export default function Budgets() {
 
   const [showSetBudgetsModal, setShowSetBudgetsModal] = useState(false);
   const [modalYear, setModalYear] = useState(selectedYear);
-  const [modalBudgetValues, setModalBudgetValues] = useState<Record<string, number>>({});
+  const [modalBudgetValues, setModalBudgetValues] = useState<Record<string, BudgetEntry>>({});
   const [modalHasChanges, setModalHasChanges] = useState(false);
   const [showCopyFromYear, setShowCopyFromYear] = useState(false);
 
@@ -165,11 +189,13 @@ export default function Budgets() {
   });
 
   const budgetsByYear = useMemo(() => {
-    const map: Record<number, Record<string, number>> = {};
+    const map: Record<number, Record<string, BudgetEntry>> = {};
     yearOptions.forEach((year, i) => {
       const data = budgetYearQueries[i]?.data;
-      const values: Record<string, number> = {};
-      (data ?? []).forEach((b: Budget) => { values[b.category] = b.amount; });
+      const values: Record<string, BudgetEntry> = {};
+      (data ?? []).forEach((b: Budget) => {
+        values[b.category] = { amount: b.amount, period_type: b.period_type === 'yearly' ? 'yearly' : 'monthly' };
+      });
       map[year] = values;
     });
     return map;
@@ -213,7 +239,7 @@ export default function Budgets() {
     allTransactions.forEach((tx: Transaction) => {
       const txDate = parseLocalDate(tx.date);
       if (tx.type === 'Expense' && txDate.getFullYear() === year && txDate.getMonth() === month) {
-        spending[tx.category] = (spending[tx.category] || 0) + tx.amount;
+        spending[tx.category] = (spending[tx.category] || 0) + tx.net_amount;
       }
     });
     return spending;
@@ -226,7 +252,7 @@ export default function Budgets() {
     allTransactions.forEach((tx: Transaction) => {
       const txDate = parseLocalDate(tx.date);
       if (tx.type === 'Expense' && txDate.getFullYear() === year) {
-        spending[tx.category] = (spending[tx.category] || 0) + tx.amount;
+        spending[tx.category] = (spending[tx.category] || 0) + tx.net_amount;
       }
     });
     return spending;
@@ -244,7 +270,7 @@ export default function Budgets() {
         if (month !== null && txDate.getMonth() !== month) return false;
         return true;
       })
-      .sort((a: Transaction, b: Transaction) => b.amount - a.amount);
+      .sort((a: Transaction, b: Transaction) => b.net_amount - a.net_amount);
   };
 
   const toggleExpanded = (set: Set<string>, setter: (s: Set<string>) => void, category: string) => {
@@ -254,40 +280,47 @@ export default function Budgets() {
     setter(next);
   };
 
-  // Determine budget status for a month: 'green' | 'yellow' | 'red'
+  // Determine budget status for a month: 'green' | 'yellow' | 'red'. Scoped
+  // to monthly-period categories only - a yearly-period category (e.g. an
+  // annual Pet budget) has no meaningful "this month's share," so neither
+  // its budget nor its spending counts toward a single month's total here
+  // (it's judged in the year view instead, via getYearStatus below).
   const getMonthStatus = (year: number, month: number): 'green' | 'yellow' | 'red' | 'none' => {
     const budgetValues = budgetsByYear[year] ?? {};
     const spending = getMonthSpending(year, month);
-    const totalSpent = Object.values(spending).reduce((sum, v) => sum + v, 0);
-    const totalBudget = Object.values(budgetValues).reduce((sum, v) => sum + v, 0);
+    const monthlyEntries = Object.entries(budgetValues).filter(([, e]) => e.period_type === 'monthly');
+    const totalBudget = monthlyEntries.reduce((sum, [, e]) => sum + e.amount, 0);
+    const totalSpent = monthlyEntries.reduce((sum, [cat]) => sum + (spending[cat] || 0), 0);
 
     if (totalSpent === 0 && totalBudget === 0) return 'none';
     if (totalBudget > 0 && totalSpent > totalBudget) return 'red';
 
     // Check if any category is over budget
-    const anyOverBudget = Object.keys(budgetValues).some(cat => {
-      const catBudget = budgetValues[cat] || 0;
+    const anyOverBudget = monthlyEntries.some(([cat, e]) => {
       const catSpent = spending[cat] || 0;
-      return catBudget > 0 && catSpent > catBudget;
+      return e.amount > 0 && catSpent > e.amount;
     });
 
     if (anyOverBudget) return 'yellow';
     return 'green';
   };
 
-  // Determine budget status for a year
+  // Determine budget status for a year - covers every budgeted category
+  // regardless of period_type, each compared against its own true annual
+  // figure (monthly x12, or the yearly amount as-is).
   const getYearStatus = (year: number): 'green' | 'yellow' | 'red' | 'none' => {
     const budgetValues = budgetsByYear[year] ?? {};
     const spending = getYearSpending(year);
-    const totalSpent = Object.values(spending).reduce((sum, v) => sum + v, 0);
-    const annualBudget = Object.values(budgetValues).reduce((sum, v) => sum + v, 0) * 12;
+    const entries = Object.entries(budgetValues);
+    const annualBudget = entries.reduce((sum, [, e]) => sum + annualAmount(e), 0);
+    const totalSpent = entries.reduce((sum, [cat]) => sum + (spending[cat] || 0), 0);
 
     if (totalSpent === 0 && annualBudget === 0) return 'none';
     if (annualBudget > 0 && totalSpent > annualBudget) return 'red';
 
-    // Check if any category is over annual budget
-    const anyOverBudget = Object.keys(budgetValues).some(cat => {
-      const catBudget = (budgetValues[cat] || 0) * 12;
+    // Check if any category is over its annual budget
+    const anyOverBudget = entries.some(([cat, e]) => {
+      const catBudget = annualAmount(e);
       const catSpent = spending[cat] || 0;
       return catBudget > 0 && catSpent > catBudget;
     });
@@ -297,14 +330,17 @@ export default function Budgets() {
   };
 
   // Monthly history data for charts (used in yearly view)
+  // Scoped to monthly-period categories only, same reasoning as
+  // getMonthStatus - a yearly budget has no per-month figure to plot here.
   const monthlyHistory = useMemo(() => {
     if (!allTransactions) return [];
     const budgetValues = budgetsByYear[selectedYear] ?? {};
-    const totalBudget = Object.values(budgetValues).reduce((sum, v) => sum + v, 0);
+    const monthlyEntries = Object.entries(budgetValues).filter(([, e]) => e.period_type === 'monthly');
+    const totalBudget = monthlyEntries.reduce((sum, [, e]) => sum + e.amount, 0);
     const months = [];
     for (let m = 0; m < 12; m++) {
       const spending = getMonthSpending(selectedYear, m);
-      const totalSpent = Object.values(spending).reduce((sum, v) => sum + v, 0);
+      const totalSpent = monthlyEntries.reduce((sum, [cat]) => sum + (spending[cat] || 0), 0);
       const metBudget = totalBudget > 0 && totalSpent <= totalBudget;
 
       months.push({
@@ -322,7 +358,8 @@ export default function Budgets() {
 
   // Budget vs actual across every month from the earliest year with data
   // through the current month - the multi-year counterpart to monthlyHistory
-  // above (which is scoped to a single selected year).
+  // above (which is scoped to a single selected year). Also monthly-period
+  // only, for the same reason.
   const multiYearHistory = useMemo(() => {
     if (!allTransactions || availableYears.length === 0) return [];
     const earliestYear = Math.min(...availableYears);
@@ -331,10 +368,11 @@ export default function Budgets() {
     for (let year = earliestYear; year <= today.getFullYear(); year++) {
       const lastMonth = year === today.getFullYear() ? today.getMonth() : 11;
       const budgetValues = budgetsByYear[year] ?? {};
-      const totalBudget = Object.values(budgetValues).reduce((sum, v) => sum + v, 0);
+      const monthlyEntries = Object.entries(budgetValues).filter(([, e]) => e.period_type === 'monthly');
+      const totalBudget = monthlyEntries.reduce((sum, [, e]) => sum + e.amount, 0);
       for (let m = 0; m <= lastMonth; m++) {
         const spending = getMonthSpending(year, m);
-        const totalSpent = Object.values(spending).reduce((sum, v) => sum + v, 0);
+        const totalSpent = monthlyEntries.reduce((sum, [cat]) => sum + (spending[cat] || 0), 0);
         months.push({
           label: `${new Date(year, m).toLocaleString('default', { month: 'short' })} '${String(year).slice(2)}`,
           budget: Math.round(totalBudget),
@@ -346,6 +384,14 @@ export default function Budgets() {
     return months;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allTransactions, availableYears, budgetsByYear]);
+
+  // The plot itself skips months with nothing to show (no budget set and
+  // no spending) - a gap in tracking shouldn't flatten the line to zero
+  // and clutter the x-axis with empty months.
+  const multiYearChartData = multiYearHistory.filter((m) => m.budget > 0 || m.spent > 0);
+  const avgMultiYearSpent = multiYearChartData.length > 0
+    ? multiYearChartData.reduce((sum, m) => sum + m.spent, 0) / multiYearChartData.length
+    : 0;
 
   const monthsWithBudgetData = multiYearHistory.filter((m) => m.budget > 0);
   const multiYearOverCount = monthsWithBudgetData.filter((m) => !m.metBudget).length;
@@ -369,7 +415,7 @@ export default function Budgets() {
           day: txDate.getDate(),
           dayOfWeek: DAY_NAMES[txDate.getDay()],
           dayLabel: `${txDate.getDate()} (${DAY_NAMES[txDate.getDay()]})`,
-          amount: tx.amount,
+          amount: tx.net_amount,
           category: tx.category,
           description: tx.description,
         };
@@ -389,19 +435,21 @@ export default function Budgets() {
     return Array.from(cats);
   }, [dailyExpenses]);
 
-  // Category-level history for selected period, using that period's own year's budgets
+  // Category-level history for selected period, using that period's own
+  // year's budgets. Monthly History only shows monthly-period categories
+  // (a yearly budget has no single-month figure to compare); Yearly
+  // Summary shows every category at its true annual figure (monthly x12,
+  // yearly as-is).
   const categoryHistory = useMemo(() => {
     const budgetValues = budgetsByYear[selectedYear] ?? {};
     const spending = viewMode === 'yearly'
       ? getYearSpending(selectedYear)
       : getMonthSpending(selectedYear, selectedMonth);
 
-    const multiplier = viewMode === 'yearly' ? 12 : 1;
-
-    return Object.keys(budgetValues)
-      .filter(cat => budgetValues[cat] > 0)
-      .map(category => {
-        const budget = budgetValues[category] * multiplier;
+    return Object.entries(budgetValues)
+      .filter(([, entry]) => entry.amount > 0 && (viewMode === 'yearly' || entry.period_type === 'monthly'))
+      .map(([category, entry]) => {
+        const budget = viewMode === 'yearly' ? annualAmount(entry) : entry.amount;
         const spent = spending[category] || 0;
         return {
           category,
@@ -410,6 +458,7 @@ export default function Budgets() {
           variance: Math.round(budget - spent),
           percentUsed: budget > 0 ? (spent / budget) * 100 : 0,
           metBudget: spent <= budget,
+          periodType: entry.period_type,
         };
       })
       .sort((a, b) => b.spent - a.spent);
@@ -419,15 +468,23 @@ export default function Budgets() {
   const handleBudgetChange = (category: string, value: string) => {
     setModalBudgetValues((prev) => ({
       ...prev,
-      [category]: parseFloat(value) || 0,
+      [category]: { amount: parseFloat(value) || 0, period_type: prev[category]?.period_type ?? 'monthly' },
+    }));
+    setModalHasChanges(true);
+  };
+
+  const handlePeriodTypeChange = (category: string, periodType: PeriodType) => {
+    setModalBudgetValues((prev) => ({
+      ...prev,
+      [category]: { amount: prev[category]?.amount ?? 0, period_type: periodType },
     }));
     setModalHasChanges(true);
   };
 
   const handleSave = () => {
     const budgetList: Budget[] = Object.entries(modalBudgetValues)
-      .filter(([_, amount]) => amount > 0)
-      .map(([category, amount]) => ({ category, amount }));
+      .filter(([, entry]) => entry.amount > 0)
+      .map(([category, entry]) => ({ category, amount: entry.amount, period_type: entry.period_type }));
     saveMutation.mutate(budgetList);
   };
 
@@ -445,11 +502,12 @@ export default function Budgets() {
   const eligibleCopyYears = useMemo(() => {
     return yearOptions
       .filter((y) => y !== modalYear)
-      .filter((y) => Object.values(budgetsByYear[y] ?? {}).reduce((sum, v) => sum + v, 0) > 0)
+      .filter((y) => Object.values(budgetsByYear[y] ?? {}).reduce((sum, e) => sum + e.amount, 0) > 0)
       .sort((a, b) => b - a);
   }, [yearOptions, modalYear, budgetsByYear]);
 
-  const modalYearSpending = getMonthSpending(modalYear, new Date().getMonth());
+  const modalMonthSpending = getMonthSpending(modalYear, new Date().getMonth());
+  const modalYearToDateSpending = getYearSpending(modalYear);
 
   const monthName = new Date(selectedYear, selectedMonth).toLocaleString('default', { month: 'long' });
 
@@ -470,13 +528,11 @@ export default function Budgets() {
 
   const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-  // Today's month summary for the footer - always "now", independent of
-  // whichever historical year/month the tabs above are browsing
+  // "Now", independent of whichever historical year/month the tabs above
+  // are browsing - used by the Set Budgets modal to decide whether a
+  // spending preview makes sense (only for the current real year).
   const today = new Date();
   const todayYear = today.getFullYear();
-  const todayMonth = today.getMonth();
-  const todayBudgetValues = budgetsByYear[todayYear] ?? {};
-  const todaySpending = getMonthSpending(todayYear, todayMonth);
 
   return (
     <div className="p-6 space-y-6">
@@ -577,6 +633,36 @@ export default function Budgets() {
       {/* Monthly History View */}
       {viewMode === 'history' && (
         <>
+          {/* Selected Month Summary - monthly-period categories only, same
+              scoping as the Category Breakdown table right below, so the
+              two never disagree. */}
+          {(() => {
+            const totalBudget = categoryHistory.reduce((sum, c) => sum + c.budget, 0);
+            const totalSpent = categoryHistory.reduce((sum, c) => sum + c.spent, 0);
+            const remaining = totalBudget - totalSpent;
+            return (
+              <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+                <h2 className="font-semibold mb-3">{monthName} {selectedYear} Summary</h2>
+                <div className="grid grid-cols-3 gap-4 text-center">
+                  <div>
+                    <div className="text-gray-400 text-sm">Total Budget</div>
+                    <div className="text-xl font-bold">{formatMoney(totalBudget)}</div>
+                  </div>
+                  <div>
+                    <div className="text-gray-400 text-sm">Total Spent</div>
+                    <div className="text-xl font-bold text-red-400">{formatMoney(totalSpent)}</div>
+                  </div>
+                  <div>
+                    <div className="text-gray-400 text-sm">Remaining</div>
+                    <div className={`text-xl font-bold ${remaining >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                      {formatMoney(remaining)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Selected Month Details */}
           <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
             <h2 className="text-lg font-semibold mb-1">{monthName} {selectedYear} - Category Breakdown</h2>
@@ -724,7 +810,7 @@ export default function Budgets() {
             <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
               <div className="text-gray-400 text-sm">Annual Budget</div>
               <div className="text-2xl font-bold">
-                {formatMoney(Object.values(budgetsByYear[selectedYear] ?? {}).reduce((sum, v) => sum + v, 0) * 12)}
+                {formatMoney(categoryHistory.reduce((sum, c) => sum + c.budget, 0))}
               </div>
             </div>
             <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
@@ -742,7 +828,7 @@ export default function Budgets() {
             <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
               <div className="text-gray-400 text-sm">Annual Variance</div>
               {(() => {
-                const annualBudget = Object.values(budgetsByYear[selectedYear] ?? {}).reduce((sum, v) => sum + v, 0) * 12;
+                const annualBudget = categoryHistory.reduce((sum, c) => sum + c.budget, 0);
                 const annualSpent = Object.values(getYearSpending(selectedYear)).reduce((sum, v) => sum + v, 0);
                 const variance = annualBudget - annualSpent;
                 return (
@@ -841,16 +927,16 @@ export default function Budgets() {
             <p className="text-xs text-gray-400 mb-4">
               Every month from your earliest tracked budget through today - dashed line is budget, solid is actual spending.
             </p>
-            {multiYearHistory.length === 0 ? (
+            {multiYearChartData.length === 0 ? (
               <div className="text-center text-gray-400 py-8">No data yet</div>
             ) : (
               <ResponsiveContainer width="100%" height={320}>
-                <LineChart data={multiYearHistory}>
+                <LineChart data={multiYearChartData}>
                   <XAxis
                     dataKey="label"
                     stroke="#888"
                     tick={{ fill: '#888', fontSize: 11 }}
-                    interval={multiYearHistory.length > 24 ? Math.floor(multiYearHistory.length / 24) : 0}
+                    interval={multiYearChartData.length > 24 ? Math.floor(multiYearChartData.length / 24) : 0}
                   />
                   <YAxis stroke="#888" tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} />
                   <Tooltip
@@ -858,6 +944,18 @@ export default function Budgets() {
                     formatter={(value: number) => [formatMoney(value)]}
                   />
                   <Legend />
+                  <ReferenceLine
+                    y={avgMultiYearSpent}
+                    stroke="#ffd700"
+                    strokeWidth={2}
+                    strokeDasharray="8 4"
+                    label={{
+                      value: `Avg: ${formatMoney(avgMultiYearSpent)}`,
+                      fill: '#ffd700',
+                      fontSize: 12,
+                      position: 'insideBottomRight',
+                    }}
+                  />
                   <Line type="monotone" dataKey="budget" name="Budget" stroke="#4a90e2" strokeDasharray="5 5" dot={false} />
                   <Line type="monotone" dataKey="spent" name="Spent" stroke="#ff6b6b" strokeWidth={2} dot={false} />
                 </LineChart>
@@ -866,32 +964,6 @@ export default function Budgets() {
           </div>
         </>
       )}
-
-      {/* Summary Footer - always "this month", regardless of the tabs above */}
-      <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-        <h2 className="font-semibold mb-3">Current Month Summary</h2>
-        <div className="grid grid-cols-3 gap-4 text-center">
-          <div>
-            <div className="text-gray-400 text-sm">Total Budget</div>
-            <div className="text-xl font-bold">
-              {formatMoney(Object.values(todayBudgetValues).reduce((sum, v) => sum + v, 0))}
-            </div>
-          </div>
-          <div>
-            <div className="text-gray-400 text-sm">Total Spent</div>
-            <div className="text-xl font-bold text-red-400">
-              {formatMoney(Object.values(todaySpending).reduce((sum, v) => sum + v, 0))}
-            </div>
-          </div>
-          <div>
-            <div className="text-gray-400 text-sm">Remaining</div>
-            <div className="text-xl font-bold text-green-400">
-              {formatMoney(Object.values(todayBudgetValues).reduce((sum, v) => sum + v, 0) -
-                Object.values(todaySpending).reduce((sum, v) => sum + v, 0))}
-            </div>
-          </div>
-        </div>
-      </div>
 
       {/* Set Budgets popup */}
       <Modal
@@ -938,25 +1010,40 @@ export default function Budgets() {
 
           <div className="grid grid-cols-2 gap-4 max-h-[50vh] overflow-auto pr-1">
             {modalCategories.map((category) => {
-              const budget = modalBudgetValues[category] || 0;
-              const spent = modalYear === todayYear ? (modalYearSpending[category] || 0) : 0;
+              const entry = modalBudgetValues[category];
+              const periodType: PeriodType = entry?.period_type ?? 'monthly';
+              const budget = entry?.amount || 0;
+              const spent = modalYear === todayYear
+                ? (periodType === 'yearly' ? modalYearToDateSpending[category] : modalMonthSpending[category]) || 0
+                : 0;
               const remaining = budget - spent;
               const percentUsed = budget > 0 ? (spent / budget) * 100 : 0;
               const isOverBudget = spent > budget && budget > 0;
 
               return (
                 <div key={category} className="bg-gray-700/50 rounded-lg p-4 border border-gray-700">
-                  <div className="flex justify-between items-start mb-3">
+                  <div className="flex justify-between items-start mb-3 gap-2">
                     <h3 className="font-semibold">{category}</h3>
-                    <div className="w-32">
-                      <Input
-                        type="number"
-                        step="0.01"
-                        value={modalBudgetValues[category] || ''}
-                        onChange={(e) => handleBudgetChange(category, e.target.value)}
-                        placeholder="0.00"
-                        className="text-right"
+                    <div className="flex gap-1.5 flex-shrink-0">
+                      <Select
+                        value={periodType}
+                        onChange={(e) => handlePeriodTypeChange(category, e.target.value as PeriodType)}
+                        options={[
+                          { value: 'monthly', label: 'Monthly' },
+                          { value: 'yearly', label: 'Annual' },
+                        ]}
+                        className="w-28"
                       />
+                      <div className="w-28">
+                        <Input
+                          type="number"
+                          step="0.01"
+                          value={entry?.amount || ''}
+                          onChange={(e) => handleBudgetChange(category, e.target.value)}
+                          placeholder="0.00"
+                          className="text-right"
+                        />
+                      </div>
                     </div>
                   </div>
 
@@ -968,7 +1055,7 @@ export default function Budgets() {
                       />
                       <div className="flex justify-between text-sm mt-2">
                         <span className={isOverBudget ? 'text-red-400' : 'text-gray-400'}>
-                          {formatMoney(spent)} spent this month
+                          {formatMoney(spent)} spent {periodType === 'yearly' ? 'this year so far' : 'this month'}
                         </span>
                         <span className={remaining < 0 ? 'text-red-400' : 'text-green-400'}>
                           {formatMoney(Math.abs(remaining))} {remaining < 0 ? 'over' : 'remaining'}

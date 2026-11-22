@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQueries, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2, Edit2, TrendingUp } from 'lucide-react';
-import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
+import { LineChart, Line, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { api } from '../api/client';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
@@ -84,6 +84,23 @@ export default function Savings() {
     queryKey: ['savings-accounts'],
     queryFn: () => api.savingsAccounts.list(),
   });
+
+  // Savings rate over time: % of income saved (Contribution transactions /
+  // Income transactions) per month - distinct from the per-account goal
+  // projections above, which track balance growth toward a specific target.
+  // This tracks the underlying saving behavior regardless of any goal.
+  const { data: savingsRateData = [] } = useQuery({
+    queryKey: ['savings-rate-history'],
+    queryFn: () => api.savingsAccounts.rateHistory(),
+  });
+
+  const avgSavingsRate = useMemo(() => {
+    const totalIncome = savingsRateData.reduce((sum, p) => sum + p.income, 0);
+    const totalContributions = savingsRateData.reduce((sum, p) => sum + p.contributions, 0);
+    return totalIncome > 0 ? (totalContributions / totalIncome) * 100 : 0;
+  }, [savingsRateData]);
+
+  const latestSavingsRate = savingsRateData[savingsRateData.length - 1]?.savings_rate ?? 0;
 
   const accountsWithGoals = useMemo(
     () => (accounts ?? []).filter((a) => a.goal_amount && a.goal_amount > 0),
@@ -175,6 +192,44 @@ export default function Savings() {
           Add Account
         </Button>
       </div>
+
+      {/* Savings Rate Over Time */}
+      {savingsRateData.length > 0 && (
+        <div className="bg-gray-800 rounded-lg p-4 border border-gray-700 mb-6">
+          <div className="flex justify-between items-start mb-4">
+            <div>
+              <h2 className="text-lg font-semibold">Savings Rate Over Time</h2>
+              <p className="text-sm text-gray-400">% of income saved each month (Contributions ÷ Income)</p>
+            </div>
+            <div className="text-right">
+              <div className="text-2xl font-bold text-primary">{avgSavingsRate.toFixed(1)}%</div>
+              <div className="text-xs text-gray-400">overall average</div>
+            </div>
+          </div>
+          <ResponsiveContainer width="100%" height={240}>
+            <BarChart data={savingsRateData}>
+              <XAxis
+                dataKey="month"
+                stroke="#888"
+                tick={{ fill: '#888', fontSize: 12 }}
+                tickFormatter={(val) => parseLocalDate(`${val}-01`).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}
+              />
+              <YAxis stroke="#888" tick={{ fill: '#888', fontSize: 12 }} tickFormatter={(val) => `${val}%`} />
+              <Tooltip
+                contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
+                formatter={(value: number, name: string) =>
+                  name === 'savings_rate' ? [`${value.toFixed(1)}%`, 'Savings Rate'] : [formatMoney(value), name]
+                }
+                labelFormatter={(label) => parseLocalDate(`${label}-01`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+              />
+              <Bar dataKey="savings_rate" fill="#6bcf7f" radius={[4, 4, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+          <div className="text-xs text-gray-500 mt-2">
+            Latest month: <span className="text-gray-300">{latestSavingsRate.toFixed(1)}%</span>
+          </div>
+        </div>
+      )}
 
       {/* Accounts Grid */}
       <div className="grid grid-cols-2 gap-4">

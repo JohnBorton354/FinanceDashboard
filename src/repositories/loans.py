@@ -55,16 +55,20 @@ class LoansMixin:
                 new_origination_date = origination_date if origination_date is not None else current['origination_date']
                 new_notes = notes if notes is not None else current['notes']
                 new_monthly_contribution = monthly_contribution if monthly_contribution is not None else (current['monthly_contribution'] or 0)
+                # Archived status tracks remaining_balance directly - a direct
+                # edit that pays a loan off (or reopens one) should archive/
+                # unarchive it the same way a logged payment does.
+                new_archived = 1 if new_remaining <= 0 else 0
 
                 cursor.execute('''
                     UPDATE loans
                     SET name = ?, type = ?, original_amount = ?, remaining_balance = ?,
                         interest_rate = ?, monthly_payment = ?, origination_date = ?, notes = ?,
-                        monthly_contribution = ?, updated_at = CURRENT_TIMESTAMP
+                        monthly_contribution = ?, archived = ?, updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                 ''', (new_name, new_type, new_original, new_remaining,
                       new_interest_rate, new_monthly_payment, new_origination_date, new_notes,
-                      new_monthly_contribution, loan_id))
+                      new_monthly_contribution, new_archived, loan_id))
 
                 return cursor.rowcount > 0
         except Exception as e:
@@ -73,22 +77,34 @@ class LoansMixin:
 
     def delete_loan(self, loan_id: int) -> bool:
         self.logger.debug("Entered")
-        """Delete a loan"""
+        """Delete a loan and its logged account_transactions history - a
+        loan the user explicitly deleted (as opposed to one that was paid
+        off, which gets archived instead) shouldn't keep contributing debt
+        to net worth history forever. account_transactions is a polymorphic
+        ledger (account_type/account_id) with no real FK to cascade through,
+        so this has to be explicit."""
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
+                cursor.execute(
+                    "DELETE FROM account_transactions WHERE account_type = 'loan' AND account_id = ?",
+                    (loan_id,)
+                )
                 cursor.execute('DELETE FROM loans WHERE id = ?', (loan_id,))
                 return cursor.rowcount > 0
         except Exception as e:
             self.logger.error(f"Error deleting loan: {e}")
             return False
 
-    def get_loans_df(self) -> pd.DataFrame:
+    def get_loans_df(self, include_archived: bool = False) -> pd.DataFrame:
         self.logger.debug("Entered")
-        """Get all loans as DataFrame"""
+        """Get all loans as DataFrame - paid-off (archived) loans are
+        excluded by default so they drop out of the active list without
+        losing their history; pass include_archived=True to see them too."""
         try:
             with self.get_connection() as conn:
-                df = pd.read_sql_query('SELECT * FROM loans ORDER BY name', conn)
+                where = '' if include_archived else 'WHERE COALESCE(archived, 0) = 0'
+                df = pd.read_sql_query(f'SELECT * FROM loans {where} ORDER BY name', conn)
                 return df
         except Exception as e:
             self.logger.error(f"Error getting loans: {e}")

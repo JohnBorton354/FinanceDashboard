@@ -19,6 +19,15 @@ import { api } from '../api/client';
 import { Select } from '../components/Select';
 import { Button } from '../components/Button';
 import type { Transaction } from '../types';
+import { parseLocalDate } from '../utils/date';
+
+// Calendar months spanned between two YYYY-MM-DD dates, inclusive of both
+// ends (e.g. Jan 15 to Mar 3 = 3 months: Jan, Feb, Mar).
+function countMonthsInclusive(startStr: string, endStr: string): number {
+  const start = parseLocalDate(startStr);
+  const end = parseLocalDate(endStr);
+  return (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth()) + 1;
+}
 
 // Fixed color for "Total" line - distinct from category colors
 const TOTAL_COLOR = '#ffffff';
@@ -86,9 +95,43 @@ function formatMoney(amount: number): string {
   return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+// Amount + a year-over-year % badge, looked up directly by year key (not
+// array-index adjacency) so a gap year with no data correctly shows no
+// comparison instead of a misleading multi-year jump - same approach as the
+// Tax History tab's yoyChange. Spending is colored opposite of the Tax tab's
+// take-home convention: an increase in spending is red (worse), a decrease
+// is green (better).
+function yoyCellContent(current: number | undefined, previous: number | undefined) {
+  const change =
+    current !== undefined && previous !== undefined && previous !== 0
+      ? ((current - previous) / previous) * 100
+      : null;
+  return (
+    <>
+      {current !== undefined ? formatMoney(current) : <span className="text-gray-500">-</span>}
+      {change !== null && (
+        <span className={`text-xs ml-1 ${change > 0 ? 'text-red-400' : change < 0 ? 'text-green-400' : 'text-gray-400'}`}>
+          ({change >= 0 ? '+' : ''}{change.toFixed(1)}%)
+        </span>
+      )}
+    </>
+  );
+}
+
 export default function Spending() {
+  const [viewMode, setViewMode] = useState<'overview' | 'yearOverYear'>('overview');
   const [quickRange, setQuickRange] = useState('all');
+  const [sourceId, setSourceId] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [yoyCategory, setYoyCategory] = useState<string | null>(null);
+
+  // For the Source filter - lets the Monthly Spending Trend (and the rest
+  // of the Overview tab) scope to a single credit card/account instead of
+  // everything combined.
+  const { data: importSources = [] } = useQuery({
+    queryKey: ['import-sources'],
+    queryFn: api.importSources.list,
+  });
 
   const getDateRange = () => {
     if (quickRange === 'all') return {};
@@ -108,22 +151,64 @@ export default function Spending() {
   const { data: transactions } = useQuery({
     // Must start with 'transactions' so it's invalidated after
     // adding/editing/importing transactions elsewhere in the app.
-    queryKey: ['transactions', 'spending', dateRange],
+    queryKey: ['transactions', 'spending', dateRange, sourceId],
     queryFn: () => api.transactions.list({
       startDate: dateRange.startDate,
       endDate: dateRange.endDate,
       type: 'Expense',
+      importSourceId: sourceId ? parseInt(sourceId, 10) : undefined,
     }),
   });
 
-  const { data: incomeTransactions } = useQuery({
-    queryKey: ['transactions', 'spending-income', dateRange],
-    queryFn: () => api.transactions.list({
-      startDate: dateRange.startDate,
-      endDate: dateRange.endDate,
-      type: 'Income',
-    }),
+  // Year over Year tab needs full history regardless of the Overview tab's
+  // quick-range filter.
+  const { data: allExpenses } = useQuery({
+    queryKey: ['transactions', 'spending', 'all-years'],
+    queryFn: () => api.transactions.list({ type: 'Expense' }),
   });
+
+  // year -> total, and year -> category -> total, across all history
+  const { years, yearlyTotals, yearlyCategoryTotals } = useMemo(() => {
+    const yearlyTotals: Record<number, number> = {};
+    const yearlyCategoryTotals: Record<number, Record<string, number>> = {};
+    (allExpenses ?? []).forEach((tx: Transaction) => {
+      const year = parseInt(tx.date.substring(0, 4), 10);
+      const category = tx.category || 'Uncategorized';
+      yearlyTotals[year] = (yearlyTotals[year] || 0) + tx.net_amount;
+      if (!yearlyCategoryTotals[year]) yearlyCategoryTotals[year] = {};
+      yearlyCategoryTotals[year][category] = (yearlyCategoryTotals[year][category] || 0) + tx.net_amount;
+    });
+    const years = Object.keys(yearlyTotals).map(Number).sort((a, b) => a - b);
+    return { years, yearlyTotals, yearlyCategoryTotals };
+  }, [allExpenses]);
+
+  // Categories for the matrix table, sorted by their most recent year's
+  // spend (descending) so the biggest current categories sort to the top.
+  const yoyCategories = useMemo(() => {
+    if (years.length === 0) return [];
+    const latestTotals = yearlyCategoryTotals[years[years.length - 1]] ?? {};
+    const allCategories = new Set<string>();
+    years.forEach((y) => Object.keys(yearlyCategoryTotals[y] ?? {}).forEach((c) => allCategories.add(c)));
+    return Array.from(allCategories).sort((a, b) => (latestTotals[b] ?? 0) - (latestTotals[a] ?? 0));
+  }, [years, yearlyCategoryTotals]);
+
+  // year -> subcategory -> total, scoped to the drilled-into category
+  const { yearlySubcategoryTotals, yoySubcategories } = useMemo(() => {
+    const yearlySubcategoryTotals: Record<number, Record<string, number>> = {};
+    if (!yoyCategory) return { yearlySubcategoryTotals, yoySubcategories: [] as string[] };
+    (allExpenses ?? []).forEach((tx: Transaction) => {
+      if ((tx.category || 'Uncategorized') !== yoyCategory) return;
+      const year = parseInt(tx.date.substring(0, 4), 10);
+      const subcat = tx.subcategory || 'Other';
+      if (!yearlySubcategoryTotals[year]) yearlySubcategoryTotals[year] = {};
+      yearlySubcategoryTotals[year][subcat] = (yearlySubcategoryTotals[year][subcat] || 0) + tx.net_amount;
+    });
+    const latestTotals = years.length > 0 ? yearlySubcategoryTotals[years[years.length - 1]] ?? {} : {};
+    const allSubcategories = new Set<string>();
+    years.forEach((y) => Object.keys(yearlySubcategoryTotals[y] ?? {}).forEach((s) => allSubcategories.add(s)));
+    const yoySubcategories = Array.from(allSubcategories).sort((a, b) => (latestTotals[b] ?? 0) - (latestTotals[a] ?? 0));
+    return { yearlySubcategoryTotals, yoySubcategories };
+  }, [allExpenses, yoyCategory, years]);
 
   // Calculate spending by category
   const spendingByCategory = useMemo(() => {
@@ -132,54 +217,13 @@ export default function Spending() {
     transactions.forEach((tx: Transaction) => {
       if (tx.type === 'Expense') {
         const category = tx.category || 'Uncategorized';
-        categoryTotals[category] = (categoryTotals[category] || 0) + tx.amount;
+        categoryTotals[category] = (categoryTotals[category] || 0) + tx.net_amount;
       }
     });
     return Object.entries(categoryTotals)
       .map(([category, amount]) => ({ category, amount }))
       .sort((a, b) => b.amount - a.amount);
   }, [transactions]);
-
-  const totalIncome = useMemo(
-    () => (incomeTransactions ?? []).reduce((sum, tx) => sum + tx.amount, 0),
-    [incomeTransactions]
-  );
-
-  // Income -> top expense categories -> net savings, as a waterfall: each
-  // bar's "base" is invisible (just positions it at the right height) and
-  // its "value" is the visible chunk, stacked together.
-  const waterfallData = useMemo(() => {
-    if (!transactions) return [];
-    const TOP_N = 5;
-    const topCats = spendingByCategory.slice(0, TOP_N);
-    const otherTotal = spendingByCategory.slice(TOP_N).reduce((sum, c) => sum + c.amount, 0);
-
-    const steps: { label: string; delta: number; color: string }[] = [
-      { label: 'Income', delta: totalIncome, color: '#6bcf7f' },
-      ...topCats.map((c) => ({ label: c.category, delta: -c.amount, color: '#ff6b6b' })),
-    ];
-    if (otherTotal > 0) steps.push({ label: 'Other', delta: -otherTotal, color: '#e67e22' });
-
-    let cumulative = 0;
-    const bars = steps.map((step) => {
-      const start = cumulative;
-      cumulative += step.delta;
-      return {
-        label: step.label,
-        base: Math.min(start, cumulative),
-        value: Math.abs(step.delta),
-        color: step.color,
-      };
-    });
-
-    bars.push({
-      label: 'Net Savings',
-      base: Math.min(0, cumulative),
-      value: Math.abs(cumulative),
-      color: cumulative >= 0 ? '#4a90e2' : '#ff6b6b',
-    });
-    return bars;
-  }, [transactions, spendingByCategory, totalIncome]);
 
   // Calculate spending by subcategory for selected category
   const spendingBySubcategory = useMemo(() => {
@@ -188,7 +232,7 @@ export default function Spending() {
     transactions.forEach((tx: Transaction) => {
       if (tx.type === 'Expense' && (tx.category || 'Uncategorized') === selectedCategory) {
         const subcat = tx.subcategory || 'Other';
-        subcategoryTotals[subcat] = (subcategoryTotals[subcat] || 0) + tx.amount;
+        subcategoryTotals[subcat] = (subcategoryTotals[subcat] || 0) + tx.net_amount;
       }
     });
     return Object.entries(subcategoryTotals)
@@ -208,8 +252,8 @@ export default function Spending() {
         if (!monthlyTotals[month]) {
           monthlyTotals[month] = { total: 0 };
         }
-        monthlyTotals[month].total += tx.amount;
-        monthlyTotals[month][category] = (monthlyTotals[month][category] || 0) + tx.amount;
+        monthlyTotals[month].total += tx.net_amount;
+        monthlyTotals[month][category] = (monthlyTotals[month][category] || 0) + tx.net_amount;
       }
     });
 
@@ -230,8 +274,8 @@ export default function Spending() {
         if (!monthlyTotals[month]) {
           monthlyTotals[month] = { total: 0 };
         }
-        monthlyTotals[month].total += tx.amount;
-        monthlyTotals[month][subcat] = (monthlyTotals[month][subcat] || 0) + tx.amount;
+        monthlyTotals[month].total += tx.net_amount;
+        monthlyTotals[month][subcat] = (monthlyTotals[month][subcat] || 0) + tx.net_amount;
       }
     });
 
@@ -257,13 +301,30 @@ export default function Spending() {
   }, [spendingBySubcategory]);
 
   const totalSpending = spendingByCategory.reduce((sum, c) => sum + c.amount, 0);
-  const avgMonthlySpending = monthlyTrend.length > 0
-    ? monthlyTrend.reduce((sum, m) => sum + m.total, 0) / monthlyTrend.length
+
+  // Total months actually spanned by the selected period - NOT the count of
+  // months that happen to have a transaction in them, which understates the
+  // span (and so overstates the average) whenever a month had zero spending
+  // logged. For a quick range, use its real start/end; for "All Time", fall
+  // back to the span between the earliest and latest month that has data,
+  // since there's no explicit range to measure against.
+  const totalMonthsInRange = useMemo(() => {
+    if (dateRange.startDate && dateRange.endDate) {
+      return Math.max(1, countMonthsInclusive(dateRange.startDate, dateRange.endDate));
+    }
+    if (monthlyTrend.length === 0) return 0;
+    return Math.max(1, countMonthsInclusive(`${monthlyTrend[0].month}-01`, `${monthlyTrend[monthlyTrend.length - 1].month}-01`));
+  }, [dateRange, monthlyTrend]);
+
+  const avgMonthlySpending = totalMonthsInRange > 0
+    ? monthlyTrend.reduce((sum, m) => sum + m.total, 0) / totalMonthsInRange
     : 0;
 
-  // Average for selected category subcategories
-  const avgMonthlySubcategorySpending = monthlySubcategoryTrend.length > 0
-    ? monthlySubcategoryTrend.reduce((sum, m) => sum + (m.total as number), 0) / monthlySubcategoryTrend.length
+  // Average for selected category subcategories - same denominator as
+  // above (the period's real month span), not just months this specific
+  // category had activity in.
+  const avgMonthlySubcategorySpending = totalMonthsInRange > 0
+    ? monthlySubcategoryTrend.reduce((sum, m) => sum + (m.total as number), 0) / totalMonthsInRange
     : 0;
 
   // Current average based on selection
@@ -274,19 +335,49 @@ export default function Spending() {
       <div className="flex justify-between items-center">
         <h1 className="text-2xl font-bold">Spending Analysis</h1>
         <div className="flex gap-4 items-center">
-          <Select
-            value={quickRange}
-            onChange={(e) => setQuickRange(e.target.value)}
-            options={QUICK_RANGES}
-          />
-          {selectedCategory && (
-            <Button variant="secondary" onClick={() => setSelectedCategory(null)}>
-              Clear Selection
-            </Button>
+          {viewMode === 'overview' && (
+            <>
+              <Select
+                value={sourceId}
+                onChange={(e) => setSourceId(e.target.value)}
+                options={[
+                  { value: '', label: 'All Sources' },
+                  ...importSources.map((s) => ({ value: String(s.id), label: s.name })),
+                ]}
+                className="w-40"
+              />
+              <Select
+                value={quickRange}
+                onChange={(e) => setQuickRange(e.target.value)}
+                options={QUICK_RANGES}
+              />
+              {selectedCategory && (
+                <Button variant="secondary" onClick={() => setSelectedCategory(null)}>
+                  Clear Selection
+                </Button>
+              )}
+            </>
           )}
         </div>
       </div>
 
+      <div className="flex gap-2 border-b border-gray-700 pb-2">
+        <button
+          className={`px-4 py-2 rounded-t font-medium ${viewMode === 'overview' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}
+          onClick={() => setViewMode('overview')}
+        >
+          Overview
+        </button>
+        <button
+          className={`px-4 py-2 rounded-t font-medium ${viewMode === 'yearOverYear' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}
+          onClick={() => setViewMode('yearOverYear')}
+        >
+          Year over Year
+        </button>
+      </div>
+
+      {viewMode === 'overview' && (
+      <>
       {/* Summary Cards */}
       <div className="grid grid-cols-3 gap-4">
         <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
@@ -301,44 +392,6 @@ export default function Spending() {
           <div className="text-gray-400 text-sm">Categories</div>
           <div className="text-2xl font-bold">{spendingByCategory.length}</div>
         </div>
-      </div>
-
-      {/* Cash Flow Waterfall */}
-      <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-        <h2 className="text-lg font-semibold mb-1">Cash Flow</h2>
-        <p className="text-xs text-gray-400 mb-4">
-          Income flowing through your top expense categories down to what's left over, for the selected period.
-        </p>
-        {waterfallData.length === 0 || totalIncome === 0 ? (
-          <div className="text-center text-gray-400 py-8">No income data for this period</div>
-        ) : (
-          <ResponsiveContainer width="100%" height={300}>
-            <BarChart data={waterfallData}>
-              <XAxis dataKey="label" stroke="#888" tick={{ fill: '#888', fontSize: 11 }} interval={0} angle={-20} textAnchor="end" height={60} />
-              <YAxis stroke="#888" tick={{ fill: '#888', fontSize: 12 }} tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} />
-              <Tooltip
-                content={({ active, payload }) => {
-                  if (!active || !payload || !payload.length) return null;
-                  const entry = payload.find((p) => p.dataKey === 'value');
-                  if (!entry) return null;
-                  const data = entry.payload as { label: string; value: number };
-                  return (
-                    <div className="bg-gray-700 border border-gray-600 rounded p-2 text-sm shadow-lg">
-                      <div className="font-semibold text-white">{data.label}</div>
-                      <div className="text-gray-200">{formatMoney(data.value)}</div>
-                    </div>
-                  );
-                }}
-              />
-              <Bar dataKey="base" stackId="wf" fill="transparent" isAnimationActive={false} />
-              <Bar dataKey="value" stackId="wf" radius={[4, 4, 0, 0]}>
-                {waterfallData.map((entry, index) => (
-                  <Cell key={index} fill={entry.color} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        )}
       </div>
 
       {/* Charts Row */}
@@ -445,6 +498,11 @@ export default function Spending() {
       <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
         <h2 className="text-lg font-semibold mb-4">
           Monthly Spending Trend
+          {sourceId && (
+            <span className="text-primary ml-2">
+              - {importSources.find((s) => String(s.id) === sourceId)?.name ?? 'Source'}
+            </span>
+          )}
           {selectedCategory && <span className="text-primary ml-2">- {selectedCategory}</span>}
         </h2>
         <ResponsiveContainer width="100%" height={300}>
@@ -572,6 +630,154 @@ export default function Spending() {
           </tbody>
         </table>
       </div>
+      </>
+      )}
+
+      {viewMode === 'yearOverYear' && (
+      <>
+      {/* Total Spending Over Time */}
+      {years.length > 0 && (
+        <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+          <h2 className="text-lg font-semibold mb-4">Total Spending Over Time</h2>
+          <ResponsiveContainer width="100%" height={250}>
+            <LineChart data={years.map((y) => ({ year: y, total: yearlyTotals[y] }))}>
+              <XAxis dataKey="year" stroke="#888" />
+              <YAxis
+                stroke="#888"
+                tickFormatter={(v) => (v >= 1000 ? `$${(v / 1000).toFixed(0)}k` : `$${v}`)}
+              />
+              <Tooltip
+                contentStyle={{ backgroundColor: '#374151', border: '1px solid #4b5563', color: '#fff' }}
+                formatter={(value: number) => [formatMoney(value), 'Total Spending']}
+              />
+              <Line type="monotone" dataKey="total" stroke="#ff6b6b" strokeWidth={2} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+
+      {/* Total Spending by Year */}
+      <div className="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
+        <div className="p-4 border-b border-gray-700">
+          <h2 className="text-lg font-semibold">Total Spending by Year</h2>
+        </div>
+        <table className="w-full">
+          <thead className="bg-gray-700">
+            <tr>
+              <th className="text-left p-3">Year</th>
+              <th className="text-right p-3">Total Spending</th>
+            </tr>
+          </thead>
+          <tbody>
+            {years.length === 0 ? (
+              <tr>
+                <td colSpan={2} className="p-4 text-center text-gray-400">No expense data yet.</td>
+              </tr>
+            ) : (
+              years.slice().reverse().map((year) => (
+                <tr key={year} className="border-t border-gray-700 hover:bg-gray-700/50">
+                  <td className="p-3 font-semibold">{year}</td>
+                  <td className="p-3 text-right font-medium text-red-400">
+                    {yoyCellContent(yearlyTotals[year], yearlyTotals[year - 1])}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Category x Year matrix */}
+      <div className="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
+        <div className="p-4 border-b border-gray-700">
+          <h2 className="text-lg font-semibold">Spending by Category, Year over Year</h2>
+          <p className="text-sm text-gray-400">Click a category to see its subcategory breakdown</p>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead className="bg-gray-700">
+              <tr>
+                <th className="text-left p-3">Category</th>
+                {years.map((y) => (
+                  <th key={y} className="text-right p-3">{y}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {yoyCategories.length === 0 ? (
+                <tr>
+                  <td colSpan={years.length + 1} className="p-4 text-center text-gray-400">No expense data yet.</td>
+                </tr>
+              ) : (
+                yoyCategories.map((cat) => (
+                  <tr
+                    key={cat}
+                    className={`border-t border-gray-700 hover:bg-gray-700/50 cursor-pointer ${
+                      yoyCategory === cat ? 'bg-gray-700' : ''
+                    }`}
+                    onClick={() => setYoyCategory(cat === yoyCategory ? null : cat)}
+                  >
+                    <td className="p-3 font-medium">{cat}</td>
+                    {years.map((y) => (
+                      <td key={y} className="p-3 text-right">
+                        {yoyCellContent(yearlyCategoryTotals[y]?.[cat], yearlyCategoryTotals[y - 1]?.[cat])}
+                      </td>
+                    ))}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Subcategory drill-down for the selected category */}
+      {yoyCategory && (
+        <div className="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
+          <div className="p-4 border-b border-gray-700 flex justify-between items-center">
+            <div>
+              <h2 className="text-lg font-semibold">{yoyCategory} — Subcategories, Year over Year</h2>
+            </div>
+            <Button variant="secondary" size="sm" onClick={() => setYoyCategory(null)}>
+              Close
+            </Button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead className="bg-gray-700">
+                <tr>
+                  <th className="text-left p-3">Subcategory</th>
+                  {years.map((y) => (
+                    <th key={y} className="text-right p-3">{y}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {yoySubcategories.length === 0 ? (
+                  <tr>
+                    <td colSpan={years.length + 1} className="p-4 text-center text-gray-400">
+                      No subcategory data for this category.
+                    </td>
+                  </tr>
+                ) : (
+                  yoySubcategories.map((sub) => (
+                    <tr key={sub} className="border-t border-gray-700 hover:bg-gray-700/50">
+                      <td className="p-3 font-medium">{sub}</td>
+                      {years.map((y) => (
+                        <td key={y} className="p-3 text-right">
+                          {yoyCellContent(yearlySubcategoryTotals[y]?.[sub], yearlySubcategoryTotals[y - 1]?.[sub])}
+                        </td>
+                      ))}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      </>
+      )}
     </div>
   );
 }

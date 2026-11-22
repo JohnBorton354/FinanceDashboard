@@ -13,6 +13,7 @@ import os
 import io
 import csv
 import re
+import json
 import hashlib
 
 # Add src to path for imports
@@ -24,16 +25,18 @@ Logger.initialize()
 
 from data_manager import DataManager
 import tax_calculator
+from constants import VALID_TRANSACTION_TYPES
 from models import (
     TransactionCreate, TransactionUpdate, TransactionResponse,
     CategoryPrediction, PredictBatchRequest, TransactionBulkUpdateRequest, TransactionBulkDeleteRequest,
-    SavingsAccountCreate, SavingsAccountUpdate, SavingsAccountResponse,
+    ApplyToSimilarRequest, ReimbursementCreate, ReimbursementResponse,
+    SavingsAccountCreate, SavingsAccountUpdate, SavingsAccountResponse, SavingsRatePoint,
     LoanCreate, LoanUpdate, LoanResponse,
     AssetCreate, AssetUpdate, AssetResponse,
-    AccountTransactionCreate, AccountTransactionResponse,
-    AssetValueEventCreate, AssetValueEventResponse,
+    AccountTransactionCreate, AccountTransactionResponse, AccountTransactionUpdate,
+    AssetValueEventCreate, AssetValueEventResponse, AssetValueEventUpdate, AssetExpenseCreate, AssetExpenseResponse,
     StockTransactionCreate, CryptoTransactionCreate, HistoryPoint, NetWorthHistoryPoint,
-    RealizedGainsResponse,
+    RealizedGainsResponse, TaxLossHarvestingResponse,
     SubscriptionCreate, SubscriptionUpdate, SubscriptionResponse,
     SubscriptionSpendingPoint, SubscriptionPriceChange, RecurringChargeSuggestion,
     DismissSuggestionRequest,
@@ -45,6 +48,8 @@ from models import (
     CategoryList, ProfileData,
     TaxYearSettings, TaxJobCreate, TaxJobResponse, TaxScenarioRequest, RetirementWithdrawalRequest,
     ImportSourceCreate, ImportSourceResponse, ImportHistoryResponse, ImportConfirmRequest,
+    ColumnMappingRequest,
+    CashbackRuleCreate, CashbackRuleResponse, CashbackEarnedResponse,
     ImportSourceStats,
 )
 
@@ -163,6 +168,19 @@ def bulk_update_transactions(request: TransactionBulkUpdateRequest):
     return {"updated": updated}
 
 
+@app.post("/api/transactions/apply-to-similar")
+def apply_to_similar_transactions(request: ApplyToSimilarRequest):
+    """Set type/category/subcategory/source on every transaction with this
+    exact description - "Apply to All Similar" in the edit-transaction
+    form, for propagating a correction across every repeat of the same
+    merchant in one step instead of editing each one individually."""
+    updated = data_manager.update_all_similar_transactions(
+        request.description, request.type, request.category, request.subcategory,
+        import_source_id=request.import_source_id,
+    )
+    return {"updated": updated}
+
+
 @app.post("/api/transactions/bulk-delete")
 def bulk_delete_transactions(request: TransactionBulkDeleteRequest):
     """Delete many selected transactions at once."""
@@ -197,7 +215,9 @@ def create_transaction(transaction: TransactionCreate):
 
     return {
         "id": new_id,
-        **{**transaction.model_dump(), "date": str(transaction.date)}
+        **{**transaction.model_dump(), "date": str(transaction.date)},
+        "reimbursed_total": 0,
+        "net_amount": transaction.amount,
     }
 
 
@@ -230,6 +250,60 @@ def delete_transaction(transaction_id: int):
 
 
 # =============================================================================
+# REIMBURSEMENTS
+# =============================================================================
+# Money received back from someone else against a specific transaction - kept
+# linked to (not merged into) the original transaction so its gross amount
+# stays intact for credit card points/cash back, while dashboard/budget/
+# spending totals read net_amount (see TransactionResponse / get_transactions_df).
+
+@app.get("/api/transactions/{transaction_id}/reimbursements", response_model=List[ReimbursementResponse])
+def get_reimbursements(transaction_id: int):
+    """List reimbursements logged against a transaction"""
+    return data_manager.get_reimbursements_for_transaction(transaction_id)
+
+
+@app.post("/api/transactions/{transaction_id}/reimbursements", response_model=ReimbursementResponse)
+def create_reimbursement(transaction_id: int, reimbursement: ReimbursementCreate):
+    """Log a reimbursement against a transaction"""
+    new_id = data_manager.add_reimbursement(
+        transaction_id=transaction_id,
+        date=str(reimbursement.date),
+        amount=reimbursement.amount,
+        notes=reimbursement.notes,
+    )
+    if not new_id:
+        raise HTTPException(status_code=400, detail="Failed to create reimbursement")
+    return {
+        "id": new_id,
+        "transaction_id": transaction_id,
+        "date": str(reimbursement.date),
+        "amount": reimbursement.amount,
+        "notes": reimbursement.notes,
+    }
+
+
+@app.put("/api/reimbursements/{reimbursement_id}")
+def update_reimbursement(reimbursement_id: int, reimbursement: ReimbursementCreate):
+    """Update a logged reimbursement"""
+    success = data_manager.update_reimbursement(
+        reimbursement_id, date=str(reimbursement.date), amount=reimbursement.amount, notes=reimbursement.notes
+    )
+    if not success:
+        raise HTTPException(status_code=404, detail="Reimbursement not found")
+    return {"status": "updated", "id": reimbursement_id}
+
+
+@app.delete("/api/reimbursements/{reimbursement_id}")
+def delete_reimbursement(reimbursement_id: int):
+    """Remove a logged reimbursement"""
+    success = data_manager.delete_reimbursement(reimbursement_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Reimbursement not found")
+    return {"status": "deleted", "id": reimbursement_id}
+
+
+# =============================================================================
 # SAVINGS ACCOUNTS
 # =============================================================================
 
@@ -244,6 +318,15 @@ def get_savings_accounts():
 def get_pinned_accounts():
     """Get accounts marked to show on home"""
     return data_manager.get_home_pinned_accounts()
+
+
+@app.get("/api/savings-accounts/rate-history", response_model=List[SavingsRatePoint])
+def get_savings_rate_history():
+    """Monthly savings rate (% of income saved) over time, derived from
+    Income vs Contribution transactions - distinct from account balance
+    history (which also reflects interest/market movement, not just
+    saving behavior)."""
+    return data_manager.get_savings_rate_history()
 
 
 @app.post("/api/savings-accounts", response_model=SavingsAccountResponse)
@@ -292,9 +375,10 @@ def delete_savings_account(account_id: int):
 # =============================================================================
 
 @app.get("/api/loans", response_model=List[LoanResponse])
-def get_loans():
-    """Get all loans"""
-    df = data_manager.get_loans_df()
+def get_loans(include_archived: bool = False):
+    """Get all loans. Paid-off loans are archived (not deleted) and excluded
+    by default - pass include_archived=true to see them too."""
+    df = data_manager.get_loans_df(include_archived=include_archived)
     return clean_df_for_json(df)
 
 
@@ -382,6 +466,20 @@ def create_account_transaction(entry: AccountTransactionCreate):
     if not new_id:
         raise HTTPException(status_code=400, detail="Failed to log account activity")
     return {"id": new_id, **{**entry.model_dump(), "date": str(entry.date)}}
+
+
+@app.put("/api/account-transactions/{transaction_id}")
+def update_account_transaction(transaction_id: int, entry: AccountTransactionUpdate):
+    """Edit a logged account activity entry in place, adjusting the account's
+    balance by the difference between its old and new effect - fixes a
+    data-entry mistake without losing the entry's identity."""
+    update_data = entry.model_dump(exclude_unset=True)
+    if 'date' in update_data:
+        update_data['date'] = str(update_data['date'])
+    success = data_manager.update_account_transaction(transaction_id, **update_data)
+    if not success:
+        raise HTTPException(status_code=404, detail="Account activity entry not found")
+    return {"status": "updated", "id": transaction_id}
 
 
 @app.delete("/api/account-transactions/{transaction_id}")
@@ -472,6 +570,19 @@ def create_asset_value_event(asset_id: int, event: AssetValueEventCreate):
     return {"id": new_id, "possession_id": asset_id, **{**event.model_dump(), "date": str(event.date)}}
 
 
+@app.put("/api/assets/value-events/{event_id}")
+def update_asset_value_event(event_id: int, event: AssetValueEventUpdate):
+    """Edit a value snapshot in place and recompute current_value from
+    whatever is now the most recent snapshot."""
+    update_data = event.model_dump(exclude_unset=True)
+    if 'date' in update_data:
+        update_data['date'] = str(update_data['date'])
+    success = data_manager.update_possession_value_event(event_id, **update_data)
+    if not success:
+        raise HTTPException(status_code=404, detail="Value event not found")
+    return {"status": "updated", "id": event_id}
+
+
 @app.delete("/api/assets/value-events/{event_id}")
 def delete_asset_value_event(event_id: int):
     """Delete a value snapshot and recompute current_value from what remains"""
@@ -479,6 +590,33 @@ def delete_asset_value_event(event_id: int):
     if not success:
         raise HTTPException(status_code=404, detail="Value event not found")
     return {"status": "deleted", "id": event_id}
+
+
+@app.get("/api/assets/{asset_id}/expenses", response_model=List[AssetExpenseResponse])
+def get_asset_expenses(asset_id: int):
+    """List maintenance/repair/insurance/other costs logged for one asset"""
+    return data_manager.get_asset_expenses(asset_id)
+
+
+@app.post("/api/assets/{asset_id}/expenses", response_model=AssetExpenseResponse)
+def create_asset_expense(asset_id: int, expense: AssetExpenseCreate):
+    """Log an upkeep cost for an asset - never affects current_value, unlike a value event"""
+    new_id = data_manager.add_asset_expense(
+        possession_id=asset_id, date=str(expense.date), category=expense.category,
+        amount=expense.amount, notes=expense.notes
+    )
+    if not new_id:
+        raise HTTPException(status_code=400, detail="Failed to log expense")
+    return {"id": new_id, "possession_id": asset_id, **{**expense.model_dump(), "date": str(expense.date)}}
+
+
+@app.delete("/api/assets/expenses/{expense_id}")
+def delete_asset_expense(expense_id: int):
+    """Delete a logged asset expense"""
+    success = data_manager.delete_asset_expense(expense_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Expense not found")
+    return {"status": "deleted", "id": expense_id}
 
 
 @app.get("/api/assets/{asset_id}/history", response_model=List[HistoryPoint])
@@ -607,12 +745,14 @@ def delete_portfolio(portfolio_id: int, delete_holdings: bool = False):
 
 
 @app.get("/api/stock-holdings", response_model=List[StockHoldingResponse])
-def get_stock_holdings(portfolio_id: Optional[int] = None):
-    """Get stock holdings, optionally filtered by portfolio"""
+def get_stock_holdings(portfolio_id: Optional[int] = None, include_archived: bool = False):
+    """Get stock holdings, optionally filtered by portfolio. Fully-sold
+    positions are archived (not deleted) and excluded by default - pass
+    include_archived=true to see them too."""
     if portfolio_id is not None:
         df = data_manager.get_portfolio_holdings(portfolio_id if portfolio_id != -1 else None)
     else:
-        df = data_manager.get_stock_holdings_df()
+        df = data_manager.get_stock_holdings_df(include_archived=include_archived)
     return clean_df_for_json(df)
 
 
@@ -690,9 +830,11 @@ def get_stock_holding_history(holding_id: int):
 # =============================================================================
 
 @app.get("/api/crypto-holdings", response_model=List[CryptoHoldingResponse])
-def get_crypto_holdings(portfolio_id: Optional[int] = None):
-    """Get crypto holdings, optionally filtered by portfolio"""
-    df = data_manager.get_crypto_holdings_df(portfolio_id)
+def get_crypto_holdings(portfolio_id: Optional[int] = None, include_archived: bool = False):
+    """Get crypto holdings, optionally filtered by portfolio. Fully-sold
+    positions are archived (not deleted) and excluded by default - pass
+    include_archived=true to see them too."""
+    df = data_manager.get_crypto_holdings_df(portfolio_id, include_archived=include_archived)
     return clean_df_for_json(df)
 
 
@@ -788,6 +930,39 @@ def get_realized_gains():
     combined = sorted(stock_gains + crypto_gains, key=lambda g: g["date"], reverse=True)
     total = data_manager.get_total_stock_realized_gains() + data_manager.get_total_crypto_realized_gains()
     return {"total": total, "gains": combined}
+
+
+@app.get("/api/investments/tax-loss-harvesting", response_model=TaxLossHarvestingResponse)
+def get_tax_loss_harvesting():
+    """Currently-held stock/crypto positions priced below their average cost
+    basis - candidates to sell for a deductible capital loss, weighed against
+    this year's realized gains so far. Doesn't account for wash-sale rules
+    (selling and rebuying the same security within 30 days disallows the
+    loss) - that's left for the user to check before acting on this."""
+    stock_candidates = [
+        {**c, "asset_type": "stock"} for c in data_manager.get_stock_tax_loss_candidates()
+    ]
+    crypto_candidates = [
+        {**c, "asset_type": "crypto"} for c in data_manager.get_crypto_tax_loss_candidates()
+    ]
+    candidates = sorted(stock_candidates + crypto_candidates, key=lambda c: c["unrealized_loss"])
+    total_losses = -sum(c["unrealized_loss"] for c in candidates)
+
+    current_year = str(datetime.now().year)
+    realized_this_year = sum(
+        g["realized_gain"] for g in data_manager.get_stock_realized_gains()
+        if g["transaction_date"] and str(g["transaction_date"]).startswith(current_year)
+    ) + sum(
+        g["realized_gain"] for g in data_manager.get_crypto_realized_gains()
+        if g["transaction_date"] and str(g["transaction_date"]).startswith(current_year)
+    )
+
+    return {
+        "candidates": candidates,
+        "total_unrealized_losses": total_losses,
+        "realized_gains_this_year": realized_this_year,
+        "net_after_harvesting": realized_this_year - total_losses,
+    }
 
 
 @app.get("/api/crypto/cached")
@@ -904,16 +1079,31 @@ def get_crypto_history(coin_id: str, period: str = "1y"):
 
 @app.get("/api/budgets", response_model=List[BudgetResponse])
 def get_budgets(year: Optional[int] = None):
-    """Get all budgets for a year (defaults to the current calendar year)"""
-    budgets = data_manager.get_budgets(year=year)
-    return budgets if budgets else []
+    """Get all budgets for a year (defaults to the current calendar year) -
+    both monthly and yearly-period budgets, merged into one list (each item
+    carries its own period_type so the caller can tell them apart)."""
+    monthly = data_manager.get_budgets(period_type='monthly', year=year)
+    yearly = data_manager.get_budgets(period_type='yearly', year=year)
+    return (monthly or []) + (yearly or [])
 
 
 @app.post("/api/budgets")
 def save_budgets(budgets: List[BudgetCreate], year: Optional[int] = None):
-    """Save budgets for a year (replaces existing budgets for that year)"""
-    budget_dict = {b.category: b.amount for b in budgets}
-    success = data_manager.save_budgets(budget_dict, year=year)
+    """Save budgets for a year (replaces existing budgets for that year).
+    Each item carries its own period_type - split and saved per period_type,
+    since save_budgets wholesale-replaces one period_type's rows at a time.
+    Both 'monthly' and 'yearly' are always saved (as an empty dict if the
+    request has none of that type), so removing every budget of one period
+    actually clears it rather than leaving the old rows in place."""
+    by_period: dict = {'monthly': {}, 'yearly': {}}
+    for b in budgets:
+        period = b.period_type if b.period_type in by_period else 'monthly'
+        by_period[period][b.category] = b.amount
+
+    success = all(
+        data_manager.save_budgets(categories, period_type=period, year=year)
+        for period, categories in by_period.items()
+    )
     if not success:
         raise HTTPException(status_code=400, detail="Failed to save budgets")
     return {"status": "saved", "count": len(budgets)}
@@ -956,9 +1146,11 @@ def get_dashboard_summary(
         if end_date:
             df = df[df['date'] <= str(end_date)]
 
-    # Calculate totals
+    # Calculate totals - expenses are net of any logged reimbursements (the
+    # money that actually stayed out of pocket), while amount itself (used
+    # for cash back/points elsewhere) stays untouched.
     total_income = df[df['type'] == 'Income']['amount'].sum() if not df.empty else 0
-    total_expenses = df[df['type'] == 'Expense']['amount'].sum() if not df.empty else 0
+    total_expenses = df[df['type'] == 'Expense']['net_amount'].sum() if not df.empty else 0
 
     # Net worth tracks actual current balances - savings, physical assets,
     # and investments, minus debt - not a running total of transactions
@@ -1048,7 +1240,7 @@ def get_spending_by_category(
     # collapse into one labeled bucket instead of an unlabeled chart slice
     df = df.copy()
     df['category'] = df['category'].replace('', 'Uncategorized').fillna('Uncategorized')
-    by_category = df.groupby('category')['amount'].sum().sort_values(ascending=False)
+    by_category = df.groupby('category')['net_amount'].sum().sort_values(ascending=False)
 
     return [{"category": cat, "amount": amt} for cat, amt in by_category.items()]
 
@@ -1098,12 +1290,14 @@ def get_tax_year(year: int):
     }
     calculation = tax_calculator.calculate_combined_year_taxes(year_data, jobs)
     federal_brackets = tax_calculator.get_federal_brackets_formatted(year, year_data['filing_status'])
+    retirement_deferral_limit = tax_calculator.get_retirement_deferral_limit(year)
 
     return {
         "settings": year_data,
         "jobs": jobs,
         "calculation": calculation,
         "federal_brackets": federal_brackets,
+        "retirement_deferral_limit": retirement_deferral_limit,
     }
 
 
@@ -1221,7 +1415,104 @@ def get_import_source_stats(source_id: int):
     return data_manager.get_source_transaction_stats(source_id)
 
 
-def _parse_csv_amount(row: dict) -> Optional[float]:
+@app.get("/api/import-sources/{source_id}/cashback-rules", response_model=List[CashbackRuleResponse])
+def get_cashback_rules(source_id: int):
+    """List a credit card's cash-back rate rules (category-specific + the catch-all 'everything else' rate)"""
+    return data_manager.get_cashback_rules(source_id)
+
+
+@app.post("/api/import-sources/{source_id}/cashback-rules", response_model=CashbackRuleResponse)
+def save_cashback_rule(source_id: int, rule: CashbackRuleCreate):
+    """Create or update this source's rule for a category (at most one rule per category)"""
+    rule_id = data_manager.save_cashback_rule(source_id, rule.category, rule.rate)
+    if not rule_id:
+        raise HTTPException(status_code=400, detail="Failed to save cash-back rule")
+    return {"id": rule_id, "import_source_id": source_id, **rule.model_dump()}
+
+
+@app.delete("/api/import-sources/cashback-rules/{rule_id}")
+def delete_cashback_rule(rule_id: int):
+    """Delete a cash-back rule"""
+    success = data_manager.delete_cashback_rule(rule_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Cash-back rule not found")
+    return {"status": "deleted", "id": rule_id}
+
+
+@app.get("/api/import-sources/{source_id}/cashback-earned", response_model=CashbackEarnedResponse)
+def get_cashback_earned(source_id: int):
+    """Total cash back earned on this card, matching its Expense transactions against its rules"""
+    return data_manager.calculate_cashback_earned(source_id)
+
+
+# Semantic role -> ordered list of header aliases (case-insensitive,
+# checked in priority order). Replaces per-field nested .get() fallback
+# chains with one explicit, extensible table - see
+# IMPORT_CATEGORIZATION_PLAN.html §6. transaction_date and posted_date are
+# deliberately separate roles (not one shared alias list) so a CSV with
+# both can never have "settlement date" silently win over "when the
+# purchase actually happened" - date resolution below always checks
+# transaction_date first.
+COLUMN_ALIASES = {
+    'transaction_date': ['date', 'transaction date', 'trans date', 'purchase date'],
+    'posted_date': ['posted date', 'post date', 'posting date'],
+    'description': ['description', 'memo', 'payee'],
+    'amount': ['amount'],
+    'debit': ['debit'],
+    'credit': ['credit'],
+    'category': ['category'],
+    'subcategory': ['subcategory'],
+    # The CSV's OWN type tag (Chase: Sale/Payment/Return; this app's own
+    # export: Expense/Income/Contribution) - not necessarily this app's
+    # semantic type, see normalized_type below.
+    'raw_type': ['type'],
+    'source': ['source'],
+}
+
+# Tried in order against a raw date string until one parses - covers this
+# app's own ISO export plus the US-style and spelled-out formats seen in
+# real bank/card exports this session.
+_DATE_FORMATS = ['%Y-%m-%d', '%m/%d/%Y', '%m/%d/%y', '%d/%m/%Y', '%B %d, %Y', '%b %d, %Y']
+
+
+def _normalize_date(raw: str) -> str:
+    """Best-effort conversion to ISO YYYY-MM-DD. Downstream code (gap
+    detection, date-range sorting, the frontend's date picker) all assume
+    ISO - silently leaving a date unparsed would previously have broken
+    date.fromisoformat() the moment a source_id was selected, and corrupted
+    sort order (lexicographic sort of "MM/DD/YYYY" strings is not
+    chronological). Returns the original string if nothing matches, rather
+    than dropping the row - an unparsed date is still visible and editable
+    in the preview, which is better than silently losing the row."""
+    raw = (raw or '').strip()
+    if not raw:
+        return ''
+    for fmt in _DATE_FORMATS:
+        try:
+            return datetime.strptime(raw, fmt).strftime('%Y-%m-%d')
+        except ValueError:
+            continue
+    return raw
+
+
+def _detect_column_mapping(headers: List[str]) -> dict:
+    """Auto-detect which actual CSV header (if any) fills each semantic
+    role, by walking each role's alias list in priority order against the
+    file's real headers (case-insensitive). Returns the ORIGINAL header
+    string (preserving its real casing) so it can be shown back to the
+    user and round-tripped as an override."""
+    lower_to_original = {h.lower(): h for h in headers}
+    mapping: dict = {}
+    for role, aliases in COLUMN_ALIASES.items():
+        mapping[role] = None
+        for alias in aliases:
+            if alias in lower_to_original:
+                mapping[role] = lower_to_original[alias]
+                break
+    return mapping
+
+
+def _parse_csv_amount(row: dict, mapping: dict) -> Optional[float]:
     """Amount for a CSV row, or None if the row should be skipped entirely.
 
     Some credit card exports (e.g. Capital One) use separate Debit/Credit
@@ -1230,8 +1521,10 @@ def _parse_csv_amount(row: dict) -> Optional[float]:
     back to the card issuer) - those aren't expenses, so rows with a Credit
     value and no Debit value are skipped rather than imported.
     """
-    if 'Debit' in row or 'Credit' in row:
-        debit = (row.get('Debit') or '').strip()
+    debit_header = mapping.get('debit')
+    credit_header = mapping.get('credit')
+    if debit_header or credit_header:
+        debit = (row.get(debit_header, '') or '').strip() if debit_header else ''
         if not debit:
             return None
         try:
@@ -1239,7 +1532,8 @@ def _parse_csv_amount(row: dict) -> Optional[float]:
         except ValueError:
             return None
 
-    raw = row.get('amount', row.get('Amount', 0))
+    amount_header = mapping.get('amount')
+    raw = row.get(amount_header, 0) if amount_header else 0
     try:
         return float(str(raw).replace(',', '') or 0)
     except ValueError:
@@ -1247,49 +1541,126 @@ def _parse_csv_amount(row: dict) -> Optional[float]:
 
 
 @app.post("/api/import/csv")
-async def import_csv_preview(file: UploadFile = File(...), source_id: Optional[int] = Form(None)):
+async def import_csv_preview(
+    file: UploadFile = File(...),
+    source_id: Optional[int] = Form(None),
+    column_mapping: Optional[str] = Form(None),
+):
     """Parse CSV and return preview with duplicate detection, a content hash for
     re-import detection, the file's derived date range, and (if a source is
-    given) a warning if that range doesn't line up with the source's last import."""
+    given) a warning if that range doesn't line up with the source's last import.
+
+    column_mapping (JSON object, role -> header string or null) lets the
+    caller override auto-detection for specific roles - used when the user
+    corrects a wrong guess in the preview UI. Precedence, highest first:
+    this per-call override > the source's previously-saved mapping (if
+    source_id is given and has one) > fresh auto-detection.
+    """
     contents = await file.read()
     decoded = contents.decode('utf-8')
     file_hash = hashlib.sha256(contents).hexdigest()
 
     reader = csv.DictReader(io.StringIO(decoded))
+    headers = reader.fieldnames or []
+    detected_mapping = _detect_column_mapping(headers)
+
+    effective_mapping = dict(detected_mapping)
+    if source_id:
+        saved_mapping = data_manager.get_import_source_column_mapping(source_id)
+        if saved_mapping:
+            for role, header in saved_mapping.items():
+                if role not in effective_mapping:
+                    continue
+                # A saved null means "deliberately cleared" - always apply
+                # that. A saved header string is only trusted if this file
+                # actually has it - a saved mapping from a prior,
+                # differently-shaped export shouldn't point at a column
+                # that doesn't exist here.
+                if header is None or header in headers:
+                    effective_mapping[role] = header
+    if column_mapping:
+        try:
+            overrides = json.loads(column_mapping)
+            for role, header in overrides.items():
+                if role in effective_mapping:
+                    effective_mapping[role] = header or None
+        except (json.JSONDecodeError, TypeError, AttributeError):
+            pass
+
     transactions = []
 
     existing_df = data_manager.get_transactions_df()
 
     for row in reader:
-        amount = _parse_csv_amount(row)
+        amount = _parse_csv_amount(row, effective_mapping)
         if amount is None:
             continue
 
-        # Basic parsing - adjust based on your CSV format
+        # A card issuer's own "Type" column (Chase: Sale/Payment/Return/
+        # Adjustment, etc.) is NOT this app's Income/Expense/Contribution
+        # type - only trust it as the app type if it already is one of
+        # those three (e.g. this app's own CSV export round-tripping).
+        # Otherwise default to Expense (true for virtually every row of a
+        # card statement) and keep the untouched raw tag separately so the
+        # frontend's payment-detection heuristic can still see "Payment".
+        raw_type_header = effective_mapping.get('raw_type')
+        raw_type = row.get(raw_type_header, '') if raw_type_header else ''
+        normalized_type = raw_type if raw_type in VALID_TRANSACTION_TYPES else 'Expense'
+
+        date_header = effective_mapping.get('transaction_date') or effective_mapping.get('posted_date')
+        desc_header = effective_mapping.get('description')
+        category_header = effective_mapping.get('category')
+        subcategory_header = effective_mapping.get('subcategory')
+        source_header = effective_mapping.get('source')
+
         tx = {
-            "date": row.get('date', row.get('Date', row.get('Transaction Date', row.get('Posted Date', '')))),
-            "amount": amount,
-            "description": row.get('description', row.get('Description', '')),
-            "type": row.get('type', row.get('Type', 'Expense')),
-            "category": row.get('category', row.get('Category', '')),
-            "subcategory": row.get('subcategory', row.get('Subcategory', '')),
+            "date": _normalize_date(row.get(date_header, '')) if date_header else '',
+            # Card/bank exports commonly sign a single Amount column
+            # (Chase: negative = purchase, positive = payment/credit) - this
+            # app's model stores amount as an unsigned magnitude with
+            # direction carried entirely by `type` instead (transactions.amount
+            # has a DB-level amount >= 0 check, enforced again in
+            # add_transaction). Un-signing here, not in _parse_csv_amount,
+            # keeps the Debit/Credit branch (already unsigned) untouched.
+            "amount": abs(amount),
+            "description": row.get(desc_header, '') if desc_header else '',
+            "type": normalized_type,
+            "raw_type": raw_type,
+            "category": row.get(category_header, '') if category_header else '',
+            "subcategory": row.get(subcategory_header, '') if subcategory_header else '',
             # Carried through so confirm can fall back to it when the user
             # doesn't pick a source from the dropdown (e.g. re-importing a
             # file this app exported, which already has a source column).
-            "source_name": (row.get('source') or row.get('Source') or '').strip() or None,
+            "source_name": (row.get(source_header) or '').strip() or None if source_header else None,
         }
 
-        # Check for duplicates
+        # Check for duplicates. is_duplicate (exact date+amount+description)
+        # is the strict signal already relied on elsewhere (auto-unchecked,
+        # associated with the source on confirm instead of re-inserted).
+        # possible_duplicate (amount+description only, any date) is a
+        # softer, additional signal for e.g. the same statement line
+        # reported under a slightly different date - it's surfaced but
+        # deliberately doesn't drive confirm's insert/associate logic,
+        # since a recurring charge (same amount+description every month)
+        # would otherwise look identical to a true duplicate.
         is_duplicate = False
+        possible_duplicate = False
         if not existing_df.empty:
-            matches = existing_df[
+            exact_matches = existing_df[
                 (existing_df['date'] == tx['date']) &
                 (existing_df['amount'] == tx['amount']) &
                 (existing_df['description'] == tx['description'])
             ]
-            is_duplicate = not matches.empty
+            is_duplicate = not exact_matches.empty
+            if not is_duplicate:
+                loose_matches = existing_df[
+                    (existing_df['amount'] == tx['amount']) &
+                    (existing_df['description'] == tx['description'])
+                ]
+                possible_duplicate = not loose_matches.empty
 
         tx['is_duplicate'] = is_duplicate
+        tx['possible_duplicate'] = possible_duplicate
         transactions.append(tx)
 
     dates = sorted(tx['date'] for tx in transactions if tx['date'])
@@ -1318,7 +1689,26 @@ async def import_csv_preview(file: UploadFile = File(...), source_id: Optional[i
         "date_range_end": date_range_end,
         "duplicate_import": duplicate_import,
         "gap_warning": gap_warning,
+        "available_columns": headers,
+        "detected_mapping": effective_mapping,
     }
+
+
+@app.get("/api/import-sources/{source_id}/column-mapping")
+def get_import_source_column_mapping(source_id: int):
+    """The role -> CSV header mapping previously saved for this source (via
+    PUT below), or null if the user has never corrected one."""
+    return {"mapping": data_manager.get_import_source_column_mapping(source_id)}
+
+
+@app.put("/api/import-sources/{source_id}/column-mapping")
+def save_import_source_column_mapping(source_id: int, request: ColumnMappingRequest):
+    """Save a corrected role -> CSV header mapping for this source, so
+    future imports from it auto-apply the correction instead of re-asking."""
+    success = data_manager.save_import_source_column_mapping(source_id, request.mapping)
+    if not success:
+        raise HTTPException(status_code=404, detail="Import source not found")
+    return {"status": "saved"}
 
 
 @app.post("/api/import/csv/confirm")
@@ -1350,7 +1740,14 @@ def confirm_csv_import(request: ImportConfirmRequest):
 
     imported = 0
     associated = 0
-    for tx in request.transactions:
+    # Indices (into request.transactions, i.e. 1:1 with the frontend's
+    # preview array) of rows that were selected for import but failed -
+    # returned so the frontend can keep exactly these rows in the preview
+    # instead of wiping the user's classification work on a partial
+    # failure (this is what silently dropped a whole batch to "Imported 0"
+    # with no recovery before - see IMPORT_CATEGORIZATION_PLAN.html).
+    failed_indices: List[int] = []
+    for i, tx in enumerate(request.transactions):
         effective_source_id = resolve_source_id(tx.source_name)
         if tx.selected:
             success = data_manager.add_transaction(
@@ -1364,6 +1761,8 @@ def confirm_csv_import(request: ImportConfirmRequest):
             )
             if success:
                 imported += 1
+            else:
+                failed_indices.append(i)
         elif tx.is_duplicate and effective_source_id:
             updated = data_manager.associate_transaction_with_source(
                 date=str(tx.date),
@@ -1384,7 +1783,12 @@ def confirm_csv_import(request: ImportConfirmRequest):
             date_range_end=dates[-1],
         )
 
-    return {"imported": imported, "associated": associated, "total": len(request.transactions)}
+    return {
+        "imported": imported,
+        "associated": associated,
+        "total": len(request.transactions),
+        "failed_indices": failed_indices,
+    }
 
 
 @app.get("/api/export/csv")

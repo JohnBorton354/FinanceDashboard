@@ -6,6 +6,7 @@ import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
 import { Input } from '../components/Input';
 import { Select } from '../components/Select';
+import { MultiSelect } from '../components/MultiSelect';
 import type { Transaction, TransactionCreate } from '../types';
 import { formatDate } from '../utils/date';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
@@ -39,12 +40,14 @@ export default function Transactions() {
   const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
   const [cloneDraft, setCloneDraft] = useState<Transaction | null>(null);
   const [addAnother, setAddAnother] = useState(false);
+  const [applyToSimilar, setApplyToSimilar] = useState(false);
   const [quickRange, setQuickRange] = useState('all');
   const [filters, setFilters] = useState({
     startDate: '',
     endDate: '',
     type: '',
-    category: '',
+    categories: [] as string[],
+    subcategories: [] as string[],
     description: '',
     minAmount: '',
     maxAmount: '',
@@ -81,12 +84,11 @@ export default function Transactions() {
   const dateRange = getDateRange();
 
   const { data: transactions, isLoading } = useQuery({
-    queryKey: ['transactions', { ...dateRange, type: filters.type, category: filters.category, sourceId: filters.sourceId }],
+    queryKey: ['transactions', { ...dateRange, type: filters.type, sourceId: filters.sourceId }],
     queryFn: () => api.transactions.list({
       startDate: dateRange.startDate,
       endDate: dateRange.endDate,
       type: filters.type || undefined,
-      category: filters.category || undefined,
       importSourceId: filters.sourceId ? parseInt(filters.sourceId) : undefined,
     }),
   });
@@ -96,9 +98,12 @@ export default function Transactions() {
     queryFn: () => api.categories.list(selectedType),
   });
 
-  const { data: allExpenseCategories } = useQuery({
-    queryKey: ['categories', 'Expense'],
-    queryFn: () => api.categories.list('Expense'),
+  const [selectedCategory, setSelectedCategory] = useState('');
+  const [selectedSubcategory, setSelectedSubcategory] = useState('');
+  const { data: subcategoriesData } = useQuery({
+    queryKey: ['subcategories', selectedType, selectedCategory],
+    queryFn: () => api.categories.subcategories(selectedType, selectedCategory),
+    enabled: !!selectedCategory,
   });
 
   // Which category list the bulk-edit modal's Category dropdown shows -
@@ -111,17 +116,53 @@ export default function Transactions() {
     queryFn: () => api.categories.list(bulkCategoryType),
     enabled: showBulkEditModal,
   });
+  const { data: bulkSubcategoriesData } = useQuery({
+    queryKey: ['subcategories', bulkCategoryType, bulkEditForm.category],
+    queryFn: () => api.categories.subcategories(bulkCategoryType, bulkEditForm.category),
+    enabled: showBulkEditModal && !!bulkEditForm.category,
+  });
 
   const { data: importSources = [] } = useQuery({
     queryKey: ['import-sources'],
     queryFn: () => api.importSources.list(),
   });
 
+  // Category/Subcategory filter options are derived from whatever's
+  // actually in the currently-loaded transactions, not the category-taxonomy
+  // endpoint - the taxonomy is scoped to a single type, but this filter
+  // should offer every category/subcategory present regardless of type.
+  const availableCategoryOptions = useMemo(() => {
+    if (!transactions) return [];
+    const values = new Set<string>();
+    transactions.forEach((tx) => {
+      if (tx.category) values.add(tx.category);
+    });
+    return Array.from(values).sort((a, b) => a.localeCompare(b));
+  }, [transactions]);
+
+  const availableSubcategoryOptions = useMemo(() => {
+    if (!transactions) return [];
+    const values = new Set<string>();
+    transactions.forEach((tx) => {
+      if (tx.subcategory) values.add(tx.subcategory);
+    });
+    return Array.from(values).sort((a, b) => a.localeCompare(b));
+  }, [transactions]);
+
   // Filter and sort transactions
   const filteredAndSortedTransactions = useMemo(() => {
     if (!transactions) return [];
 
     let result = [...transactions];
+
+    // Filter by category/subcategory (multi-select, client-side since the
+    // list API only accepts a single category)
+    if (filters.categories.length > 0) {
+      result = result.filter(tx => filters.categories.includes(tx.category));
+    }
+    if (filters.subcategories.length > 0) {
+      result = result.filter(tx => tx.subcategory && filters.subcategories.includes(tx.subcategory));
+    }
 
     // Filter by description
     if (filters.description) {
@@ -165,7 +206,7 @@ export default function Transactions() {
     });
 
     return result;
-  }, [transactions, filters.description, filters.minAmount, filters.maxAmount, sortField, sortDirection]);
+  }, [transactions, filters.categories, filters.subcategories, filters.description, filters.minAmount, filters.maxAmount, sortField, sortDirection]);
 
   // Calculate totals for displayed transactions
   const transactionTotals = useMemo(() => {
@@ -175,7 +216,7 @@ export default function Transactions() {
       if (tx.type === 'Income') {
         income += tx.amount;
       } else {
-        expenses += tx.amount;
+        expenses += tx.net_amount;
       }
     });
     return { income, expenses, net: income - expenses };
@@ -217,6 +258,21 @@ export default function Transactions() {
     },
   });
 
+  // "Apply to All Similar" - instead of updating just this one row,
+  // propagates type/category/subcategory/source to every transaction with
+  // the identical description (this one included, since it already
+  // shares that description) in a single backend call.
+  const applyToSimilarMutation = useMutation({
+    mutationFn: (data: { description: string; type: string; category: string; subcategory?: string; import_source_id?: number | null }) =>
+      api.transactions.applyToSimilar(data),
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      setEditTransaction(null);
+      alert(`Updated ${result.updated} transaction(s) with this description.`);
+    },
+  });
+
   const deleteMutation = useMutation({
     mutationFn: (id: number) => api.transactions.delete(id),
     onSuccess: () => {
@@ -225,6 +281,46 @@ export default function Transactions() {
       setDeleteTarget(null);
     },
   });
+
+  // Reimbursements - money received back from someone else against the
+  // transaction being edited. Only meaningful once a transaction exists
+  // (not for Add/Clone), so this is scoped to editTransaction.
+  const { data: reimbursements } = useQuery({
+    queryKey: ['reimbursements', editTransaction?.id],
+    queryFn: () => api.reimbursements.list(editTransaction!.id),
+    enabled: !!editTransaction,
+  });
+
+  const [reimbursementDraft, setReimbursementDraft] = useState({
+    date: new Date().toISOString().split('T')[0],
+    amount: '',
+    notes: '',
+  });
+
+  const addReimbursementMutation = useMutation({
+    mutationFn: (data: { date: string; amount: number; notes?: string }) =>
+      api.reimbursements.create(editTransaction!.id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['reimbursements', editTransaction?.id] });
+      queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      setReimbursementDraft({ date: new Date().toISOString().split('T')[0], amount: '', notes: '' });
+    },
+  });
+
+  const deleteReimbursementMutation = useMutation({
+    mutationFn: (id: number) => api.reimbursements.delete(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['reimbursements', editTransaction?.id] });
+      queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+    },
+  });
+
+  // Derived from the live reimbursements query (not editTransaction.net_amount,
+  // which is a stale snapshot taken when the modal opened) so the running net
+  // updates immediately as reimbursements are added/removed in this session.
+  const liveReimbursedTotal = (reimbursements ?? []).reduce((sum, r) => sum + r.amount, 0);
 
   const bulkUpdateMutation = useMutation({
     mutationFn: () =>
@@ -293,7 +389,17 @@ export default function Transactions() {
     };
 
     if (editTransaction) {
-      updateMutation.mutate({ id: editTransaction.id, data });
+      if (applyToSimilar) {
+        applyToSimilarMutation.mutate({
+          description: data.description,
+          type: data.type,
+          category: data.category,
+          subcategory: data.subcategory,
+          import_source_id: data.import_source_id,
+        });
+      } else {
+        updateMutation.mutate({ id: editTransaction.id, data });
+      }
     } else {
       createMutation.mutate(data);
       if (addAnother) {
@@ -315,14 +421,76 @@ export default function Transactions() {
 
   const clearFilters = () => {
     setQuickRange('all');
-    setFilters({ startDate: '', endDate: '', type: '', category: '', description: '', minAmount: '', maxAmount: '', sourceId: '' });
+    setFilters({ startDate: '', endDate: '', type: '', categories: [], subcategories: [], description: '', minAmount: '', maxAmount: '', sourceId: '' });
+  };
+
+  // Exports exactly what's currently on screen - filteredAndSortedTransactions
+  // already has every active filter applied (server-side date/type/category/
+  // source plus the client-side description/amount-range ones), so this is
+  // the one array guaranteed to match what the user is looking at, rather
+  // than re-deriving a separate filter set server-side that could drift out
+  // of sync with the table.
+  const exportFilteredCsv = () => {
+    const escapeCsv = (value: string | number) => {
+      const s = String(value ?? '');
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const header = ['date', 'amount', 'description', 'type', 'category', 'subcategory', 'source'];
+    const lines = [header.join(',')];
+    filteredAndSortedTransactions.forEach((tx) => {
+      lines.push([
+        tx.date, tx.amount, tx.description, tx.type, tx.category, tx.subcategory ?? '', tx.source ?? '',
+      ].map(escapeCsv).join(','));
+    });
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `transactions_${exportFilenameSuffix()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // A compact, filesystem-safe summary of whichever filters are active, so
+  // re-exporting under slightly different filters doesn't silently
+  // overwrite the same generic "transactions.csv" in the user's downloads.
+  const exportFilenameSuffix = () => {
+    const parts: string[] = [];
+    if (filters.sourceId) {
+      const sourceName = importSources.find((s) => String(s.id) === filters.sourceId)?.name;
+      if (sourceName) parts.push(sourceName);
+    }
+    if (filters.type) parts.push(filters.type);
+    if (filters.categories.length > 0) parts.push(filters.categories.join('-'));
+    if (filters.subcategories.length > 0) parts.push(filters.subcategories.join('-'));
+    if (dateRange.startDate || dateRange.endDate) {
+      parts.push(`${dateRange.startDate || 'start'}_to_${dateRange.endDate || 'now'}`);
+    } else if (quickRange !== 'all') {
+      parts.push(quickRange === 'ytd' ? 'ytd' : `last${quickRange}days`);
+    }
+    if (filters.description) parts.push(`desc-${filters.description}`);
+    if (filters.minAmount) parts.push(`min${filters.minAmount}`);
+    if (filters.maxAmount) parts.push(`max${filters.maxAmount}`);
+    if (parts.length === 0) return 'all';
+    return parts.join('_').replace(/[^a-zA-Z0-9_\-]+/g, '-');
   };
 
   useEffect(() => {
-    if (editTransaction) {
-      setSelectedType(editTransaction.type);
+    // Covers Add (fresh defaults), Edit, and Clone - previously only
+    // editTransaction was handled here, so cloning a non-Expense
+    // transaction left selectedType stale at whatever it was before,
+    // mismatching the category dropdown against defaultValue={formDefaults}.
+    // Now also drives selectedCategory, which the new Subcategory dropdown
+    // depends on to fetch the right options.
+    if (showAddModal || editTransaction || cloneDraft) {
+      const source = editTransaction ?? cloneDraft;
+      setSelectedType(source?.type || 'Expense');
+      setSelectedCategory(source?.category || '');
+      setSelectedSubcategory(source?.subcategory || '');
+      setApplyToSimilar(false);
+      setReimbursementDraft({ date: new Date().toISOString().split('T')[0], amount: '', notes: '' });
     }
-  }, [editTransaction]);
+  }, [showAddModal, editTransaction, cloneDraft]);
 
   const formDefaults = editTransaction ?? cloneDraft;
 
@@ -353,9 +521,14 @@ export default function Transactions() {
 
   const applyPrediction = () => {
     if (!applicablePrediction || !formRef.current) return;
-    const form = formRef.current as HTMLFormElement & { category: HTMLSelectElement; subcategory: HTMLInputElement };
+    // Category stays an uncontrolled field (matches the rest of this form),
+    // so it's still written imperatively - but Subcategory is now a
+    // controlled Select (its options depend on the category, which this
+    // same click is changing), so it goes through state instead.
+    const form = formRef.current as HTMLFormElement & { category: HTMLSelectElement };
     form.category.value = applicablePrediction.category;
-    if (applicablePrediction.subcategory) form.subcategory.value = applicablePrediction.subcategory;
+    setSelectedCategory(applicablePrediction.category);
+    setSelectedSubcategory(applicablePrediction.subcategory ?? '');
   };
 
   return (
@@ -398,13 +571,19 @@ export default function Transactions() {
             ...TRANSACTION_TYPES,
           ]}
         />
-        <Select
-          value={filters.category}
-          onChange={(e) => setFilters({ ...filters, category: e.target.value })}
-          options={[
-            { value: '', label: 'All Categories' },
-            ...(allExpenseCategories?.categories || []).map((c) => ({ value: c, label: c })),
-          ]}
+        <MultiSelect
+          placeholder="All Categories"
+          selected={filters.categories}
+          onChange={(categories) => setFilters({ ...filters, categories })}
+          options={availableCategoryOptions.map((c) => ({ value: c, label: c }))}
+          className="min-w-[160px]"
+        />
+        <MultiSelect
+          placeholder="All Subcategories"
+          selected={filters.subcategories}
+          onChange={(subcategories) => setFilters({ ...filters, subcategories })}
+          options={availableSubcategoryOptions.map((s) => ({ value: s, label: s }))}
+          className="min-w-[160px]"
         />
         <Select
           value={filters.sourceId}
@@ -438,11 +617,9 @@ export default function Transactions() {
         <Button variant="secondary" onClick={clearFilters}>
           Clear
         </Button>
-        <a href={api.export.csv(filters.sourceId ? parseInt(filters.sourceId) : undefined)} download>
-          <Button variant="secondary">
-            {filters.sourceId ? `Export ${importSources.find((s) => String(s.id) === filters.sourceId)?.name ?? 'Source'} CSV` : 'Export CSV'}
-          </Button>
-        </a>
+        <Button variant="secondary" onClick={exportFilteredCsv} disabled={filteredAndSortedTransactions.length === 0}>
+          Export {filteredAndSortedTransactions.length} Transaction{filteredAndSortedTransactions.length === 1 ? '' : 's'}
+        </Button>
         <div className="flex-1" />
         <div className="text-right self-center">
           <span className="text-gray-400">{filteredAndSortedTransactions.length} transactions</span>
@@ -589,6 +766,14 @@ export default function Transactions() {
                     }`}
                   >
                     {formatMoney(tx.amount)}
+                    {tx.reimbursed_total > 0 && (
+                      <div
+                        className="text-xs text-gray-400 font-normal"
+                        title={`Reimbursed ${formatMoney(tx.reimbursed_total)} - net ${formatMoney(tx.net_amount)}`}
+                      >
+                        net {formatMoney(tx.net_amount)}
+                      </div>
+                    )}
                   </td>
                   <td className="p-3 text-gray-400">{tx.source || '—'}</td>
                   <td className="p-3 text-center">
@@ -630,6 +815,7 @@ export default function Transactions() {
           setCloneDraft(null);
         }}
         title={editTransaction ? 'Edit Transaction' : cloneDraft ? 'Clone Transaction' : 'Add Transaction'}
+        size="lg"
       >
         <form ref={formRef} onSubmit={handleSubmit} className="space-y-4">
           <Input
@@ -655,12 +841,24 @@ export default function Transactions() {
               ...(categoriesData?.categories || []).map((c) => ({ value: c, label: c })),
             ]}
             defaultValue={formDefaults?.category}
+            onChange={(e) => {
+              setSelectedCategory(e.target.value);
+              setSelectedSubcategory('');
+            }}
             required
           />
-          <Input
+          <Select
             name="subcategory"
             label="Subcategory (optional)"
-            defaultValue={formDefaults?.subcategory}
+            value={selectedSubcategory}
+            onChange={(e) => setSelectedSubcategory(e.target.value)}
+            options={[
+              { value: '', label: 'None' },
+              ...(selectedSubcategory && !(subcategoriesData?.categories ?? []).includes(selectedSubcategory)
+                ? [{ value: selectedSubcategory, label: selectedSubcategory }]
+                : []),
+              ...(subcategoriesData?.categories ?? []).map((s) => ({ value: s, label: s })),
+            ]}
           />
           <Input
             name="amount"
@@ -713,15 +911,99 @@ export default function Transactions() {
             </label>
           )}
 
+          {editTransaction && (
+            <label className="flex items-center gap-2 text-sm" title="Copies Type/Category/Subcategory/Source onto every other transaction with this exact description, instead of just this one">
+              <input
+                type="checkbox"
+                checked={applyToSimilar}
+                onChange={(e) => setApplyToSimilar(e.target.checked)}
+                className="rounded"
+              />
+              Apply to all transactions with this description
+            </label>
+          )}
+
+          {editTransaction && (
+            <div className="border-t border-gray-700 pt-3 space-y-2">
+              <div className="text-sm font-medium text-gray-300" title="Money received back from someone else for this charge - the original amount above stays intact (e.g. for credit card points), while this offsets what counts as spent elsewhere in the app">
+                Reimbursed by Others
+              </div>
+              {reimbursements && reimbursements.length > 0 && (
+                <div className="space-y-1">
+                  {reimbursements.map((r) => (
+                    <div key={r.id} className="flex items-center justify-between gap-2 text-sm bg-gray-900/40 rounded px-2 py-1">
+                      <span className="text-gray-300">
+                        {r.date} · {formatMoney(r.amount)}
+                        {r.notes && <span className="text-gray-500"> ({r.notes})</span>}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => deleteReimbursementMutation.mutate(r.id)}
+                        className="text-gray-400 hover:text-red-400"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="flex gap-2 items-end">
+                <Input
+                  type="date"
+                  value={reimbursementDraft.date}
+                  onChange={(e) => setReimbursementDraft((d) => ({ ...d, date: e.target.value }))}
+                  className="flex-1"
+                />
+                <Input
+                  type="number"
+                  step="0.01"
+                  placeholder="Amount"
+                  value={reimbursementDraft.amount}
+                  onChange={(e) => setReimbursementDraft((d) => ({ ...d, amount: e.target.value }))}
+                  className="w-28"
+                />
+                <Input
+                  placeholder="Notes (optional)"
+                  value={reimbursementDraft.notes}
+                  onChange={(e) => setReimbursementDraft((d) => ({ ...d, notes: e.target.value }))}
+                  className="flex-1"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={addReimbursementMutation.isPending || !reimbursementDraft.amount}
+                  onClick={() => {
+                    const amount = parseFloat(reimbursementDraft.amount);
+                    if (!amount || amount <= 0) return;
+                    addReimbursementMutation.mutate({
+                      date: reimbursementDraft.date,
+                      amount,
+                      notes: reimbursementDraft.notes || undefined,
+                    });
+                  }}
+                >
+                  Add
+                </Button>
+              </div>
+              {liveReimbursedTotal > 0 && (
+                <div className="text-xs text-gray-400">
+                  Reimbursed {formatMoney(liveReimbursedTotal)} of {formatMoney(editTransaction.amount)} · net {formatMoney(editTransaction.amount - liveReimbursedTotal)}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="flex gap-2 pt-4">
             <Button
               type="submit"
               variant="success"
               className="flex-1"
-              disabled={createMutation.isPending || updateMutation.isPending}
+              disabled={createMutation.isPending || updateMutation.isPending || applyToSimilarMutation.isPending}
             >
               {editTransaction
-                ? updateMutation.isPending ? 'Saving...' : 'Save Changes'
+                ? applyToSimilar
+                  ? applyToSimilarMutation.isPending ? 'Applying...' : 'Apply to Similar'
+                  : updateMutation.isPending ? 'Saving...' : 'Save Changes'
                 : createMutation.isPending ? 'Adding...' : 'Add Transaction'}
             </Button>
             <Button
@@ -791,17 +1073,21 @@ export default function Transactions() {
           <Select
             label="Category"
             value={bulkEditForm.category}
-            onChange={(e) => setBulkEditForm((f) => ({ ...f, category: e.target.value }))}
+            onChange={(e) => setBulkEditForm((f) => ({ ...f, category: e.target.value, subcategory: '' }))}
             options={[
               { value: '', label: "Don't change" },
               ...(bulkCategoriesData?.categories || []).map((c) => ({ value: c, label: c })),
             ]}
           />
-          <Input
+          <Select
             label="Subcategory"
-            placeholder="Don't change"
             value={bulkEditForm.subcategory}
             onChange={(e) => setBulkEditForm((f) => ({ ...f, subcategory: e.target.value }))}
+            disabled={!bulkEditForm.category}
+            options={[
+              { value: '', label: bulkEditForm.category ? "Don't change" : 'Pick a category first' },
+              ...(bulkSubcategoriesData?.categories || []).map((s) => ({ value: s, label: s })),
+            ]}
           />
           <div className="flex gap-2 pt-2">
             <Button

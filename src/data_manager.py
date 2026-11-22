@@ -51,6 +51,8 @@ from repositories.stock_price_cache import StockPriceCacheMixin
 import technical_indicators
 from repositories.crypto_price_cache import CryptoPriceCacheMixin
 from repositories.import_history import ImportHistoryMixin
+from repositories.cashback import CashbackMixin
+from repositories.reimbursements import ReimbursementsMixin
 
 # Valid date range options
 
@@ -105,7 +107,8 @@ class DataManager(
     SubscriptionsMixin, StockHoldingsMixin, CryptoHoldingsMixin, PortfoliosMixin,
     CategoriesMixin, TransactionsMixin, NetWorthMixin,
     StockPriceCacheMixin, CryptoPriceCacheMixin, ImportHistoryMixin,
-    AccountTransactionsMixin, NetWorthHistoryMixin,
+    AccountTransactionsMixin, NetWorthHistoryMixin, CashbackMixin,
+    ReimbursementsMixin,
 ):
     """Manages transaction data using SQLite database"""
 
@@ -180,6 +183,24 @@ class DataManager(
         # holding that predates the net-worth-history feature (no-ops per-row
         # once it already has at least one event/transaction)
         self.backfill_net_worth_events()
+
+        # One-time: archive any loan/stock/crypto holding already at a zero
+        # balance before the archived column existed (no-ops per-row once set)
+        self.backfill_archived_status()
+
+        # One-time: compute normalized_key for every transaction_types row
+        # that predates it (no-ops once every row already has one)
+        self.backfill_normalized_keys()
+
+        # One-time: split the old "Bills & Utilities" category into
+        # Housing/Utilities/Insurance, and reclassify a few known
+        # Entertainment/Events rows into Sports & Recreation (no-ops once
+        # no row still has the old category/subcategory combination)
+        self.migrate_bills_utilities_breakdown()
+
+        # One-time: rename the old Pet "Basic Needs & Toys" subcategory to
+        # "Food & Litter" (no-ops once no row has the old name)
+        self.migrate_pet_subcategories()
 
     def _apply_schema_migrations(self, conn):
         """Apply schema migrations to add missing columns to existing tables"""
