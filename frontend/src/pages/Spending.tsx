@@ -538,7 +538,7 @@ export default function Spending() {
                 value: `Avg: ${formatMoney(currentAverage)}`,
                 fill: '#ffd700',
                 fontSize: 12,
-                position: 'insideBottomRight',
+                position: 'right',
               }}
             />
             <Line

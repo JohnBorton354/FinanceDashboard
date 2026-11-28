@@ -97,3 +97,43 @@ class CashbackMixin:
 
         by_category.sort(key=lambda c: c['earned'], reverse=True)
         return {'total_earned': total_earned, 'by_category': by_category, 'unmatched_spent': unmatched_spent}
+
+    def calculate_cashback_earned_by_month(self, import_source_id: int) -> List[Dict]:
+        """Same rule-matching as calculate_cashback_earned (category rate,
+        else catch-all rate, else unmatched), bucketed by calendar month
+        instead of a single lifetime total. Uses amount (gross) - cashback
+        is earned on what was actually charged, independent of any later
+        reimbursement tracked separately via net_amount."""
+        self.logger.debug("Entered")
+        rules = self.get_cashback_rules(import_source_id)
+        rate_by_category = {r['category']: r['rate'] for r in rules if r['category']}
+        catchall_rate = next((r['rate'] for r in rules if r['category'] is None), None)
+
+        df = self.get_transactions_df("All Time")
+        if not df.empty:
+            df = df[(df['import_source_id'] == import_source_id) & (df['type'] == 'Expense')]
+        if df.empty:
+            return []
+
+        df = df.copy()
+        df['month'] = df['date'].dt.strftime('%Y-%m')
+        grouped = df.groupby(['month', 'category'])['amount'].sum()
+
+        months: Dict[str, Dict] = {}
+        for (month, category), spent in grouped.items():
+            spent = float(spent)
+            bucket = months.setdefault(month, {'month': month, 'total_earned': 0.0, 'by_category': [], 'unmatched_spent': 0.0})
+            rate = rate_by_category.get(category, catchall_rate)
+            if rate is None:
+                bucket['unmatched_spent'] += spent
+                continue
+            earned = spent * rate / 100
+            bucket['total_earned'] += earned
+            bucket['by_category'].append({'category': category, 'spent': spent, 'rate': rate, 'earned': earned})
+
+        results = []
+        for month in sorted(months):
+            bucket = months[month]
+            bucket['by_category'].sort(key=lambda c: c['earned'], reverse=True)
+            results.append(bucket)
+        return results

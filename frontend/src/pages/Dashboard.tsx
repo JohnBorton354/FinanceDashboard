@@ -309,6 +309,16 @@ export default function Dashboard() {
     ? Object.values(transactionChartData).sort((a, b) => a.date.localeCompare(b.date))
     : [];
 
+  // Averaged over however many distinct months actually have a transaction
+  // in the currently selected date range - same scope as the Total
+  // Income/Expenses stats below (both come from the same filtered list).
+  const avgMonthlyIncome = monthlyData.length > 0
+    ? monthlyData.reduce((sum, m) => sum + m.income, 0) / monthlyData.length
+    : 0;
+  const avgMonthlyExpense = monthlyData.length > 0
+    ? monthlyData.reduce((sum, m) => sum + m.expense, 0) / monthlyData.length
+    : 0;
+
   // Current portfolio value/gain-loss - shared by the top stats row and the
   // allocation breakdown below the history chart.
   const portfolioSummary = useMemo(() => {
@@ -408,14 +418,6 @@ export default function Dashboard() {
         { title: 'Total Assets', value: summary?.total_assets },
         { title: 'Total Investments', value: summary?.total_investments },
         { title: 'Total Debt', value: summary?.total_debt, negative: true },
-      ];
-    }
-    if (chartType === 'transactions') {
-      const netSavings = summary?.net_savings ?? 0;
-      return [
-        { title: 'Total Income', value: summary?.total_income, positive: true },
-        { title: 'Total Expenses', value: summary?.total_expenses, negative: true },
-        { title: 'Net Savings', value: summary?.net_savings, positive: netSavings > 0, negative: netSavings < 0 },
       ];
     }
     return [
@@ -737,12 +739,51 @@ export default function Dashboard() {
         </Button>
       </div>
 
-      {/* Stats - change based on the selected chart */}
-      <div className={`grid gap-4 ${statCards.length === 4 ? 'grid-cols-4' : 'grid-cols-3'}`}>
-        {statCards.map((card) => (
-          <KPICard key={card.title} {...card} />
-        ))}
-      </div>
+      {/* Stats - change based on the selected chart. Transactions has its
+          own 2-card layout (each card holds multiple values) instead of the
+          generic single-value KPICard grid the other tabs use. */}
+      {chartType === 'transactions' ? (
+        <div className="grid gap-4 grid-cols-2">
+          <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+            <div className="text-gray-400 text-sm mb-2">Average Monthly</div>
+            <div className="flex justify-between items-baseline">
+              <span className="text-sm text-gray-400">Income</span>
+              <span className="text-xl font-bold text-green-400">{formatMoney(avgMonthlyIncome)}</span>
+            </div>
+            <div className="flex justify-between items-baseline mt-1">
+              <span className="text-sm text-gray-400">Expenses</span>
+              <span className="text-xl font-bold text-red-400">{formatMoney(avgMonthlyExpense)}</span>
+            </div>
+          </div>
+          <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+            <div className="text-gray-400 text-sm mb-2">Total</div>
+            <div className="flex justify-between items-baseline">
+              <span className="text-sm text-gray-400">Income</span>
+              <span className="text-xl font-bold text-green-400">{formatMoney(summary?.total_income ?? 0)}</span>
+            </div>
+            <div className="flex justify-between items-baseline mt-1">
+              <span className="text-sm text-gray-400">Expenses</span>
+              <span className="text-xl font-bold text-red-400">{formatMoney(summary?.total_expenses ?? 0)}</span>
+            </div>
+            <div className="flex justify-between items-baseline mt-1">
+              <span className="text-sm text-gray-400">Net Savings</span>
+              <span
+                className={`text-xl font-bold ${
+                  (summary?.net_savings ?? 0) > 0 ? 'text-green-400' : (summary?.net_savings ?? 0) < 0 ? 'text-red-400' : 'text-white'
+                }`}
+              >
+                {formatMoney(summary?.net_savings ?? 0)}
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className={`grid gap-4 ${statCards.length === 4 ? 'grid-cols-4' : 'grid-cols-3'}`}>
+          {statCards.map((card) => (
+            <KPICard key={card.title} {...card} />
+          ))}
+        </div>
+      )}
 
       {/* Main Chart */}
       <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">

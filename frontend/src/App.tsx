@@ -12,6 +12,7 @@ import {
   Package,
   Wallet,
   Database,
+  CreditCard,
 } from 'lucide-react';
 import { LoadingScreen } from './components/LoadingScreen';
 import Dashboard from './pages/Dashboard';
@@ -29,6 +30,7 @@ import Taxes from './pages/Taxes';
 import Assets from './pages/Assets';
 import Profile from './pages/Profile';
 import Categories from './pages/Categories';
+import CreditCards from './pages/CreditCards';
 
 interface NavSection {
   id: string;
@@ -83,6 +85,14 @@ const navSections: NavSection[] = [
     icon: Receipt,
     tabs: [
       { path: '/loans', label: 'Loans' },
+    ],
+  },
+  {
+    id: 'credit-cards',
+    label: 'Credit Cards',
+    icon: CreditCard,
+    tabs: [
+      { path: '/credit-cards', label: 'Overview' },
     ],
   },
   {
@@ -173,6 +183,7 @@ function MainContent() {
           <Route path="/loans" element={<Loans />} />
           <Route path="/subscriptions" element={<Subscriptions />} />
           <Route path="/budgets" element={<Budgets />} />
+          <Route path="/credit-cards" element={<CreditCards />} />
           <Route path="/forecast" element={<Forecast />} />
           <Route path="/taxes" element={<Taxes />} />
           <Route path="/import" element={<Import />} />

@@ -1,15 +1,10 @@
 import { useState, useRef, useMemo } from 'react';
 import { useMutation, useQuery, useQueries, useQueryClient } from '@tanstack/react-query';
-import { Upload, FileText, Check, AlertTriangle, Plus, ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
+import { Upload, FileText, Check, AlertTriangle, Plus, ChevronDown, ChevronRight } from 'lucide-react';
 import { api } from '../api/client';
 import { Button } from '../components/Button';
 import { Select } from '../components/Select';
 import { Input } from '../components/Input';
-import type { ImportSource, ImportHistoryEntry, ImportGap, ImportSourceStats, CashbackRule, CashbackEarnedResult } from '../types';
-
-function formatMoney(amount: number): string {
-  return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
 
 interface PreviewTransaction {
   date: string;
@@ -99,187 +94,9 @@ const SOURCE_TYPES = [
   { value: 'other', label: 'Other' },
 ];
 
-const SOURCE_TYPE_LABELS: Record<string, string> = {
-  credit_card: 'Credit Card',
-  income_statement: 'Income Statement',
-  other: 'Other',
-};
-
-type ViewMode = 'import' | 'coverage';
-
-function SourceCoverageRow({
-  source, stats, history, gaps, expanded, onToggle,
-  cashbackRules, cashbackEarned, expenseCategories, onAddRule, onDeleteRule, addRulePending,
-}: {
-  source: ImportSource;
-  stats?: ImportSourceStats;
-  history: ImportHistoryEntry[];
-  gaps: ImportGap[];
-  expanded: boolean;
-  onToggle: () => void;
-  cashbackRules: CashbackRule[];
-  cashbackEarned?: CashbackEarnedResult;
-  expenseCategories: string[];
-  onAddRule: (category: string | null, rate: number) => void;
-  onDeleteRule: (ruleId: number) => void;
-  addRulePending: boolean;
-}) {
-  const [ruleCategory, setRuleCategory] = useState('');
-  const [ruleRate, setRuleRate] = useState('');
-
-  return (
-    <>
-      <tr className="border-t border-gray-700 hover:bg-gray-700/30 cursor-pointer" onClick={onToggle}>
-        <td className="p-3 font-medium">
-          <span className="inline-flex items-center gap-1">
-            {expanded ? <ChevronDown size={14} className="text-gray-400" /> : <ChevronRight size={14} className="text-gray-400" />}
-            {source.name}
-          </span>
-        </td>
-        <td className="p-3 text-gray-400">{SOURCE_TYPE_LABELS[source.source_type] ?? source.source_type}</td>
-        <td className="p-3 text-right">{stats?.count ?? '…'}</td>
-        <td className="p-3 text-right text-sm">
-          {stats?.min_date && stats?.max_date ? `${stats.min_date} → ${stats.max_date}` : 'No transactions'}
-        </td>
-        <td className="p-3 text-center">
-          {gaps.length === 0 ? (
-            <span className="inline-flex items-center gap-1 text-green-400">
-              <Check size={16} /> Continuous
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 text-yellow-400">
-              <AlertTriangle size={16} /> {gaps.length} gap{gaps.length > 1 ? 's' : ''}
-            </span>
-          )}
-        </td>
-      </tr>
-      {expanded && (
-        <tr className="bg-gray-900/40">
-          <td colSpan={5} className="p-4">
-            <div className="grid grid-cols-2 gap-6">
-              <div>
-                <div className="text-xs font-semibold text-gray-400 mb-2">Imported Files</div>
-                {history.length === 0 ? (
-                  <div className="text-sm text-gray-500">No files imported under this source yet.</div>
-                ) : (
-                  <div className="space-y-1 max-h-48 overflow-auto">
-                    {history.map((h) => (
-                      <div key={h.id} className="flex justify-between gap-4 text-sm">
-                        <span className="text-gray-300">{h.filename}</span>
-                        <span className="text-gray-400 flex-shrink-0">
-                          {h.date_range_start} → {h.date_range_end} ({h.row_count} rows)
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <div>
-                <div className="text-xs font-semibold text-gray-400 mb-2">Coverage Gaps</div>
-                {gaps.length === 0 ? (
-                  <div className="text-sm text-gray-500">No gaps detected between imports.</div>
-                ) : (
-                  <div className="space-y-1 max-h-48 overflow-auto">
-                    {gaps.map((g, i) => (
-                      <div key={i} className="text-sm text-yellow-400 flex items-center gap-1">
-                        <AlertTriangle size={14} className="flex-shrink-0" />
-                        {g.gap_start} to {g.gap_end}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {source.source_type === 'credit_card' && (
-              <div className="border-t border-gray-700 mt-4 pt-4">
-                <div className="flex justify-between items-center mb-2">
-                  <div className="text-xs font-semibold text-gray-400">Cash-Back Rules</div>
-                  {cashbackEarned && (
-                    <div className="text-sm">
-                      Earned so far: <span className="text-green-400 font-semibold">{formatMoney(cashbackEarned.total_earned)}</span>
-                    </div>
-                  )}
-                </div>
-
-                {cashbackRules.length > 0 ? (
-                  <div className="space-y-1 mb-3">
-                    {cashbackRules.map((r) => {
-                      const matched = cashbackEarned?.by_category.find((c) => c.category === r.category);
-                      return (
-                        <div key={r.id} className="flex items-center justify-between text-sm bg-gray-800/60 rounded px-2 py-1">
-                          <span className="text-gray-300">
-                            {r.category ?? <em className="text-gray-400">Everything else</em>} - {r.rate}%
-                            {matched && (
-                              <span className="text-gray-500 ml-2">
-                                ({formatMoney(matched.spent)} spent → {formatMoney(matched.earned)} earned)
-                              </span>
-                            )}
-                          </span>
-                          <button
-                            className="p-1 hover:bg-red-600 rounded"
-                            onClick={() => onDeleteRule(r.id)}
-                            title="Delete rule"
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="text-sm text-gray-500 mb-3">No cash-back rules set for this card yet.</div>
-                )}
-
-                {cashbackEarned && cashbackEarned.unmatched_spent > 0 && (
-                  <div className="text-xs text-gray-500 mb-3">
-                    {formatMoney(cashbackEarned.unmatched_spent)} spent in categories with no rule - not counted above.
-                  </div>
-                )}
-
-                <div className="flex items-end gap-2">
-                  <Select
-                    value={ruleCategory}
-                    onChange={(e) => setRuleCategory(e.target.value)}
-                    options={[
-                      { value: '', label: 'Everything else (catch-all)' },
-                      ...expenseCategories.map((c) => ({ value: c, label: c })),
-                    ]}
-                    className="flex-1"
-                  />
-                  <Input
-                    type="number"
-                    step="0.1"
-                    placeholder="Rate %"
-                    value={ruleRate}
-                    onChange={(e) => setRuleRate(e.target.value)}
-                    className="w-24"
-                  />
-                  <Button
-                    size="sm"
-                    disabled={!ruleRate || addRulePending}
-                    onClick={() => {
-                      onAddRule(ruleCategory || null, parseFloat(ruleRate) || 0);
-                      setRuleCategory('');
-                      setRuleRate('');
-                    }}
-                  >
-                    Add
-                  </Button>
-                </div>
-              </div>
-            )}
-          </td>
-        </tr>
-      )}
-    </>
-  );
-}
-
 export default function Import() {
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [viewMode, setViewMode] = useState<ViewMode>('import');
   const [preview, setPreview] = useState<PreviewTransaction[]>([]);
   const [previewSearch, setPreviewSearch] = useState('');
   const [previewTypeFilter, setPreviewTypeFilter] = useState('');
@@ -301,7 +118,6 @@ export default function Import() {
   const [showNewSource, setShowNewSource] = useState(false);
   const [newSourceName, setNewSourceName] = useState('');
   const [newSourceType, setNewSourceType] = useState('credit_card');
-  const [expandedSources, setExpandedSources] = useState<Set<number>>(new Set());
 
   const { data: sources = [] } = useQuery({ queryKey: ['import-sources'], queryFn: api.importSources.list });
   const { data: history = [] } = useQuery({
@@ -366,60 +182,6 @@ export default function Import() {
     if (!tx.category) return false;
     const options = subcategoriesByPair[`${tx.type}|${tx.category}`] ?? [];
     return !(tx.subcategory && options.some((s) => s.toLowerCase() === tx.subcategory!.toLowerCase()));
-  };
-
-  // Coverage tab: stats/history/gaps for every source at once
-  const coverageStats = useQueries({
-    queries: sources.map((s) => ({ queryKey: ['import-stats', s.id], queryFn: () => api.importSources.stats(s.id) })),
-  });
-  const coverageHistory = useQueries({
-    queries: sources.map((s) => ({ queryKey: ['import-history', s.id], queryFn: () => api.importSources.history(s.id) })),
-  });
-  const coverageGaps = useQueries({
-    queries: sources.map((s) => ({ queryKey: ['import-gaps', s.id], queryFn: () => api.importSources.gaps(s.id) })),
-  });
-  // Cash-back rules/earned - only meaningful for credit_card sources, but
-  // fetched for all so indices line up 1:1 with `sources` like the other
-  // coverage queries above.
-  const coverageCashbackRules = useQueries({
-    queries: sources.map((s) => ({
-      queryKey: ['cashback-rules', s.id],
-      queryFn: () => api.importSources.cashbackRules(s.id),
-      enabled: s.source_type === 'credit_card',
-    })),
-  });
-  const coverageCashbackEarned = useQueries({
-    queries: sources.map((s) => ({
-      queryKey: ['cashback-earned', s.id],
-      queryFn: () => api.importSources.cashbackEarned(s.id),
-      enabled: s.source_type === 'credit_card',
-    })),
-  });
-
-  const saveCashbackRuleMutation = useMutation({
-    mutationFn: ({ sourceId, category, rate }: { sourceId: number; category: string | null; rate: number }) =>
-      api.importSources.saveCashbackRule(sourceId, category, rate),
-    onSuccess: (_, { sourceId }) => {
-      queryClient.invalidateQueries({ queryKey: ['cashback-rules', sourceId] });
-      queryClient.invalidateQueries({ queryKey: ['cashback-earned', sourceId] });
-    },
-  });
-
-  const deleteCashbackRuleMutation = useMutation({
-    mutationFn: ({ ruleId }: { ruleId: number; sourceId: number }) => api.importSources.deleteCashbackRule(ruleId),
-    onSuccess: (_, { sourceId }) => {
-      queryClient.invalidateQueries({ queryKey: ['cashback-rules', sourceId] });
-      queryClient.invalidateQueries({ queryKey: ['cashback-earned', sourceId] });
-    },
-  });
-
-  const toggleSourceExpanded = (id: number) => {
-    setExpandedSources((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
   };
 
   const createSourceMutation = useMutation({
@@ -758,69 +520,7 @@ export default function Import() {
     <div className="p-6">
       <h1 className="text-2xl font-bold mb-6">Import Transactions</h1>
 
-      <div className="flex gap-2 border-b border-gray-700 pb-2 mb-6">
-        <button
-          className={`px-4 py-2 rounded-t font-medium ${viewMode === 'import' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}
-          onClick={() => setViewMode('import')}
-        >
-          Import
-        </button>
-        <button
-          className={`px-4 py-2 rounded-t font-medium ${viewMode === 'coverage' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}
-          onClick={() => setViewMode('coverage')}
-        >
-          Coverage
-        </button>
-      </div>
-
-      {viewMode === 'coverage' && (
-        <div className="bg-gray-800 rounded-lg border border-gray-700">
-          <div className="p-4 border-b border-gray-700">
-            <h2 className="font-semibold">Coverage by Source</h2>
-            <p className="text-xs text-gray-400 mt-1">Click a source to see its imported files and any gaps in coverage.</p>
-          </div>
-          {sources.length === 0 ? (
-            <div className="p-8 text-center text-gray-400">
-              No import sources yet. Go to "Import" and create one when uploading a file.
-            </div>
-          ) : (
-            <table className="w-full">
-              <thead className="bg-gray-700">
-                <tr>
-                  <th className="text-left p-3">Source</th>
-                  <th className="text-left p-3">Type</th>
-                  <th className="text-right p-3">Transactions</th>
-                  <th className="text-right p-3">Coverage</th>
-                  <th className="text-center p-3">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sources.map((source, i) => (
-                  <SourceCoverageRow
-                    key={source.id}
-                    source={source}
-                    stats={coverageStats[i]?.data}
-                    history={coverageHistory[i]?.data ?? []}
-                    gaps={coverageGaps[i]?.data?.gaps ?? []}
-                    expanded={expandedSources.has(source.id)}
-                    onToggle={() => toggleSourceExpanded(source.id)}
-                    cashbackRules={coverageCashbackRules[i]?.data ?? []}
-                    cashbackEarned={coverageCashbackEarned[i]?.data}
-                    expenseCategories={categoriesByType['Expense'] ?? []}
-                    onAddRule={(category, rate) => saveCashbackRuleMutation.mutate({ sourceId: source.id, category, rate })}
-                    onDeleteRule={(ruleId) => deleteCashbackRuleMutation.mutate({ ruleId, sourceId: source.id })}
-                    addRulePending={saveCashbackRuleMutation.isPending}
-                  />
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      )}
-
-      {viewMode === 'import' && (
-        <>
-          {/* Source selection */}
+      {/* Source selection */}
           <div className="bg-gray-800 rounded-lg p-4 border border-gray-700 mb-6">
             <h2 className="font-semibold mb-3">Import Source</h2>
             <div className="flex items-end gap-2">
@@ -1309,8 +1009,6 @@ export default function Import() {
               </div>
             </div>
           )}
-        </>
-      )}
     </div>
   );
 }

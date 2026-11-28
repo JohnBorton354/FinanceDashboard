@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2, Pencil, TrendingUp, Zap, RefreshCw } from 'lucide-react';
-import { AreaChart, Area, LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
+import { AreaChart, Area, LineChart, Line, XAxis, YAxis, Tooltip, Legend, ReferenceLine, ResponsiveContainer } from 'recharts';
 import { api } from '../api/client';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
@@ -189,6 +189,173 @@ function AmortizationChart({ balance, rate, monthlyPayment }: { balance: number;
   );
 }
 
+// Same payoff math as AmortizationChart, but plots equity (home value minus
+// remaining balance) instead of the declining balance itself - "how much
+// you actually own" growing from today's equity up to the full home value
+// at payoff. home_value is a fixed figure (no appreciation modeled).
+function EquityChart({
+  balance, rate, monthlyPayment, homeValue, appreciationRate, costFields,
+}: {
+  balance: number; rate: number; monthlyPayment: number; homeValue: number; appreciationRate: number; costFields: MortgageCostFields;
+}) {
+  if (!monthlyPayment || monthlyPayment <= 0 || !rate) {
+    return (
+      <div className="flex items-center justify-center h-full text-gray-500 text-xs text-center">
+        Add payment & rate<br />to see equity chart
+      </div>
+    );
+  }
+
+  const monthlyRate = rate / 100 / 12;
+  const minPayment = balance * monthlyRate;
+  if (monthlyPayment <= minPayment) {
+    return (
+      <div className="flex items-center justify-center h-full text-red-400 text-xs text-center px-2">
+        Payment too low<br />to pay off loan
+      </div>
+    );
+  }
+
+  const balanceData = calculateAmortization(balance, rate, monthlyPayment);
+  // Property tax/insurance/HOA/upkeep don't vary month to month (home value
+  // growth doesn't change what's owed on any of them) - isolate that
+  // constant monthly total once by calling totalMonthlyCost with payment=0.
+  const monthlyExtras = totalMonthlyCost(0, homeValue, costFields);
+  // Home value compounds monthly from appreciationRate (annual %, can be
+  // negative for depreciation) the same way calculateAmortization compounds
+  // interest - equity each month is then this month's (possibly grown/
+  // shrunk) home value minus the remaining balance, and the month-over-
+  // month equity change splits cleanly into "from paydown" (principal) and
+  // "from appreciation" (the home value's own change that month).
+  //
+  // "Effective cost accounting for change in net worth" = payment + extras
+  // - principalGain - appreciationGain: the principal portion of the
+  // payment isn't a real cost (it converts cash into home equity), and
+  // appreciation is a real change in net worth too (a gain reduces the
+  // effective cost further, a loss/depreciation increases it) - so
+  // interest + extras - appreciationGain, since payment - principalGain
+  // already equals interest.
+  const monthlyAppreciation = appreciationRate / 100 / 12;
+  let previousHomeValue = homeValue;
+  let cumulativeInterest = 0;
+  const data = balanceData.map((p, idx) => {
+    const currentHomeValue = idx === 0 ? homeValue : previousHomeValue * (1 + monthlyAppreciation);
+    const appreciationGain = Math.round((currentHomeValue - previousHomeValue) * 100) / 100;
+    previousHomeValue = currentHomeValue;
+    cumulativeInterest = Math.round((cumulativeInterest + p.interest) * 100) / 100;
+    return {
+      month: p.month,
+      equity: Math.round((currentHomeValue - p.balance) * 100) / 100,
+      effectiveCost: Math.round((p.interest + monthlyExtras - appreciationGain) * 100) / 100,
+      principalGain: p.principal,
+      appreciationGain,
+      interestPaid: cumulativeInterest,
+    };
+  });
+  const payoffMonths = data.length - 1;
+  const startingEquity = data[0]?.equity ?? 0;
+
+  // A: the classic amortization "crossover" - the first month where more of
+  // the payment goes to principal than interest.
+  const crossoverPoint = balanceData.find((p) => p.principal > p.interest);
+  const crossoverMonth = crossoverPoint ? crossoverPoint.month : null;
+  // B: the first month where effectiveCost goes negative - i.e. principal
+  // paydown + appreciation gained that month together outweigh the payment
+  // + extras paid out, so owning the home is a net gain to net worth that
+  // month, not a cost. Only reachable at all with enough appreciation (or a
+  // late enough, low-interest point in the loan) - most loans never cross
+  // this, which is fine, the marker just doesn't render then.
+  const netPositivePoint = data.find((d) => d.effectiveCost < 0);
+  const netPositiveMonth = netPositivePoint ? netPositivePoint.month : null;
+
+  return (
+    <div className="h-full flex flex-col">
+      <div className="text-xs text-gray-400 mb-1 text-center">
+        Full ownership in: <span className="text-white font-medium">{formatPayoffTime(payoffMonths)}</span>
+        {' · '}
+        Today: <span className="text-green-400 font-medium">${startingEquity.toLocaleString('en-US', { maximumFractionDigits: 0 })}</span>
+      </div>
+      {(crossoverMonth !== null || netPositiveMonth !== null) && (
+        <div className="text-xs text-gray-400 mb-1 text-center">
+          {crossoverMonth !== null && (
+            <>Principal &gt; interest: <span className="text-blue-400 font-medium">{formatPayoffTime(crossoverMonth)}</span></>
+          )}
+          {crossoverMonth !== null && netPositiveMonth !== null && ' · '}
+          {netPositiveMonth !== null && (
+            <>Net positive: <span className="text-purple-400 font-medium">{formatPayoffTime(netPositiveMonth)}</span></>
+          )}
+        </div>
+      )}
+      <div className="flex-1 min-h-0">
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={data} margin={{ top: 5, right: 5, left: 5, bottom: 5 }}>
+            <defs>
+              <linearGradient id="equityGradient" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#6bcf7f" stopOpacity={0.3} />
+                <stop offset="95%" stopColor="#6bcf7f" stopOpacity={0} />
+              </linearGradient>
+            </defs>
+            <XAxis dataKey="month" hide />
+            <YAxis hide domain={[0, 'dataMax']} />
+            <Tooltip
+              content={({ active, payload, label }) => {
+                if (!active || !payload || payload.length === 0) return null;
+                const point = payload[0].payload as {
+                  equity: number; effectiveCost: number; principalGain: number; appreciationGain: number; interestPaid: number;
+                };
+                return (
+                  <div
+                    style={{ backgroundColor: '#1f2937', border: '1px solid #374151', borderRadius: '0.5rem', padding: '8px 10px' }}
+                  >
+                    <div style={{ color: '#9ca3af', fontSize: '0.75rem', marginBottom: '2px' }}>Month {label}</div>
+                    <div style={{ color: '#6bcf7f' }}>Equity: {formatMoney(point.equity)}</div>
+                    <div style={{ color: '#f59e0b' }}>Interest paid to date: {formatMoney(point.interestPaid)}</div>
+                    <div style={{ color: '#ffd700' }} title="Payment + taxes/insurance/HOA/upkeep - principal paid off - equity gained from appreciation that month">
+                      Effective monthly cost: {formatMoney(point.effectiveCost)}
+                    </div>
+                    <div style={{ color: '#9ca3af', fontSize: '0.75rem', marginTop: '4px' }}>
+                      This month: +{formatMoney(point.principalGain)} paydown
+                      {point.appreciationGain !== 0 && (
+                        <>, {point.appreciationGain >= 0 ? '+' : '-'}{formatMoney(Math.abs(point.appreciationGain))} appreciation</>
+                      )}
+                    </div>
+                  </div>
+                );
+              }}
+            />
+            <Legend
+              verticalAlign="top"
+              height={20}
+              wrapperStyle={{ fontSize: '0.7rem' }}
+              formatter={(value) => (value === 'equity' ? 'Equity' : 'Interest Paid')}
+            />
+            <Area
+              type="monotone"
+              dataKey="equity"
+              stroke="#6bcf7f"
+              fill="url(#equityGradient)"
+              strokeWidth={2}
+            />
+            <Line
+              type="monotone"
+              dataKey="interestPaid"
+              stroke="#f59e0b"
+              strokeWidth={2}
+              dot={false}
+            />
+            {crossoverMonth !== null && (
+              <ReferenceLine x={crossoverMonth} stroke="#60a5fa" strokeDasharray="4 4" />
+            )}
+            {netPositiveMonth !== null && (
+              <ReferenceLine x={netPositiveMonth} stroke="#c084fc" strokeDasharray="4 4" />
+            )}
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+    </div>
+  );
+}
+
 const LOAN_TYPES = [
   { value: 'Mortgage', label: 'Mortgage' },
   { value: 'Auto Loan', label: 'Auto Loan' },
@@ -203,6 +370,34 @@ function formatMoney(amount: number): string {
   return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+interface MortgageCostFields {
+  property_tax_rate?: number;
+  home_insurance_annual?: number;
+  home_insurance_rate?: number;
+  hoa_monthly?: number;
+  upkeep_monthly?: number;
+  upkeep_rate?: number;
+}
+
+// Mortgage payment plus the recurring cost-of-ownership fields, none of
+// which are stored as a pre-computed dollar amount where a rate exists -
+// property tax is always a rate (% of home value/year); insurance and
+// upkeep can each be EITHER a flat dollar figure OR a rate (whichever the
+// form's mode toggle was set to) - a nonzero rate always wins over the
+// dollar figure, so everything here stays correct whenever home value
+// changes instead of going stale. HOA is dollar-only (fees aren't tied to
+// home value).
+function totalMonthlyCost(payment: number, homeValue: number, fields: MortgageCostFields): number {
+  const propertyTaxAnnual = homeValue * ((fields.property_tax_rate || 0) / 100);
+  const insuranceAnnual = (fields.home_insurance_rate || 0) > 0
+    ? homeValue * ((fields.home_insurance_rate || 0) / 100)
+    : (fields.home_insurance_annual || 0);
+  const upkeepMonthlyEffective = (fields.upkeep_rate || 0) > 0
+    ? (homeValue * ((fields.upkeep_rate || 0) / 100)) / 12
+    : (fields.upkeep_monthly || 0);
+  return payment + propertyTaxAnnual / 12 + insuranceAnnual / 12 + (fields.hoa_monthly || 0) + upkeepMonthlyEffective;
+}
+
 function calculateRequiredPayment(balance: number, annualRate: number, months: number): number {
   if (balance <= 0 || months <= 0) return 0;
   if (annualRate <= 0) return balance / months;
@@ -210,14 +405,6 @@ function calculateRequiredPayment(balance: number, annualRate: number, months: n
   const monthlyRate = annualRate / 100 / 12;
   const payment = balance * (monthlyRate * Math.pow(1 + monthlyRate, months)) / (Math.pow(1 + monthlyRate, months) - 1);
   return Math.ceil(payment * 100) / 100;
-}
-
-function getMonthsUntilDate(targetDate: string): number {
-  if (!targetDate) return 0;
-  const target = parseLocalDate(targetDate);
-  const now = new Date();
-  const months = (target.getFullYear() - now.getFullYear()) * 12 + (target.getMonth() - now.getMonth());
-  return Math.max(0, months);
 }
 
 interface LoanFormProps {
@@ -231,9 +418,31 @@ function LoanForm({ loan, onSubmit, onCancel, isPending }: LoanFormProps) {
   const [balance, setBalance] = useState(loan?.remaining_balance || 0);
   const [rate, setRate] = useState(loan?.interest_rate || 0);
   const [payment, setPayment] = useState(loan?.monthly_payment || 0);
-  const [targetDate, setTargetDate] = useState('');
+  const [targetYears, setTargetYears] = useState(0);
+  const [targetMonthsInput, setTargetMonthsInput] = useState(0);
+  const [loanType, setLoanType] = useState(loan?.type || 'Mortgage');
 
-  const targetMonths = getMonthsUntilDate(targetDate);
+  // Mortgage-only cost-of-ownership fields - tracked live (like balance/
+  // rate/payment above) so the Total Monthly Cost readout and equity
+  // preview update as the user types, matching this form's existing UX.
+  const [homeValue, setHomeValue] = useState(loan?.home_value || 0);
+  // Can be negative (depreciation) - the || 0 fallback is still safe since
+  // only 0/NaN are falsy, never a legitimate negative rate.
+  const [appreciationRate, setAppreciationRate] = useState(loan?.home_appreciation_rate || 0);
+  const [propertyTaxRate, setPropertyTaxRate] = useState(loan?.property_tax_rate || 0);
+  const [homeInsurance, setHomeInsurance] = useState(loan?.home_insurance_annual || 0);
+  const [homeInsuranceRate, setHomeInsuranceRate] = useState(loan?.home_insurance_rate || 0);
+  const [hoa, setHoa] = useState(loan?.hoa_monthly || 0);
+  const [upkeep, setUpkeep] = useState(loan?.upkeep_monthly || 0);
+  const [upkeepRate, setUpkeepRate] = useState(loan?.upkeep_rate || 0);
+  // Insurance/upkeep can each be entered as a flat dollar figure or as a
+  // percent of home value/year - default each toggle to whichever mode the
+  // loan was already saved in (a nonzero rate means "percent" was last used).
+  const [insuranceMode, setInsuranceMode] = useState<'dollar' | 'percent'>((loan?.home_insurance_rate || 0) > 0 ? 'percent' : 'dollar');
+  const [upkeepMode, setUpkeepMode] = useState<'dollar' | 'percent'>((loan?.upkeep_rate || 0) > 0 ? 'percent' : 'dollar');
+  const isMortgage = loanType === 'Mortgage';
+
+  const targetMonths = targetYears * 12 + targetMonthsInput;
   const recommendedPayment = calculateRequiredPayment(balance, rate, targetMonths);
 
   // Minimum payment to pay off in 50 years (600 months)
@@ -267,6 +476,7 @@ function LoanForm({ loan, onSubmit, onCancel, isPending }: LoanFormProps) {
             label="Loan Type"
             options={LOAN_TYPES}
             defaultValue={loan?.type}
+            onChange={(e) => setLoanType(e.target.value)}
             required
           />
           <Input
@@ -316,32 +526,213 @@ function LoanForm({ loan, onSubmit, onCancel, isPending }: LoanFormProps) {
               </div>
             )}
           </div>
-          <Input
-            name="origination_date"
-            type="date"
-            label="Origination Date"
-            defaultValue={loan?.origination_date}
-          />
-          <Input name="notes" label="Notes" defaultValue={loan?.notes} />
+          {isMortgage && (
+            <>
+              <Input
+                name="home_value"
+                type="number"
+                step="0.01"
+                label="Home Value"
+                defaultValue={loan?.home_value}
+                onChange={(e) => setHomeValue(parseFloat(e.target.value) || 0)}
+              />
+              <Input
+                name="home_appreciation_rate"
+                type="number"
+                step="0.01"
+                label="Home Value Appreciation (% per year, can be negative)"
+                defaultValue={loan?.home_appreciation_rate}
+                onChange={(e) => setAppreciationRate(parseFloat(e.target.value) || 0)}
+              />
+              <div>
+                <Input
+                  name="property_tax_rate"
+                  type="number"
+                  step="0.0001"
+                  label="Property Tax Rate (% of home value, annual)"
+                  defaultValue={loan?.property_tax_rate}
+                  onChange={(e) => setPropertyTaxRate(parseFloat(e.target.value) || 0)}
+                />
+                {homeValue > 0 && propertyTaxRate > 0 && (
+                  <div className="mt-1 text-xs text-gray-400">
+                    ≈ {formatMoney(homeValue * (propertyTaxRate / 100))}/yr ({formatMoney(homeValue * (propertyTaxRate / 100) / 12)}/mo)
+                  </div>
+                )}
+              </div>
+            </>
+          )}
         </div>
 
         {/* Right side - Amortization preview */}
-        <div className="w-56 flex-shrink-0">
-          <div className="text-sm font-medium text-gray-300 mb-2">Payoff Preview</div>
+        <div className="flex-1">
+          <div className="text-sm font-medium text-gray-300 mb-2">
+            {isMortgage && homeValue > 0 ? 'Equity Preview' : 'Payoff Preview'}
+          </div>
           <div className="h-40 bg-gray-700/50 rounded-lg p-2">
-            <AmortizationChart balance={balance} rate={rate} monthlyPayment={payment} />
+            {isMortgage && homeValue > 0 ? (
+              <EquityChart
+                balance={balance}
+                rate={rate}
+                monthlyPayment={payment}
+                homeValue={homeValue}
+                appreciationRate={appreciationRate}
+                costFields={{
+                  property_tax_rate: propertyTaxRate,
+                  home_insurance_annual: homeInsurance,
+                  home_insurance_rate: homeInsuranceRate,
+                  hoa_monthly: hoa,
+                  upkeep_monthly: upkeep,
+                  upkeep_rate: upkeepRate,
+                }}
+              />
+            ) : (
+              <AmortizationChart balance={balance} rate={rate} monthlyPayment={payment} />
+            )}
           </div>
 
-          {/* Target payoff date calculator */}
-          <div className="mt-4 space-y-2">
-            <label className="block text-sm text-gray-400">Target Payoff Date</label>
-            <input
+          {isMortgage && (
+            <div className="mt-4 space-y-4">
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-sm text-gray-300">Home Insurance</label>
+                  <select
+                    value={insuranceMode}
+                    onChange={(e) => setInsuranceMode(e.target.value as 'dollar' | 'percent')}
+                    className="text-xs bg-gray-700 border border-gray-600 rounded px-1.5 py-0.5"
+                  >
+                    <option value="dollar">$ annual</option>
+                    <option value="percent">% of home value</option>
+                  </select>
+                </div>
+                {insuranceMode === 'dollar' ? (
+                  <Input
+                    name="home_insurance_annual"
+                    type="number"
+                    step="0.01"
+                    defaultValue={loan?.home_insurance_annual}
+                    onChange={(e) => setHomeInsurance(parseFloat(e.target.value) || 0)}
+                  />
+                ) : (
+                  <>
+                    <Input
+                      name="home_insurance_rate"
+                      type="number"
+                      step="0.0001"
+                      defaultValue={loan?.home_insurance_rate}
+                      onChange={(e) => setHomeInsuranceRate(parseFloat(e.target.value) || 0)}
+                    />
+                    {homeValue > 0 && homeInsuranceRate > 0 && (
+                      <div className="mt-1 text-xs text-gray-400">
+                        ≈ {formatMoney(homeValue * (homeInsuranceRate / 100))}/yr ({formatMoney(homeValue * (homeInsuranceRate / 100) / 12)}/mo)
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
+              <Input
+                name="hoa_monthly"
+                type="number"
+                step="0.01"
+                label="HOA Fees (monthly)"
+                defaultValue={loan?.hoa_monthly}
+                onChange={(e) => setHoa(parseFloat(e.target.value) || 0)}
+              />
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-sm text-gray-300">Upkeep / Maintenance</label>
+                  <select
+                    value={upkeepMode}
+                    onChange={(e) => setUpkeepMode(e.target.value as 'dollar' | 'percent')}
+                    className="text-xs bg-gray-700 border border-gray-600 rounded px-1.5 py-0.5"
+                  >
+                    <option value="dollar">$ monthly</option>
+                    <option value="percent">% of home value</option>
+                  </select>
+                </div>
+                {upkeepMode === 'dollar' ? (
+                  <Input
+                    name="upkeep_monthly"
+                    type="number"
+                    step="0.01"
+                    defaultValue={loan?.upkeep_monthly}
+                    onChange={(e) => setUpkeep(parseFloat(e.target.value) || 0)}
+                  />
+                ) : (
+                  <>
+                    <Input
+                      name="upkeep_rate"
+                      type="number"
+                      step="0.0001"
+                      defaultValue={loan?.upkeep_rate}
+                      onChange={(e) => setUpkeepRate(parseFloat(e.target.value) || 0)}
+                    />
+                    {homeValue > 0 && upkeepRate > 0 && (
+                      <div className="mt-1 text-xs text-gray-400">
+                        ≈ {formatMoney(homeValue * (upkeepRate / 100) / 12)}/mo ({formatMoney(homeValue * (upkeepRate / 100))}/yr)
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="mt-4 space-y-4">
+            <Input
+              name="origination_date"
               type="date"
-              className="w-full bg-gray-700 border border-gray-600 rounded px-3 py-1.5 text-sm"
-              value={targetDate}
-              onChange={(e) => setTargetDate(e.target.value)}
-              min={new Date().toISOString().split('T')[0]}
+              label="Origination Date"
+              defaultValue={loan?.origination_date}
             />
+            <Input name="notes" label="Notes" defaultValue={loan?.notes} />
+          </div>
+
+          {isMortgage && (
+            <div className="mt-4 bg-gray-700/50 rounded-lg p-2 text-center">
+              <div className="text-xs text-gray-400">Total Monthly Cost</div>
+              <div className="text-lg font-semibold text-white">
+                {formatMoney(totalMonthlyCost(payment, homeValue, {
+                  property_tax_rate: propertyTaxRate,
+                  home_insurance_annual: homeInsurance,
+                  home_insurance_rate: homeInsuranceRate,
+                  hoa_monthly: hoa,
+                  upkeep_monthly: upkeep,
+                  upkeep_rate: upkeepRate,
+                }))}/mo
+              </div>
+            </div>
+          )}
+
+          {/* Target payoff duration calculator - years/months from today,
+              rather than an absolute date, since that's how most people
+              think about a payoff goal ("in 15 years") anyway. */}
+          <div className="mt-4 space-y-2">
+            <label className="block text-sm text-gray-400">Pay Off In</label>
+            <div className="flex gap-2">
+              <div className="flex-1">
+                <input
+                  type="number"
+                  min="0"
+                  placeholder="Years"
+                  className="w-full bg-gray-700 border border-gray-600 rounded px-3 py-1.5 text-sm"
+                  value={targetYears || ''}
+                  onChange={(e) => setTargetYears(parseInt(e.target.value) || 0)}
+                />
+              </div>
+              <div className="flex-1">
+                <input
+                  type="number"
+                  min="0"
+                  max="11"
+                  placeholder="Months"
+                  className="w-full bg-gray-700 border border-gray-600 rounded px-3 py-1.5 text-sm"
+                  value={targetMonthsInput || ''}
+                  onChange={(e) => setTargetMonthsInput(parseInt(e.target.value) || 0)}
+                />
+              </div>
+            </div>
             {targetMonths > 0 && balance > 0 && rate > 0 && (
               <div className="bg-gray-700/50 rounded p-2 text-center">
                 <div className="text-xs text-gray-400">Recommended payment:</div>
@@ -454,6 +845,19 @@ export default function Loans() {
       monthly_payment: parseFloat(formData.get('monthly_payment') as string) || 0,
       origination_date: formData.get('origination_date') as string || undefined,
       notes: formData.get('notes') as string || undefined,
+      // Only present in the form when type === 'Mortgage' - absent fields
+      // read as null here, falling back to 0 for every other loan type.
+      // Insurance/upkeep each have only ONE of their two inputs mounted at
+      // a time (whichever mode is active) - the other's name is absent
+      // from the DOM entirely, so it's correctly sent as 0 here.
+      home_value: parseFloat(formData.get('home_value') as string) || 0,
+      home_appreciation_rate: parseFloat(formData.get('home_appreciation_rate') as string) || 0,
+      property_tax_rate: parseFloat(formData.get('property_tax_rate') as string) || 0,
+      home_insurance_annual: parseFloat(formData.get('home_insurance_annual') as string) || 0,
+      home_insurance_rate: parseFloat(formData.get('home_insurance_rate') as string) || 0,
+      hoa_monthly: parseFloat(formData.get('hoa_monthly') as string) || 0,
+      upkeep_monthly: parseFloat(formData.get('upkeep_monthly') as string) || 0,
+      upkeep_rate: parseFloat(formData.get('upkeep_rate') as string) || 0,
     };
 
     if (editingLoan) {
@@ -651,6 +1055,10 @@ export default function Loans() {
           loans.map((loan: Loan) => {
             const paidOff = loan.original_amount - loan.remaining_balance;
             const paidPercent = (paidOff / loan.original_amount) * 100;
+            const hasExtraCosts = (loan.property_tax_rate || 0) + (loan.home_insurance_annual || 0)
+              + (loan.home_insurance_rate || 0) + (loan.hoa_monthly || 0)
+              + (loan.upkeep_monthly || 0) + (loan.upkeep_rate || 0) > 0;
+            const isMortgageWithEquity = loan.type === 'Mortgage' && (loan.home_value || 0) > 0;
 
             return (
               <div
@@ -742,16 +1150,35 @@ export default function Loans() {
                         Payment: <span className="text-white">{formatMoney(loan.monthly_payment)}/mo</span>
                       </div>
                     ) : null}
+                    {loan.type === 'Mortgage' && hasExtraCosts && (
+                      <div className="col-span-2 text-gray-400 border-t border-gray-700 pt-2 mt-1">
+                        Total Monthly Cost:{' '}
+                        <span className="text-white font-semibold">
+                          {formatMoney(totalMonthlyCost(loan.monthly_payment || 0, loan.home_value || 0, loan))}/mo
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                {/* Right side - Amortization chart */}
+                {/* Right side - Amortization/equity chart */}
                 <div className="w-48 h-32 flex-shrink-0 border-l border-gray-700 pl-4">
-                  <AmortizationChart
-                    balance={loan.remaining_balance}
-                    rate={loan.interest_rate || 0}
-                    monthlyPayment={loan.monthly_payment || 0}
-                  />
+                  {isMortgageWithEquity ? (
+                    <EquityChart
+                      balance={loan.remaining_balance}
+                      rate={loan.interest_rate || 0}
+                      monthlyPayment={loan.monthly_payment || 0}
+                      homeValue={loan.home_value || 0}
+                      appreciationRate={loan.home_appreciation_rate || 0}
+                      costFields={loan}
+                    />
+                  ) : (
+                    <AmortizationChart
+                      balance={loan.remaining_balance}
+                      rate={loan.interest_rate || 0}
+                      monthlyPayment={loan.monthly_payment || 0}
+                    />
+                  )}
                 </div>
               </div>
             );
@@ -760,7 +1187,7 @@ export default function Loans() {
       </div>
 
       {/* Add/Edit Loan Modal */}
-      <Modal isOpen={showModal} onClose={closeModal} title={editingLoan ? 'Edit Loan' : 'Add Loan'}>
+      <Modal isOpen={showModal} onClose={closeModal} title={editingLoan ? 'Edit Loan' : 'Add Loan'} size="xl">
         <LoanForm
           loan={editingLoan}
           onSubmit={handleSubmit}

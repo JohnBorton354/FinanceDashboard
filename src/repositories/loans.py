@@ -11,7 +11,11 @@ class LoansMixin:
 
     def add_loan(self, name: str, type: str, original_amount: float = 0,
                 remaining_balance: float = 0, interest_rate: float = 0,
-                monthly_payment: float = 0, origination_date: str = None, notes: str = None) -> Optional[int]:
+                monthly_payment: float = 0, origination_date: str = None, notes: str = None,
+                home_value: float = 0, home_appreciation_rate: float = 0, property_tax_rate: float = 0,
+                home_insurance_annual: float = 0, home_insurance_rate: float = 0,
+                hoa_monthly: float = 0,
+                upkeep_monthly: float = 0, upkeep_rate: float = 0) -> Optional[int]:
         self.logger.debug("Entered")
         """Add a new loan"""
         try:
@@ -19,10 +23,14 @@ class LoansMixin:
                 cursor = conn.cursor()
                 cursor.execute('''
                     INSERT INTO loans (name, type, original_amount, remaining_balance,
-                                     interest_rate, monthly_payment, origination_date, notes)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                                     interest_rate, monthly_payment, origination_date, notes,
+                                     home_value, home_appreciation_rate, property_tax_rate, home_insurance_annual,
+                                     home_insurance_rate, hoa_monthly, upkeep_monthly, upkeep_rate)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ''', (name, type, original_amount, remaining_balance,
-                      interest_rate, monthly_payment, origination_date, notes))
+                      interest_rate, monthly_payment, origination_date, notes,
+                      home_value, home_appreciation_rate, property_tax_rate, home_insurance_annual,
+                      home_insurance_rate, hoa_monthly, upkeep_monthly, upkeep_rate))
                 return cursor.lastrowid
         except Exception as e:
             self.logger.error(f"Error adding loan: {e}")
@@ -32,7 +40,11 @@ class LoansMixin:
                    original_amount: float = None, remaining_balance: float = None,
                    interest_rate: float = None, monthly_payment: float = None,
                    origination_date: str = None, notes: str = None,
-                   monthly_contribution: float = None) -> bool:
+                   monthly_contribution: float = None,
+                   home_value: float = None, home_appreciation_rate: float = None, property_tax_rate: float = None,
+                   home_insurance_annual: float = None, home_insurance_rate: float = None,
+                   hoa_monthly: float = None,
+                   upkeep_monthly: float = None, upkeep_rate: float = None) -> bool:
         self.logger.debug("Entered")
         """Update an existing loan"""
         try:
@@ -55,6 +67,16 @@ class LoansMixin:
                 new_origination_date = origination_date if origination_date is not None else current['origination_date']
                 new_notes = notes if notes is not None else current['notes']
                 new_monthly_contribution = monthly_contribution if monthly_contribution is not None else (current['monthly_contribution'] or 0)
+                new_home_value = home_value if home_value is not None else (current['home_value'] or 0)
+                # Can be negative (depreciation) - current['home_appreciation_rate'] or 0
+                # still preserves a stored negative value, since only 0/None are falsy.
+                new_home_appreciation_rate = home_appreciation_rate if home_appreciation_rate is not None else (current['home_appreciation_rate'] or 0)
+                new_property_tax_rate = property_tax_rate if property_tax_rate is not None else (current['property_tax_rate'] or 0)
+                new_home_insurance_annual = home_insurance_annual if home_insurance_annual is not None else (current['home_insurance_annual'] or 0)
+                new_home_insurance_rate = home_insurance_rate if home_insurance_rate is not None else (current['home_insurance_rate'] or 0)
+                new_hoa_monthly = hoa_monthly if hoa_monthly is not None else (current['hoa_monthly'] or 0)
+                new_upkeep_monthly = upkeep_monthly if upkeep_monthly is not None else (current['upkeep_monthly'] or 0)
+                new_upkeep_rate = upkeep_rate if upkeep_rate is not None else (current['upkeep_rate'] or 0)
                 # Archived status tracks remaining_balance directly - a direct
                 # edit that pays a loan off (or reopens one) should archive/
                 # unarchive it the same way a logged payment does.
@@ -64,11 +86,17 @@ class LoansMixin:
                     UPDATE loans
                     SET name = ?, type = ?, original_amount = ?, remaining_balance = ?,
                         interest_rate = ?, monthly_payment = ?, origination_date = ?, notes = ?,
-                        monthly_contribution = ?, archived = ?, updated_at = CURRENT_TIMESTAMP
+                        monthly_contribution = ?, home_value = ?, home_appreciation_rate = ?, property_tax_rate = ?,
+                        home_insurance_annual = ?, home_insurance_rate = ?, hoa_monthly = ?,
+                        upkeep_monthly = ?, upkeep_rate = ?,
+                        archived = ?, updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                 ''', (new_name, new_type, new_original, new_remaining,
                       new_interest_rate, new_monthly_payment, new_origination_date, new_notes,
-                      new_monthly_contribution, new_archived, loan_id))
+                      new_monthly_contribution, new_home_value, new_home_appreciation_rate, new_property_tax_rate,
+                      new_home_insurance_annual, new_home_insurance_rate, new_hoa_monthly,
+                      new_upkeep_monthly, new_upkeep_rate,
+                      new_archived, loan_id))
 
                 return cursor.rowcount > 0
         except Exception as e:

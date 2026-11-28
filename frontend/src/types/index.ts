@@ -75,6 +75,24 @@ export interface Loan {
   origination_date?: string;
   notes?: string;
   archived?: number;
+  // Mortgage-only cost-of-ownership fields (0/unused for every other loan
+  // type) - home_value is the current value, grown/shrunk forward for the
+  // equity chart by home_appreciation_rate (percent per year, can be
+  // negative for depreciation; 0 means flat).
+  home_value?: number;
+  home_appreciation_rate?: number;
+  // property_tax_rate/home_insurance_rate/upkeep_rate are each a percent of
+  // home_value per year (e.g. 1.25), not a dollar amount - the annual figure
+  // is computed on the fly, not stored. home_insurance_annual/upkeep_monthly
+  // are the flat-dollar alternative for insurance/upkeep (whichever the
+  // form's mode toggle was set to - a nonzero rate takes precedence over
+  // the dollar figure). HOA is dollar-only.
+  property_tax_rate?: number;
+  home_insurance_annual?: number;
+  home_insurance_rate?: number;
+  hoa_monthly?: number;
+  upkeep_monthly?: number;
+  upkeep_rate?: number;
 }
 
 export interface Subscription {
@@ -451,6 +469,13 @@ export interface CashbackCategoryEarned {
 }
 
 export interface CashbackEarnedResult {
+  total_earned: number;
+  by_category: CashbackCategoryEarned[];
+  unmatched_spent: number;
+}
+
+export interface CashbackMonthEarned {
+  month: string; // 'YYYY-MM'
   total_earned: number;
   by_category: CashbackCategoryEarned[];
   unmatched_spent: number;

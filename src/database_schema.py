@@ -282,6 +282,29 @@ TABLES["loans"] = Table(
         Column("remaining_balance", ColumnType.REAL, default=0),
         Column("interest_rate", ColumnType.REAL, default=0),
         Column("monthly_payment", ColumnType.REAL, default=0),
+        # Mortgage-only cost-of-ownership fields (left at 0/unused for every
+        # other loan type) - home_value is the current value, grown/shrunk
+        # forward for the equity chart by home_appreciation_rate (percent per
+        # year, can be negative for depreciation - 0 means flat); property
+        # tax/insurance are annual (how the bills actually arrive), HOA/upkeep
+        # are monthly (already naturally recurring).
+        Column("home_value", ColumnType.REAL, default=0),
+        Column("home_appreciation_rate", ColumnType.REAL, default=0),
+        # Percent of home_value per year (e.g. 1.25), not a dollar amount -
+        # the annual dollar figure is computed on the fly from this rate so
+        # it stays correct whenever home_value is updated.
+        Column("property_tax_rate", ColumnType.REAL, default=0),
+        # Insurance/upkeep can each be entered as a flat dollar figure OR as
+        # a percent of home_value per year (same idea as property_tax_rate) -
+        # whichever one the form's mode toggle was set to; the other is sent
+        # as 0, and 0 or the rate taking precedence over the dollar figure is
+        # how "which mode is active" is determined on read, with no separate
+        # mode column needed.
+        Column("home_insurance_annual", ColumnType.REAL, default=0),
+        Column("home_insurance_rate", ColumnType.REAL, default=0),
+        Column("hoa_monthly", ColumnType.REAL, default=0),
+        Column("upkeep_monthly", ColumnType.REAL, default=0),
+        Column("upkeep_rate", ColumnType.REAL, default=0),
         notes_column(),
         created_at_column(),
         updated_at_column(),
@@ -1039,6 +1062,14 @@ MIGRATIONS: List[Migration] = [
     Migration("crypto_holdings", "archived", ColumnType.INTEGER, 0),
     Migration("transaction_types", "normalized_key", ColumnType.TEXT),
     Migration("import_sources", "column_mapping", ColumnType.TEXT),
+    Migration("loans", "home_value", ColumnType.REAL, 0),
+    Migration("loans", "property_tax_rate", ColumnType.REAL, 0),
+    Migration("loans", "home_insurance_rate", ColumnType.REAL, 0),
+    Migration("loans", "upkeep_rate", ColumnType.REAL, 0),
+    Migration("loans", "home_appreciation_rate", ColumnType.REAL, 0),
+    Migration("loans", "home_insurance_annual", ColumnType.REAL, 0),
+    Migration("loans", "hoa_monthly", ColumnType.REAL, 0),
+    Migration("loans", "upkeep_monthly", ColumnType.REAL, 0),
 ]
 
 

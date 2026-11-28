@@ -49,7 +49,7 @@ from models import (
     TaxYearSettings, TaxJobCreate, TaxJobResponse, TaxScenarioRequest, RetirementWithdrawalRequest,
     ImportSourceCreate, ImportSourceResponse, ImportHistoryResponse, ImportConfirmRequest,
     ColumnMappingRequest,
-    CashbackRuleCreate, CashbackRuleResponse, CashbackEarnedResponse,
+    CashbackRuleCreate, CashbackRuleResponse, CashbackEarnedResponse, CashbackMonthEarned,
     ImportSourceStats,
 )
 
@@ -394,7 +394,15 @@ def create_loan(loan: LoanCreate):
         interest_rate=loan.interest_rate,
         monthly_payment=loan.monthly_payment,
         origination_date=origination_date_str,
-        notes=loan.notes
+        notes=loan.notes,
+        home_value=loan.home_value,
+        home_appreciation_rate=loan.home_appreciation_rate,
+        property_tax_rate=loan.property_tax_rate,
+        home_insurance_annual=loan.home_insurance_annual,
+        home_insurance_rate=loan.home_insurance_rate,
+        hoa_monthly=loan.hoa_monthly,
+        upkeep_monthly=loan.upkeep_monthly,
+        upkeep_rate=loan.upkeep_rate
     )
     if not new_id:
         raise HTTPException(status_code=400, detail="Failed to create loan")
@@ -407,7 +415,15 @@ def create_loan(loan: LoanCreate):
         "interest_rate": loan.interest_rate,
         "monthly_payment": loan.monthly_payment,
         "origination_date": origination_date_str,
-        "notes": loan.notes
+        "notes": loan.notes,
+        "home_value": loan.home_value,
+        "home_appreciation_rate": loan.home_appreciation_rate,
+        "property_tax_rate": loan.property_tax_rate,
+        "home_insurance_annual": loan.home_insurance_annual,
+        "home_insurance_rate": loan.home_insurance_rate,
+        "hoa_monthly": loan.hoa_monthly,
+        "upkeep_monthly": loan.upkeep_monthly,
+        "upkeep_rate": loan.upkeep_rate
     }
 
 
@@ -424,7 +440,15 @@ def update_loan(loan_id: int, loan: LoanUpdate):
         interest_rate=loan.interest_rate,
         monthly_payment=loan.monthly_payment,
         origination_date=origination_date_str,
-        notes=loan.notes
+        notes=loan.notes,
+        home_value=loan.home_value,
+        home_appreciation_rate=loan.home_appreciation_rate,
+        property_tax_rate=loan.property_tax_rate,
+        home_insurance_annual=loan.home_insurance_annual,
+        home_insurance_rate=loan.home_insurance_rate,
+        hoa_monthly=loan.hoa_monthly,
+        upkeep_monthly=loan.upkeep_monthly,
+        upkeep_rate=loan.upkeep_rate
     )
     if not success:
         raise HTTPException(status_code=404, detail="Loan not found")
@@ -1443,6 +1467,13 @@ def delete_cashback_rule(rule_id: int):
 def get_cashback_earned(source_id: int):
     """Total cash back earned on this card, matching its Expense transactions against its rules"""
     return data_manager.calculate_cashback_earned(source_id)
+
+
+@app.get("/api/import-sources/{source_id}/cashback-earned-by-month", response_model=List[CashbackMonthEarned])
+def get_cashback_earned_by_month(source_id: int):
+    """Cash back earned on this card, bucketed by month - same rule-matching
+    as /cashback-earned, split out over time instead of a single lifetime total"""
+    return data_manager.calculate_cashback_earned_by_month(source_id)
 
 
 # Semantic role -> ordered list of header aliases (case-insensitive,

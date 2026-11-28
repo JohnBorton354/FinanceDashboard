@@ -194,6 +194,26 @@ class LoanCreate(BaseModel):
     monthly_payment: float = 0
     origination_date: Optional[date] = None
     notes: Optional[str] = None
+    # Mortgage-only cost-of-ownership fields, left at 0 for every other loan
+    # type - home_value is the current value, grown/shrunk forward for the
+    # equity chart by home_appreciation_rate (percent per year, can be
+    # negative for depreciation; 0 means flat); property_tax_rate/
+    # home_insurance_rate/upkeep_rate are each a percent of home_value per
+    # year (the annual dollar figure is computed on the fly, not stored).
+    # home_insurance_annual/upkeep_monthly are the flat-dollar alternative
+    # for insurance/upkeep - whichever one the form's mode toggle was set
+    # to; the other is sent as 0, so "rate > 0 takes precedence over the
+    # dollar figure" is how the active mode is determined on read, with no
+    # separate mode column needed. HOA is dollar-only (fees aren't tied to
+    # home value).
+    home_value: float = 0
+    home_appreciation_rate: float = 0
+    property_tax_rate: float = 0
+    home_insurance_annual: float = 0
+    home_insurance_rate: float = 0
+    hoa_monthly: float = 0
+    upkeep_monthly: float = 0
+    upkeep_rate: float = 0
 
 
 class LoanUpdate(BaseModel):
@@ -205,6 +225,14 @@ class LoanUpdate(BaseModel):
     monthly_payment: Optional[float] = None
     origination_date: Optional[date] = None
     notes: Optional[str] = None
+    home_value: Optional[float] = None
+    home_appreciation_rate: Optional[float] = None
+    property_tax_rate: Optional[float] = None
+    home_insurance_annual: Optional[float] = None
+    home_insurance_rate: Optional[float] = None
+    hoa_monthly: Optional[float] = None
+    upkeep_monthly: Optional[float] = None
+    upkeep_rate: Optional[float] = None
 
 
 class LoanResponse(BaseModel):
@@ -218,6 +246,14 @@ class LoanResponse(BaseModel):
     origination_date: Optional[str] = None
     notes: Optional[str] = None
     archived: Optional[int] = 0
+    home_value: Optional[float] = 0
+    home_appreciation_rate: Optional[float] = 0
+    property_tax_rate: Optional[float] = 0
+    home_insurance_annual: Optional[float] = 0
+    home_insurance_rate: Optional[float] = 0
+    hoa_monthly: Optional[float] = 0
+    upkeep_monthly: Optional[float] = 0
+    upkeep_rate: Optional[float] = 0
 
     class Config:
         from_attributes = True
@@ -726,6 +762,15 @@ class CashbackEarnedResponse(BaseModel):
     total_earned: float
     by_category: List[CashbackCategoryEarned]
     unmatched_spent: float  # Expense spending with no matching rule (no cash back tracked)
+
+
+class CashbackMonthEarned(BaseModel):
+    """Same shape as CashbackEarnedResponse, for one calendar month instead
+    of a lifetime total - see calculate_cashback_earned_by_month."""
+    month: str  # 'YYYY-MM'
+    total_earned: float
+    by_category: List[CashbackCategoryEarned]
+    unmatched_spent: float
 
 
 class ImportConfirmTransaction(TransactionCreate):

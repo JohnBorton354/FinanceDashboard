@@ -140,14 +140,19 @@ export default function Transactions() {
     return Array.from(values).sort((a, b) => a.localeCompare(b));
   }, [transactions]);
 
+  // Scoped to the currently selected categories (if any) - picking a
+  // category first and then narrowing by subcategory is the expected flow,
+  // so an unrelated category's subcategories shouldn't clutter the list.
   const availableSubcategoryOptions = useMemo(() => {
     if (!transactions) return [];
     const values = new Set<string>();
     transactions.forEach((tx) => {
-      if (tx.subcategory) values.add(tx.subcategory);
+      if (!tx.subcategory) return;
+      if (filters.categories.length > 0 && !filters.categories.includes(tx.category)) return;
+      values.add(tx.subcategory);
     });
     return Array.from(values).sort((a, b) => a.localeCompare(b));
-  }, [transactions]);
+  }, [transactions, filters.categories]);
 
   // Filter and sort transactions
   const filteredAndSortedTransactions = useMemo(() => {
@@ -574,7 +579,22 @@ export default function Transactions() {
         <MultiSelect
           placeholder="All Categories"
           selected={filters.categories}
-          onChange={(categories) => setFilters({ ...filters, categories })}
+          onChange={(categories) => {
+            // Drop any selected subcategory that no longer belongs to one of
+            // the newly-selected categories, so the filter doesn't silently
+            // keep applying a now-irrelevant subcategory the dropdown no
+            // longer even shows as an option.
+            const stillValid = new Set(
+              (transactions ?? [])
+                .filter((tx) => tx.subcategory && (categories.length === 0 || categories.includes(tx.category)))
+                .map((tx) => tx.subcategory as string)
+            );
+            setFilters({
+              ...filters,
+              categories,
+              subcategories: filters.subcategories.filter((s) => stillValid.has(s)),
+            });
+          }}
           options={availableCategoryOptions.map((c) => ({ value: c, label: c }))}
           className="min-w-[160px]"
         />

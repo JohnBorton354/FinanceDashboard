@@ -3,6 +3,7 @@ import type {
   TransactionCreate,
   Reimbursement,
   ReimbursementCreate,
+  CashbackMonthEarned,
   CategoryPrediction,
   SavingsAccount,
   SavingsRatePoint,
@@ -714,6 +715,9 @@ export const api = {
 
     cashbackEarned: (sourceId: number) =>
       fetchJson<CashbackEarnedResult>(`${API_BASE}/import-sources/${sourceId}/cashback-earned`),
+
+    cashbackEarnedByMonth: (sourceId: number) =>
+      fetchJson<CashbackMonthEarned[]>(`${API_BASE}/import-sources/${sourceId}/cashback-earned-by-month`),
 
     columnMapping: (sourceId: number) =>
       fetchJson<{ mapping: Record<string, string | null> | null }>(`${API_BASE}/import-sources/${sourceId}/column-mapping`),
