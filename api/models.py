@@ -470,17 +470,39 @@ class DismissSuggestionRequest(BaseModel):
 
 class PortfolioCreate(BaseModel):
     name: str
+    description: Optional[str] = None
     count_in_networth: bool = True
+    cash_balance: float = 0
+
+
+class PortfolioUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    count_in_networth: Optional[bool] = None
+    cash_balance: Optional[float] = None
 
 
 class PortfolioResponse(BaseModel):
     id: int
     name: str
+    description: Optional[str] = None
     count_in_networth: Optional[int] = 1
     cash_balance: Optional[float] = 0
 
     class Config:
         from_attributes = True
+
+
+class PortfolioValue(BaseModel):
+    """Per-portfolio market value (stock + crypto holdings at current cached
+    price, plus cash_balance) - portfolio_id is None for the 'Unassigned'
+    bucket (holdings with no portfolio assigned)."""
+    portfolio_id: Optional[int]
+    name: str
+    stock_value: float
+    crypto_value: float
+    cash_balance: float
+    total_value: float
 
 
 class StockHoldingCreate(BaseModel):

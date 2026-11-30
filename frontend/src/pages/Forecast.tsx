@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { useQuery, useQueries } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   AreaChart,
   Area,
@@ -12,7 +12,7 @@ import {
 } from 'recharts';
 import { api } from '../api/client';
 import { Input } from '../components/Input';
-import type { Loan, SavingsAccount, Portfolio, StockHolding, CryptoHolding } from '../types';
+import type { Loan, SavingsAccount } from '../types';
 
 function formatMoney(amount: number): string {
   const absAmount = Math.abs(amount);
@@ -24,7 +24,14 @@ function formatMoney(amount: number): string {
 interface ForecastItem {
   id: number | string;
   name: string;
-  type: 'loan' | 'savings' | 'investment';
+  // homeEquity is a mortgage's full home value (a gross asset, grown by
+  // its own appreciation rate - interestRate is reused as that rate), not
+  // net equity - the mortgage is counted as a full liability separately
+  // via its own 'loan' item, and simple assets-minus-debts subtraction
+  // nets them out correctly. Net equity itself is only shown as a derived,
+  // informational figure in the Home Equity card. Never contributed to or
+  // drawn down by retirement withdrawals, unlike savings/investment.
+  type: 'loan' | 'savings' | 'investment' | 'homeEquity';
   currentBalance: number;
   interestRate: number;
   monthlyContribution: number;
@@ -52,77 +59,18 @@ export default function Forecast() {
     queryFn: () => api.savingsAccounts.list(),
   });
 
-  const { data: portfolios = [] } = useQuery({
-    queryKey: ['portfolios'],
-    queryFn: () => api.portfolios.list(),
+  // Per-portfolio market value (Retirement/HSA/Personal etc., plus an
+  // "Unassigned" bucket) - same cached-price aggregation the Investments
+  // page's Portfolio Summary tab uses, so each portfolio becomes its own
+  // forecast item instead of one lump "Investments" total. Replaces the
+  // old per-symbol live stock-quote/crypto-price fetching here entirely -
+  // those were the same slow/occasionally-failing endpoints fixed
+  // elsewhere, and are now unnecessary since the backend already computes
+  // this from cached prices.
+  const { data: portfolioValues = [] } = useQuery({
+    queryKey: ['portfolio-values'],
+    queryFn: () => api.portfolios.values(),
   });
-
-  const { data: stockHoldings = [] } = useQuery({
-    queryKey: ['stock-holdings', null],
-    queryFn: () => api.stockHoldings.list(),
-  });
-
-  const { data: cryptoHoldings = [] } = useQuery({
-    queryKey: ['crypto-holdings', null],
-    queryFn: () => api.cryptoHoldings.list(),
-  });
-
-  // Fetch stock prices
-  const stockSymbols = useMemo(() => [...new Set(stockHoldings.map((h: StockHolding) => h.symbol))], [stockHoldings]);
-  const stockPriceQueries = useQueries({
-    queries: stockSymbols.map((symbol) => ({
-      queryKey: ['stock-quote', symbol],
-      queryFn: () => api.stocks.quote(symbol),
-      staleTime: 5 * 60 * 1000,
-      retry: 1,
-    })),
-  });
-
-  const stockPrices = useMemo(() => {
-    const map: Record<string, number> = {};
-    stockPriceQueries.forEach((query, index) => {
-      if (query.data) {
-        map[stockSymbols[index]] = query.data.price;
-      }
-    });
-    return map;
-  }, [stockPriceQueries, stockSymbols]);
-
-  // Fetch crypto prices
-  const cryptoIds = useMemo(() => [...new Set(cryptoHoldings.map((h: CryptoHolding) => h.coin_id))], [cryptoHoldings]);
-  const cryptoPriceQueries = useQueries({
-    queries: cryptoIds.map((coinId) => ({
-      queryKey: ['crypto-price', coinId],
-      queryFn: () => api.crypto.price(coinId),
-      staleTime: 5 * 60 * 1000,
-      retry: 1,
-    })),
-  });
-
-  const cryptoPrices = useMemo(() => {
-    const map: Record<string, number> = {};
-    cryptoPriceQueries.forEach((query, index) => {
-      if (query.data) {
-        map[cryptoIds[index]] = query.data.usd;
-      }
-    });
-    return map;
-  }, [cryptoPriceQueries, cryptoIds]);
-
-  // Calculate total investment value from holdings
-  const totalInvestmentValue = useMemo(() => {
-    let total = 0;
-    stockHoldings.forEach((h: StockHolding) => {
-      total += h.shares * (stockPrices[h.symbol] || h.purchase_price);
-    });
-    cryptoHoldings.forEach((h: CryptoHolding) => {
-      total += h.amount * (cryptoPrices[h.coin_id] || h.purchase_price);
-    });
-    portfolios.forEach((p: Portfolio) => {
-      total += p.cash_balance || 0;
-    });
-    return total;
-  }, [stockHoldings, cryptoHoldings, portfolios, stockPrices, cryptoPrices]);
 
   const { data: summary } = useQuery({
     queryKey: ['dashboard-summary', {}],
@@ -168,21 +116,39 @@ export default function Forecast() {
       });
     });
 
-    // Add consolidated investments (stocks + crypto + cash)
-    if (totalInvestmentValue > 0 || portfolios.length > 0) {
-      const key = 'investment-all';
+    // Add one investment item per portfolio (Retirement/HSA/Personal etc.,
+    // plus "Unassigned" for holdings with no portfolio) instead of a single
+    // lump sum - each still grows at the same shared investmentReturnRate
+    // by default, but can be overridden individually like any other item.
+    portfolioValues.forEach((pv) => {
+      if (pv.total_value <= 0) return;
+      const key = `investment-${pv.portfolio_id ?? 'unassigned'}`;
       items.push({
-        id: 'all',
-        name: 'Investments',
+        id: pv.portfolio_id ?? 'unassigned',
+        name: pv.name,
         type: 'investment',
-        currentBalance: totalInvestmentValue,
+        currentBalance: pv.total_value,
         interestRate: itemOverrides[key]?.rate ?? investmentReturnRate,
         monthlyContribution: itemOverrides[key]?.contribution ?? 0,
       });
-    }
+    });
+
+    // Add home value for every mortgage with a home value set - the full
+    // gross value (not net equity - see the ForecastItem type comment).
+    loans.filter((loan: Loan) => loan.type === 'Mortgage' && (loan.home_value || 0) > 0).forEach((loan: Loan) => {
+      const key = `homeEquity-${loan.id}`;
+      items.push({
+        id: loan.id,
+        name: `${loan.name} (Home Value)`,
+        type: 'homeEquity',
+        currentBalance: loan.home_value || 0,
+        interestRate: itemOverrides[key]?.rate ?? (loan.home_appreciation_rate || 0),
+        monthlyContribution: 0,
+      });
+    });
 
     return items;
-  }, [loans, savingsAccounts, portfolios, totalInvestmentValue, itemOverrides, investmentReturnRate]);
+  }, [loans, savingsAccounts, portfolioValues, itemOverrides, investmentReturnRate]);
 
   const updateItemOverride = (key: string, field: 'rate' | 'contribution', value: number) => {
     setItemOverrides(prev => ({
@@ -202,8 +168,9 @@ export default function Forecast() {
     const investmentColors = ['#4a90e2', '#3b82f6', '#6366f1', '#8b5cf6'];
     const savingsColors = ['#6bcf7f', '#22c55e', '#10b981', '#14b8a6'];
     const loanColors = ['#ef4444', '#f97316', '#f59e0b', '#eab308'];
+    const homeEquityColors = ['#a78bfa', '#c084fc', '#d8b4fe', '#e9d5ff'];
 
-    let invIdx = 0, savIdx = 0, loanIdx = 0;
+    let invIdx = 0, savIdx = 0, loanIdx = 0, homeIdx = 0;
 
     forecastItems.forEach(item => {
       const key = `${item.type}-${item.id}`;
@@ -213,6 +180,9 @@ export default function Forecast() {
       } else if (item.type === 'savings') {
         colors[key] = savingsColors[savIdx % savingsColors.length];
         savIdx++;
+      } else if (item.type === 'homeEquity') {
+        colors[key] = homeEquityColors[homeIdx % homeEquityColors.length];
+        homeIdx++;
       } else {
         colors[key] = loanColors[loanIdx % loanColors.length];
         loanIdx++;
@@ -250,6 +220,7 @@ export default function Forecast() {
       let totalLoans = 0;
       let totalSavings = 0;
       let totalInvestments = 0;
+      let totalHomeEquity = 0;
 
       forecastItems.forEach(item => {
         const key = `${item.type}-${item.id}`;
@@ -259,12 +230,14 @@ export default function Forecast() {
           totalLoans += Math.max(0, balance);
         } else if (item.type === 'savings') {
           totalSavings += Math.max(0, balance);
+        } else if (item.type === 'homeEquity') {
+          totalHomeEquity += Math.max(0, balance);
         } else {
           totalInvestments += Math.max(0, balance);
         }
       });
 
-      const netWorth = totalSavings + totalInvestments - totalLoans;
+      const netWorth = totalSavings + totalInvestments + totalHomeEquity - totalLoans;
 
       // Build data point with individual item values
       const dataPoint: Record<string, number | string | boolean | null> = {
@@ -278,6 +251,7 @@ export default function Forecast() {
         totalLoans,
         totalSavings,
         totalInvestments,
+        totalHomeEquity,
         netWorth,
         isRetired,
       };
@@ -314,6 +288,13 @@ export default function Forecast() {
             balances[key] -= item.monthlyContribution;
             if (balances[key] < 0) balances[key] = 0;
           }
+        } else if (item.type === 'homeEquity') {
+          // Appreciates/depreciates only - no contribution, and never drawn
+          // down by retirement withdrawals below (selling a home isn't a
+          // monthly liquidity event in this model). This is the full home
+          // value (a gross asset), not net equity - the mortgage's own
+          // 'loan' item handles the debt side independently.
+          balances[key] *= (1 + monthlyRate);
         } else {
           // Savings and investments grow and receive contributions
           balances[key] *= (1 + monthlyRate);
@@ -371,7 +352,21 @@ export default function Forecast() {
   const totalCurrentLoans = forecastItems.filter(i => i.type === 'loan').reduce((sum, i) => sum + i.currentBalance, 0);
   const totalCurrentSavings = forecastItems.filter(i => i.type === 'savings').reduce((sum, i) => sum + i.currentBalance, 0);
   const totalCurrentInvestments = forecastItems.filter(i => i.type === 'investment').reduce((sum, i) => sum + i.currentBalance, 0);
-  const currentNetWorth = summary?.net_worth || (totalCurrentSavings + totalCurrentInvestments - totalCurrentLoans);
+  // Full/gross home value (the actual asset summed into net worth below) -
+  // see forecastItems construction above.
+  const totalCurrentHomeEquity = forecastItems.filter(i => i.type === 'homeEquity').reduce((sum, i) => sum + i.currentBalance, 0);
+  // Net equity (home value minus each mortgage's balance) - informational
+  // only, shown in the Home Equity card below. Not summed into net worth:
+  // totalCurrentHomeEquity (gross) and totalCurrentLoans (which already
+  // includes the mortgage) net out correctly on their own via simple
+  // subtraction, so adding this too would double-count the debt.
+  const totalCurrentHomeEquityNet = loans
+    .filter((loan: Loan) => loan.type === 'Mortgage' && (loan.home_value || 0) > 0)
+    .reduce((sum: number, loan: Loan) => sum + ((loan.home_value || 0) - (loan.remaining_balance || 0)), 0);
+  // summary.net_worth (the backend's authoritative figure for savings/
+  // assets/investments minus debt) doesn't track home value at all, so
+  // home equity is added on top rather than folded into the || fallback.
+  const currentNetWorth = (summary?.net_worth || (totalCurrentSavings + totalCurrentInvestments - totalCurrentLoans)) + totalCurrentHomeEquity;
 
   // Find data closest to retirement age
   const retirementData = forecastData.find(d => (d.ageYears as number) >= retirementAge);
@@ -397,6 +392,7 @@ export default function Forecast() {
     const investments = forecastItems.filter(i => i.type === 'investment');
     const savings = forecastItems.filter(i => i.type === 'savings');
     const loans = forecastItems.filter(i => i.type === 'loan');
+    const homeEquityItems = forecastItems.filter(i => i.type === 'homeEquity');
 
     return (
       <div className="bg-gray-800 border border-gray-600 rounded-lg p-3 shadow-lg min-w-[250px]">
@@ -458,6 +454,25 @@ export default function Forecast() {
                     {item.name}
                   </span>
                   <span className="text-white">-{formatMoney(value)}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {homeEquityItems.length > 0 && (
+          <div className="mb-2">
+            <div className="text-purple-400 text-xs font-semibold mb-1">Home Value</div>
+            {homeEquityItems.map(item => {
+              const key = `${item.type}-${item.id}`;
+              const value = data[key] as number;
+              return (
+                <div key={key} className="flex justify-between text-sm py-0.5">
+                  <span className="text-gray-300 flex items-center gap-1">
+                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: itemColors[key] }} />
+                    {item.name}
+                  </span>
+                  <span className="text-white">{formatMoney(value)}</span>
                 </div>
               );
             })}
@@ -657,6 +672,23 @@ export default function Forecast() {
                 />
               );
             })}
+            {/* Render home equity (stacked with investments/savings - it's
+                an asset too, just one that doesn't take contributions or
+                get drawn down in retirement) */}
+            {forecastItems.filter(i => i.type === 'homeEquity').map(item => {
+              const key = `${item.type}-${item.id}`;
+              return (
+                <Area
+                  key={key}
+                  type="monotone"
+                  dataKey={key}
+                  name={item.name}
+                  stackId="assets"
+                  stroke={itemColors[key]}
+                  fill={`url(#gradient-${key})`}
+                />
+              );
+            })}
             {/* Render loans (separate, not stacked) */}
             {forecastItems.filter(i => i.type === 'loan').map(item => {
               const key = `${item.type}-${item.id}`;
@@ -677,7 +709,7 @@ export default function Forecast() {
       </div>
 
       {/* Editable Items Tables */}
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-4 gap-4">
         {/* Loans */}
         <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
           <h3 className="text-lg font-semibold mb-3 text-red-400">Loans</h3>
@@ -816,6 +848,49 @@ export default function Forecast() {
           <div className="mt-3 pt-3 border-t border-gray-600">
             <div className="text-sm text-gray-400">Total Investments</div>
             <div className="text-xl font-bold text-blue-400">{formatMoney(totalCurrentInvestments)}</div>
+          </div>
+        </div>
+
+        {/* Home Equity */}
+        <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+          <h3 className="text-lg font-semibold mb-3 text-purple-400">Home Equity</h3>
+          {forecastItems.filter(i => i.type === 'homeEquity').length === 0 ? (
+            <p className="text-gray-500 text-sm">No mortgage with a home value set</p>
+          ) : (
+            <div className="space-y-3">
+              {forecastItems.filter(i => i.type === 'homeEquity').map(item => {
+                const key = `homeEquity-${item.id}`;
+                const loan = loans.find((l: Loan) => l.id === item.id);
+                const netEquity = item.currentBalance - (loan?.remaining_balance || 0);
+                return (
+                  <div key={key} className="bg-gray-700/50 rounded p-3">
+                    <div className="font-medium mb-2">{item.name}</div>
+                    <div className="text-sm text-gray-400 mb-1">
+                      Equity: {formatMoney(netEquity)}
+                    </div>
+                    {!!loan?.remaining_balance && (
+                      <div className="text-xs text-gray-500 mb-2">
+                        Home value: {formatMoney(item.currentBalance)} · Mortgage: {formatMoney(loan.remaining_balance)}
+                      </div>
+                    )}
+                    <div>
+                      <label className="block text-xs text-gray-500 mb-1">Appreciation (%/yr)</label>
+                      <Input
+                        type="number"
+                        step="0.1"
+                        value={item.interestRate}
+                        onChange={(e) => updateItemOverride(key, 'rate', parseFloat(e.target.value) || 0)}
+                        className="text-sm"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <div className="mt-3 pt-3 border-t border-gray-600">
+            <div className="text-sm text-gray-400">Total Home Equity</div>
+            <div className="text-xl font-bold text-purple-400">{formatMoney(totalCurrentHomeEquityNet)}</div>
           </div>
         </div>
       </div>

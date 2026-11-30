@@ -13,6 +13,7 @@ import type {
   SubscriptionPriceChange,
   RecurringChargeSuggestion,
   Portfolio,
+  PortfolioValue,
   StockHolding,
   CryptoHolding,
   Budget,
@@ -356,9 +357,17 @@ export const api = {
   portfolios: {
     list: () => fetchJson<Portfolio[]>(`${API_BASE}/portfolios`),
 
-    create: (data: { name: string; count_in_networth?: boolean }) =>
+    values: () => fetchJson<PortfolioValue[]>(`${API_BASE}/portfolios/values`),
+
+    create: (data: { name: string; description?: string; count_in_networth?: boolean; cash_balance?: number }) =>
       fetchJson<Portfolio>(`${API_BASE}/portfolios`, {
         method: 'POST',
+        body: JSON.stringify(data),
+      }),
+
+    update: (id: number, data: { name?: string; description?: string; count_in_networth?: boolean; cash_balance?: number }) =>
+      fetchJson<{ status: string }>(`${API_BASE}/portfolios/${id}`, {
+        method: 'PUT',
         body: JSON.stringify(data),
       }),
 
@@ -584,6 +593,7 @@ export const api = {
         avgVolume?: number;
         sector?: string;
         industry?: string;
+        lastUpdated?: string;
       }>(`${API_BASE}/stocks/${symbol}/quote`),
 
     history: (symbol: string, period?: string) =>
@@ -637,7 +647,7 @@ export const api = {
   // Crypto
   crypto: {
     price: (coinId: string) =>
-      fetchJson<{ usd: number; usd_24h_change?: number }>(`${API_BASE}/crypto/${coinId}/price`),
+      fetchJson<{ usd: number; usd_24h_change?: number; lastUpdated?: string }>(`${API_BASE}/crypto/${coinId}/price`),
 
     history: (coinId: string, period?: string) =>
       fetchJson<{

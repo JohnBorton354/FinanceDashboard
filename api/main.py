@@ -40,7 +40,7 @@ from models import (
     SubscriptionCreate, SubscriptionUpdate, SubscriptionResponse,
     SubscriptionSpendingPoint, SubscriptionPriceChange, RecurringChargeSuggestion,
     DismissSuggestionRequest,
-    PortfolioCreate, PortfolioResponse,
+    PortfolioCreate, PortfolioUpdate, PortfolioResponse, PortfolioValue,
     StockHoldingCreate, StockHoldingResponse,
     CryptoHoldingCreate, CryptoHoldingResponse,
     BudgetCreate, BudgetResponse,
@@ -747,16 +747,96 @@ def get_portfolios():
     return data_manager.get_portfolios()
 
 
+@app.get("/api/portfolios/values", response_model=List[PortfolioValue])
+def get_portfolio_values():
+    """Per-portfolio market value - same price sources as /dashboard/summary's
+    total_investments (get_all_securities_with_data/get_all_crypto_with_data
+    cached prices, falling back to cost basis), just grouped by portfolio_id
+    instead of summed globally, so these always sum to that same grand
+    total. Includes an 'Unassigned' bucket (portfolio_id null in the
+    response) for holdings with no portfolio assigned."""
+    portfolios = data_manager.get_portfolios()
+    stock_holdings_df = data_manager.get_stock_holdings_df()
+    crypto_holdings_df = data_manager.get_crypto_holdings_df()
+    stock_prices = {s['symbol']: s['price'] for s in data_manager.get_all_securities_with_data() if s.get('price')}
+    crypto_prices = {c['coin_id']: c['price'] for c in data_manager.get_all_crypto_with_data() if c.get('price')}
+
+    def stock_value_for(portfolio_id: Optional[int]) -> float:
+        if stock_holdings_df.empty:
+            return 0.0
+        rows = stock_holdings_df[stock_holdings_df['portfolio_id'] == portfolio_id] if portfolio_id is not None \
+            else stock_holdings_df[stock_holdings_df['portfolio_id'].isna()]
+        return sum(
+            h['shares'] * (stock_prices.get(h['symbol']) or h['purchase_price'] or 0)
+            for _, h in rows.iterrows()
+        )
+
+    def crypto_value_for(portfolio_id: Optional[int]) -> float:
+        if crypto_holdings_df.empty:
+            return 0.0
+        rows = crypto_holdings_df[crypto_holdings_df['portfolio_id'] == portfolio_id] if portfolio_id is not None \
+            else crypto_holdings_df[crypto_holdings_df['portfolio_id'].isna()]
+        return sum(
+            h['amount'] * (crypto_prices.get(h['coin_id']) or h['purchase_price'] or 0)
+            for _, h in rows.iterrows()
+        )
+
+    results = []
+    for p in portfolios:
+        stock_value = stock_value_for(p['id'])
+        crypto_value = crypto_value_for(p['id'])
+        cash_balance = p.get('cash_balance') or 0
+        results.append({
+            "portfolio_id": p['id'],
+            "name": p['name'],
+            "stock_value": stock_value,
+            "crypto_value": crypto_value,
+            "cash_balance": cash_balance,
+            "total_value": stock_value + crypto_value + cash_balance,
+        })
+
+    unassigned_stock = stock_value_for(None)
+    unassigned_crypto = crypto_value_for(None)
+    if unassigned_stock or unassigned_crypto:
+        results.append({
+            "portfolio_id": None,
+            "name": "Unassigned",
+            "stock_value": unassigned_stock,
+            "crypto_value": unassigned_crypto,
+            "cash_balance": 0,
+            "total_value": unassigned_stock + unassigned_crypto,
+        })
+
+    return results
+
+
 @app.post("/api/portfolios")
 def create_portfolio(portfolio: PortfolioCreate):
     """Create a new portfolio"""
     new_id = data_manager.create_portfolio(
         name=portfolio.name,
-        count_in_networth=portfolio.count_in_networth
+        description=portfolio.description,
+        count_in_networth=portfolio.count_in_networth,
+        cash_balance=portfolio.cash_balance
     )
     if not new_id:
         raise HTTPException(status_code=400, detail="Failed to create portfolio")
     return {"id": new_id, **portfolio.model_dump()}
+
+
+@app.put("/api/portfolios/{portfolio_id}")
+def update_portfolio(portfolio_id: int, portfolio: PortfolioUpdate):
+    """Update a portfolio's name/description/count_in_networth/cash_balance"""
+    success = data_manager.update_portfolio(
+        portfolio_id,
+        name=portfolio.name,
+        description=portfolio.description,
+        count_in_networth=portfolio.count_in_networth,
+        cash_balance=portfolio.cash_balance,
+    )
+    if not success:
+        raise HTTPException(status_code=404, detail="Portfolio not found or no changes provided")
+    return {"status": "updated", "id": portfolio_id}
 
 
 @app.delete("/api/portfolios/{portfolio_id}")
@@ -1021,16 +1101,22 @@ def get_crypto_period_changes(period: str = "1mo"):
 
 @app.get("/api/crypto/{coin_id}/price")
 def get_crypto_price(coin_id: str):
-    """Get current crypto price from CoinGecko"""
+    """Get current crypto price from the cached DB data (same source as
+    /crypto/cached) - fast and reliable, no live CoinGecko call on every
+    click. Previously called a CryptoCache.get_price() that doesn't exist
+    and always 400'd."""
     try:
-        from crypto_cache import CryptoCache
-        cache = CryptoCache()
-        price_data = cache.get_price(coin_id)
-        if not price_data:
-            raise HTTPException(status_code=404, detail="Crypto not found")
-        return price_data
-    except ImportError:
-        raise HTTPException(status_code=500, detail="Crypto cache not available")
+        cryptos = data_manager.get_all_crypto_with_data()
+        match = next((c for c in cryptos if c['coin_id'] == coin_id), None)
+        if not match or match.get('price') is None:
+            raise HTTPException(status_code=404, detail="Crypto not found - try refreshing")
+        return {
+            "usd": match['price'],
+            "usd_24h_change": match.get('change_percent'),
+            "lastUpdated": match.get('last_updated'),
+        }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -1855,7 +1941,34 @@ def export_to_csv(import_source_id: Optional[int] = None):
 
 @app.get("/api/stocks/{symbol}/quote")
 def get_stock_quote(symbol: str):
-    """Get current stock price and fundamentals"""
+    """Get current stock price and fundamentals - cached DB data first (fast,
+    reliable, same source as /stocks/cached), falling back to a live Yahoo
+    Finance call only when this symbol has never been cached (e.g. a
+    first-time discovery search). The live call is what previously made
+    every click slow and occasionally fail outright (yfinance rate limiting/
+    API flakiness), blocking the whole detail panel including its
+    already-fast, already-cached history chart."""
+    securities = data_manager.get_all_securities_with_data()
+    cached = next((s for s in securities if s['symbol'] == symbol), None)
+    if cached and cached.get('price') is not None:
+        return {
+            "symbol": symbol,
+            "price": cached['price'],
+            "name": cached.get('name'),
+            "change": cached.get('change'),
+            "changePercent": cached.get('change_percent'),
+            "marketCap": cached.get('market_cap'),
+            "pe": cached.get('pe_ratio'),
+            "pb": None,
+            "dividendYield": None,
+            "fiftyTwoWeekHigh": None,
+            "fiftyTwoWeekLow": None,
+            "volume": None,
+            "avgVolume": None,
+            "sector": cached.get('sector'),
+            "industry": None,
+            "lastUpdated": cached.get('last_updated'),
+        }
     try:
         from stock_cache import rate_limited_ticker
         ticker = rate_limited_ticker(symbol)
@@ -1876,6 +1989,7 @@ def get_stock_quote(symbol: str):
             "avgVolume": info.get('averageVolume'),
             "sector": info.get('sector'),
             "industry": info.get('industry'),
+            "lastUpdated": None,
         }
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))

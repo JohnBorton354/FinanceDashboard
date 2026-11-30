@@ -174,6 +174,7 @@ function AmortizationChart({ balance, rate, monthlyPayment }: { balance: number;
               labelStyle={{ color: '#9ca3af' }}
               formatter={(value: number) => [`$${value.toLocaleString()}`, 'Balance']}
               labelFormatter={(label) => `Month ${label}`}
+              position={{ y: 0 }}
             />
             <Area
               type="monotone"
@@ -223,16 +224,17 @@ function EquityChart({
   const monthlyExtras = totalMonthlyCost(0, homeValue, costFields);
   // Home value compounds monthly from appreciationRate (annual %, can be
   // negative for depreciation) the same way calculateAmortization compounds
-  // interest - equity each month is then this month's (possibly grown/
-  // shrunk) home value minus the remaining balance, and the month-over-
-  // month equity change splits cleanly into "from paydown" (principal) and
-  // "from appreciation" (the home value's own change that month).
+  // interest - equity each month is the (possibly grown/shrunk) home value
+  // minus the remaining balance. appreciationGain is the bonus equity that
+  // month's principal paydown is worth once scaled up by how much the home
+  // has appreciated since purchase: principalGain * (currentHomeValue /
+  // homeValue - 1) - a dollar of paydown today is worth more than a dollar
+  // of paydown at the original purchase price once the home's appreciated.
   //
   // "Effective cost accounting for change in net worth" = payment + extras
   // - principalGain - appreciationGain: the principal portion of the
-  // payment isn't a real cost (it converts cash into home equity), and
-  // appreciation is a real change in net worth too (a gain reduces the
-  // effective cost further, a loss/depreciation increases it) - so
+  // payment isn't a real cost (it converts cash into home equity), and the
+  // appreciation bonus on that paydown is a real gain too - so
   // interest + extras - appreciationGain, since payment - principalGain
   // already equals interest.
   const monthlyAppreciation = appreciationRate / 100 / 12;
@@ -240,9 +242,10 @@ function EquityChart({
   let cumulativeInterest = 0;
   const data = balanceData.map((p, idx) => {
     const currentHomeValue = idx === 0 ? homeValue : previousHomeValue * (1 + monthlyAppreciation);
-    const appreciationGain = Math.round((currentHomeValue - previousHomeValue) * 100) / 100;
     previousHomeValue = currentHomeValue;
     cumulativeInterest = Math.round((cumulativeInterest + p.interest) * 100) / 100;
+    const pctIncrease = homeValue > 0 ? (currentHomeValue / homeValue - 1) : 0;
+    const appreciationGain = Math.round((p.principal * pctIncrease) * 100) / 100;
     return {
       month: p.month,
       equity: Math.round((currentHomeValue - p.balance) * 100) / 100,
@@ -310,18 +313,19 @@ function EquityChart({
                     <div style={{ color: '#9ca3af', fontSize: '0.75rem', marginBottom: '2px' }}>Month {label}</div>
                     <div style={{ color: '#6bcf7f' }}>Equity: {formatMoney(point.equity)}</div>
                     <div style={{ color: '#f59e0b' }}>Interest paid to date: {formatMoney(point.interestPaid)}</div>
-                    <div style={{ color: '#ffd700' }} title="Payment + taxes/insurance/HOA/upkeep - principal paid off - equity gained from appreciation that month">
+                    <div style={{ color: '#ffd700' }} title="Payment + taxes/insurance/HOA/upkeep - principal paid off - appreciation bonus on that paydown">
                       Effective monthly cost: {formatMoney(point.effectiveCost)}
                     </div>
                     <div style={{ color: '#9ca3af', fontSize: '0.75rem', marginTop: '4px' }}>
                       This month: +{formatMoney(point.principalGain)} paydown
                       {point.appreciationGain !== 0 && (
-                        <>, {point.appreciationGain >= 0 ? '+' : '-'}{formatMoney(Math.abs(point.appreciationGain))} appreciation</>
+                        <>, {point.appreciationGain >= 0 ? '+' : '-'}{formatMoney(Math.abs(point.appreciationGain))} appreciation bonus</>
                       )}
                     </div>
                   </div>
                 );
               }}
+              position={{ y: 0 }}
             />
             <Legend
               verticalAlign="top"

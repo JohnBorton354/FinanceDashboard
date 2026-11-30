@@ -135,8 +135,18 @@ export interface RecurringChargeSuggestion {
 export interface Portfolio {
   id: number;
   name: string;
+  description?: string | null;
   count_in_networth?: number;
   cash_balance?: number;
+}
+
+export interface PortfolioValue {
+  portfolio_id: number | null;
+  name: string;
+  stock_value: number;
+  crypto_value: number;
+  cash_balance: number;
+  total_value: number;
 }
 
 export interface StockHolding {

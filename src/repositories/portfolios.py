@@ -20,23 +20,23 @@ from typing import Dict, List, Optional
 class PortfoliosMixin:
 
     def create_portfolio(self, name: str, description: str = None,
-                         count_in_networth: bool = True) -> Optional[int]:
+                         count_in_networth: bool = True, cash_balance: float = 0) -> Optional[int]:
         """Create a new portfolio"""
         self.logger.debug("Entered")
         try:
             with self.get_connection() as conn:
                 cursor = conn.cursor()
                 cursor.execute('''
-                    INSERT INTO portfolios (name, description, count_in_networth)
-                    VALUES (?, ?, ?)
-                ''', (name, description, 1 if count_in_networth else 0))
+                    INSERT INTO portfolios (name, description, count_in_networth, cash_balance)
+                    VALUES (?, ?, ?, ?)
+                ''', (name, description, 1 if count_in_networth else 0, cash_balance))
                 return cursor.lastrowid
         except Exception as e:
             self.logger.error(f"Error creating portfolio: {e}")
             return None
 
     def update_portfolio(self, portfolio_id: int, name: str = None, description: str = None,
-                        count_in_networth: bool = None) -> bool:
+                        count_in_networth: bool = None, cash_balance: float = None) -> bool:
         """Update a portfolio"""
         self.logger.debug("Entered")
         try:
@@ -53,6 +53,9 @@ class PortfoliosMixin:
                 if count_in_networth is not None:
                     updates.append("count_in_networth = ?")
                     values.append(1 if count_in_networth else 0)
+                if cash_balance is not None:
+                    updates.append("cash_balance = ?")
+                    values.append(cash_balance)
                 if updates:
                     updates.append("updated_at = CURRENT_TIMESTAMP")
                     values.append(portfolio_id)

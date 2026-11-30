@@ -197,15 +197,15 @@ const DISCOVERY_CRYPTO: Array<{ coinId: string; symbol: string; name: string }> 
   { coinId: 'algorand', symbol: 'ALGO', name: 'Algorand' },
 ];
 
-type InvestmentTab = 'stockSummary' | 'stocks' | 'crypto' | 'portfolio' | 'portfolios';
+type InvestmentTab = 'stockSummary' | 'stocks' | 'crypto' | 'portfolio' | 'market' | 'portfolios';
 
 export default function Investments() {
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<InvestmentTab>('stockSummary');
+  const [activeTab, setActiveTab] = useState<InvestmentTab>('portfolio');
   const [showAddPortfolio, setShowAddPortfolio] = useState(false);
   const [showAddStock, setShowAddStock] = useState(false);
   const [showAddCrypto, setShowAddCrypto] = useState(false);
-  const [, setEditPortfolio] = useState<Portfolio | null>(null);
+  const [editPortfolio, setEditPortfolio] = useState<Portfolio | null>(null);
 
   // Global time period filter (applies across all tabs)
   const [globalPeriod, setGlobalPeriod] = useState('1mo');
@@ -495,18 +495,38 @@ export default function Investments() {
     return map;
   }, [holdingCryptoIds, liveCryptoPrices, cachedCrypto]);
 
+  // Which portfolio the Portfolio Summary tab's value cards/breakdown are
+  // scoped to - 'all' combines everything (unchanged default behavior),
+  // 'unassigned' is holdings with no portfolio_id, otherwise a specific
+  // portfolio's id. Only narrows portfolioTotals below (and whatever reads
+  // it) - realized gains/tax-loss-harvesting stay global, they're not
+  // tracked per-portfolio on the backend.
+  const [portfolioFilter, setPortfolioFilter] = useState<number | 'all' | 'unassigned'>('all');
+
+  const filteredStockHoldings = useMemo(() => {
+    if (portfolioFilter === 'all') return stockHoldings;
+    if (portfolioFilter === 'unassigned') return stockHoldings.filter((h: StockHolding) => h.portfolio_id == null);
+    return stockHoldings.filter((h: StockHolding) => h.portfolio_id === portfolioFilter);
+  }, [stockHoldings, portfolioFilter]);
+
+  const filteredCryptoHoldings = useMemo(() => {
+    if (portfolioFilter === 'all') return cryptoHoldings;
+    if (portfolioFilter === 'unassigned') return cryptoHoldings.filter((h: CryptoHolding) => h.portfolio_id == null);
+    return cryptoHoldings.filter((h: CryptoHolding) => h.portfolio_id === portfolioFilter);
+  }, [cryptoHoldings, portfolioFilter]);
+
   // Calculate portfolio totals
   const portfolioTotals = useMemo(() => {
     let stockValue = 0;
     let stockCost = 0;
-    stockHoldings.forEach((h: StockHolding) => {
+    filteredStockHoldings.forEach((h: StockHolding) => {
       stockCost += h.shares * h.purchase_price;
       stockValue += h.shares * (holdingStockPrices[h.symbol] || h.purchase_price);
     });
 
     let cryptoValue = 0;
     let cryptoCost = 0;
-    cryptoHoldings.forEach((h: CryptoHolding) => {
+    filteredCryptoHoldings.forEach((h: CryptoHolding) => {
       cryptoCost += h.amount * h.purchase_price;
       cryptoValue += h.amount * (holdingCryptoPrices[h.coin_id] || h.purchase_price);
     });
@@ -517,7 +537,7 @@ export default function Investments() {
     const totalGainPercent = totalCost > 0 ? (totalGain / totalCost) * 100 : 0;
 
     return { stockValue, stockCost, cryptoValue, cryptoCost, totalValue, totalCost, totalGain, totalGainPercent };
-  }, [stockHoldings, cryptoHoldings, holdingStockPrices, holdingCryptoPrices]);
+  }, [filteredStockHoldings, filteredCryptoHoldings, holdingStockPrices, holdingCryptoPrices]);
 
   // Calculate sector performance from cached stocks
   const sectorPerformance = useMemo(() => {
@@ -732,7 +752,7 @@ export default function Investments() {
 
   // Mutations
   const createPortfolioMutation = useMutation({
-    mutationFn: (data: { name: string; count_in_networth: boolean }) => api.portfolios.create(data),
+    mutationFn: (data: { name: string; count_in_networth: boolean; cash_balance?: number }) => api.portfolios.create(data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['portfolios'] });
       setShowAddPortfolio(false);
@@ -745,6 +765,16 @@ export default function Investments() {
       queryClient.invalidateQueries({ queryKey: ['portfolios'] });
       queryClient.invalidateQueries({ queryKey: ['stock-holdings'] });
       queryClient.invalidateQueries({ queryKey: ['crypto-holdings'] });
+    },
+  });
+
+  const updatePortfolioMutation = useMutation({
+    mutationFn: ({ id, data }: { id: number; data: { name: string; description?: string; count_in_networth: boolean; cash_balance?: number } }) =>
+      api.portfolios.update(id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['portfolios'] });
+      queryClient.invalidateQueries({ queryKey: ['portfolio-values'] });
+      setEditPortfolio(null);
     },
   });
 
@@ -843,6 +873,21 @@ export default function Investments() {
     createPortfolioMutation.mutate({
       name: formData.get('name') as string,
       count_in_networth: formData.get('count_in_networth') === 'on',
+      cash_balance: parseFloat(formData.get('cash_balance') as string) || 0,
+    });
+  };
+
+  const handleEditPortfolio = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!editPortfolio) return;
+    const formData = new FormData(e.currentTarget);
+    updatePortfolioMutation.mutate({
+      id: editPortfolio.id,
+      data: {
+        name: formData.get('name') as string,
+        count_in_networth: formData.get('count_in_networth') === 'on',
+        cash_balance: parseFloat(formData.get('cash_balance') as string) || 0,
+      },
     });
   };
 
@@ -878,10 +923,11 @@ export default function Investments() {
   const sectors = ['All', 'Technology', 'Healthcare', 'Finance', 'Consumer', 'Energy', 'Industrial', 'Communication', 'Materials', 'Utilities', 'Real Estate'];
 
   const tabs = [
+    { id: 'portfolio' as const, label: 'Portfolio Summary', icon: TrendingUp },
     { id: 'stockSummary' as const, label: 'Stock Summary', icon: BarChart3 },
     { id: 'stocks' as const, label: 'Stocks', icon: Briefcase },
     { id: 'crypto' as const, label: 'Crypto', icon: Bitcoin },
-    { id: 'portfolio' as const, label: 'Portfolio Summary', icon: TrendingUp },
+    { id: 'market' as const, label: 'Market', icon: Search },
     { id: 'portfolios' as const, label: 'Manage Portfolios', icon: Settings },
   ];
 
@@ -896,6 +942,16 @@ export default function Investments() {
   const { data: taxLossData } = useQuery({
     queryKey: ['tax-loss-harvesting'],
     queryFn: () => api.investments.taxLossHarvesting(),
+    enabled: activeTab === 'portfolio',
+  });
+
+  // Per-portfolio value breakdown (Retirement/HSA/Personal etc., plus an
+  // "Unassigned" bucket) - lets the Portfolio Summary tab show a combined
+  // total and let you click through individual portfolios, instead of
+  // always lumping every holding together.
+  const { data: portfolioValues = [] } = useQuery({
+    queryKey: ['portfolio-values'],
+    queryFn: () => api.portfolios.values(),
     enabled: activeTab === 'portfolio',
   });
 
@@ -1162,6 +1218,39 @@ export default function Investments() {
       {/* Portfolio Summary Tab */}
       {activeTab === 'portfolio' && (
         <div className="space-y-6">
+          {/* Portfolio Switcher - click through individual portfolios
+              (Retirement/HSA/Personal etc.) or view them combined. Narrows
+              portfolioTotals below; Realized Gain/Loss and tax-loss
+              harvesting stay global regardless of selection. */}
+          {portfolioValues.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              <button
+                onClick={() => setPortfolioFilter('all')}
+                className={`px-4 py-2 rounded-lg border text-left transition-colors ${
+                  portfolioFilter === 'all' ? 'bg-primary/20 border-primary' : 'bg-gray-800 border-gray-700 hover:border-gray-600'
+                }`}
+              >
+                <div className="text-xs text-gray-400">All Portfolios</div>
+                <div className="font-semibold">{formatMoney(portfolioValues.reduce((sum, p) => sum + p.total_value, 0))}</div>
+              </button>
+              {portfolioValues.map((p) => {
+                const filterValue = p.portfolio_id ?? 'unassigned';
+                return (
+                  <button
+                    key={filterValue}
+                    onClick={() => setPortfolioFilter(filterValue)}
+                    className={`px-4 py-2 rounded-lg border text-left transition-colors ${
+                      portfolioFilter === filterValue ? 'bg-primary/20 border-primary' : 'bg-gray-800 border-gray-700 hover:border-gray-600'
+                    }`}
+                  >
+                    <div className="text-xs text-gray-400">{p.name}</div>
+                    <div className="font-semibold">{formatMoney(p.total_value)}</div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Portfolio Value Cards */}
           <div className="grid grid-cols-5 gap-4">
             <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
@@ -1206,7 +1295,7 @@ export default function Investments() {
                 {portfolioTotals.stockValue - portfolioTotals.stockCost >= 0 ? '+' : ''}
                 {formatMoney(portfolioTotals.stockValue - portfolioTotals.stockCost)}
               </div>
-              <div className="text-sm text-gray-400 mt-1">{stockHoldings.length} positions</div>
+              <div className="text-sm text-gray-400 mt-1">{filteredStockHoldings.length} positions</div>
             </div>
             <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
               <div className="flex items-center gap-2 mb-2">
@@ -1218,7 +1307,7 @@ export default function Investments() {
                 {portfolioTotals.cryptoValue - portfolioTotals.cryptoCost >= 0 ? '+' : ''}
                 {formatMoney(portfolioTotals.cryptoValue - portfolioTotals.cryptoCost)}
               </div>
-              <div className="text-sm text-gray-400 mt-1">{cryptoHoldings.length} positions</div>
+              <div className="text-sm text-gray-400 mt-1">{filteredCryptoHoldings.length} positions</div>
             </div>
           </div>
 
@@ -1253,10 +1342,10 @@ export default function Investments() {
                   </tr>
                 </thead>
                 <tbody>
-                  {stockHoldings.length === 0 ? (
+                  {filteredStockHoldings.length === 0 ? (
                     <tr><td colSpan={4} className="p-4 text-center text-gray-400">No stock holdings</td></tr>
                   ) : (
-                    stockHoldings.slice(0, 8).map((h: StockHolding) => {
+                    filteredStockHoldings.slice(0, 8).map((h: StockHolding) => {
                       const price = holdingStockPrices[h.symbol] || h.purchase_price;
                       const value = h.shares * price;
                       const gain = value - (h.shares * h.purchase_price);
@@ -1299,10 +1388,10 @@ export default function Investments() {
                   </tr>
                 </thead>
                 <tbody>
-                  {cryptoHoldings.length === 0 ? (
+                  {filteredCryptoHoldings.length === 0 ? (
                     <tr><td colSpan={4} className="p-4 text-center text-gray-400">No crypto holdings</td></tr>
                   ) : (
-                    cryptoHoldings.slice(0, 8).map((h: CryptoHolding) => {
+                    filteredCryptoHoldings.slice(0, 8).map((h: CryptoHolding) => {
                       const price = holdingCryptoPrices[h.coin_id] || h.purchase_price;
                       const value = h.amount * price;
                       const gain = value - (h.amount * h.purchase_price);
@@ -1473,11 +1562,14 @@ export default function Investments() {
               <p className="text-sm text-gray-400">Set a target stock allocation % to see rebalancing suggestions.</p>
             )}
           </div>
+        </div>
+      )}
 
-          {/* Market Analysis Section */}
-          <div className="mt-8">
-            <h2 className="text-xl font-bold mb-4">Market Analysis</h2>
-
+      {/* Market Tab - market-wide info (sector performance, crypto market
+          cap tiers, recommendations) that isn't specific to the user's own
+          holdings, kept separate from the Portfolio Summary tab above. */}
+      {activeTab === 'market' && (
+        <div className="space-y-6">
             {/* Sector Performance */}
             <div className="bg-gray-800 rounded-lg border border-gray-700 p-4 mb-6">
               <h3 className="text-lg font-semibold mb-3">Sector Performance</h3>
@@ -1622,7 +1714,6 @@ export default function Investments() {
                 </div>
               </div>
             </div>
-          </div>
         </div>
       )}
 
@@ -1734,6 +1825,7 @@ export default function Investments() {
                 symbol={selectedStock}
                 period={globalPeriod}
                 periodChangePercent={stockPeriodChanges[selectedStock]}
+                cachedStocks={cachedStocks}
                 onAddToPortfolio={(symbol, price) => {
                   setPrefillStock({ symbol, price });
                   setShowAddStock(true);
@@ -1844,6 +1936,7 @@ export default function Investments() {
                 coinId={selectedCrypto}
                 period={globalPeriod}
                 periodChangePercent={cryptoPeriodChanges[selectedCrypto]}
+                cachedCrypto={cachedCrypto}
                 onAddToPortfolio={(coinId, symbol, price) => {
                   setPrefillCrypto({ coinId, symbol, price });
                   setShowAddCrypto(true);
@@ -2037,6 +2130,7 @@ export default function Investments() {
       <Modal isOpen={showAddPortfolio} onClose={() => setShowAddPortfolio(false)} title="Create Portfolio">
         <form onSubmit={handleAddPortfolio} className="space-y-4">
           <Input name="name" label="Portfolio Name" required />
+          <Input name="cash_balance" type="number" step="0.01" label="Cash Balance (uninvested)" defaultValue="0" />
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" name="count_in_networth" defaultChecked className="rounded" />
             Include in Net Worth
@@ -2046,6 +2140,25 @@ export default function Investments() {
               {createPortfolioMutation.isPending ? 'Creating...' : 'Create Portfolio'}
             </Button>
             <Button type="button" variant="secondary" onClick={() => setShowAddPortfolio(false)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal isOpen={!!editPortfolio} onClose={() => setEditPortfolio(null)} title="Edit Portfolio">
+        <form onSubmit={handleEditPortfolio} className="space-y-4">
+          <Input name="name" label="Portfolio Name" defaultValue={editPortfolio?.name} required />
+          <Input name="cash_balance" type="number" step="0.01" label="Cash Balance (uninvested)" defaultValue={editPortfolio?.cash_balance ?? 0} />
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="count_in_networth" defaultChecked={!!editPortfolio?.count_in_networth} className="rounded" />
+            Include in Net Worth
+          </label>
+          <div className="flex gap-2 pt-4">
+            <Button type="submit" variant="success" className="flex-1" disabled={updatePortfolioMutation.isPending}>
+              {updatePortfolioMutation.isPending ? 'Saving...' : 'Save Changes'}
+            </Button>
+            <Button type="button" variant="secondary" onClick={() => setEditPortfolio(null)}>
               Cancel
             </Button>
           </div>
@@ -2341,13 +2454,14 @@ function CryptoDiscoveryRow({ crypto, isSelected, onClick }: {
 }
 
 // Stock Detail Panel Component
-function StockDetailPanel({ symbol, period, periodChangePercent, onAddToPortfolio }: {
+function StockDetailPanel({ symbol, period, periodChangePercent, cachedStocks, onAddToPortfolio }: {
   symbol: string;
   period: string;
   periodChangePercent?: number;
+  cachedStocks: { symbol: string; name: string; price?: number; marketCap?: number; pe?: number; sector?: string; lastUpdated?: string }[];
   onAddToPortfolio: (symbol: string, price: number) => void;
 }) {
-  const { data: quote, isLoading: quoteLoading } = useQuery({
+  const { data: rawQuote, isLoading: quoteLoading } = useQuery({
     queryKey: ['stock-quote', symbol],
     queryFn: () => api.stocks.quote(symbol),
     staleTime: 5 * 60 * 1000,
@@ -2365,7 +2479,22 @@ function StockDetailPanel({ symbol, period, periodChangePercent, onAddToPortfoli
   const isStale = historyResponse?.stale || false;
   const staleMessage = historyResponse?.message;
 
-  if (quoteLoading) {
+  // The quote query (slow/occasionally-unreliable, even with the backend now
+  // preferring cached data) shouldn't block the whole panel - the page
+  // already loaded this same symbol's row via the bulk /stocks/cached call,
+  // so fall back to that instead of a dead end if the quote query fails.
+  const cachedFallback = cachedStocks.find((s) => s.symbol === symbol);
+  const quote = rawQuote ?? (cachedFallback?.price !== undefined ? {
+    symbol,
+    price: cachedFallback.price,
+    name: cachedFallback.name || symbol,
+    marketCap: cachedFallback.marketCap,
+    pe: cachedFallback.pe,
+    sector: cachedFallback.sector,
+    lastUpdated: cachedFallback.lastUpdated,
+  } : undefined);
+
+  if (quoteLoading && !quote) {
     return (
       <div className="bg-gray-800 rounded-lg p-8 border border-gray-700 text-center">
         <div className="animate-spin w-8 h-8 border-4 border-primary border-t-transparent rounded-full mx-auto mb-4" />
@@ -2412,6 +2541,11 @@ function StockDetailPanel({ symbol, period, periodChangePercent, onAddToPortfoli
           </span>
           <span className="text-sm text-gray-500">{periodLabel}</span>
         </div>
+        {quote.lastUpdated && (
+          <div className="text-xs text-gray-500 mt-1">
+            Last updated {new Date(quote.lastUpdated.replace(' ', 'T')).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+          </div>
+        )}
       </div>
 
       {/* Chart */}
@@ -2508,15 +2642,16 @@ function StockDetailPanel({ symbol, period, periodChangePercent, onAddToPortfoli
 }
 
 // Crypto Detail Panel Component
-function CryptoDetailPanel({ coinId, period, periodChangePercent, onAddToPortfolio }: {
+function CryptoDetailPanel({ coinId, period, periodChangePercent, cachedCrypto, onAddToPortfolio }: {
   coinId: string;
   period: string;
   periodChangePercent?: number;
+  cachedCrypto: { coinId: string; price?: number; lastUpdated?: string }[];
   onAddToPortfolio: (coinId: string, symbol: string, price: number) => void;
 }) {
   const cryptoInfo = DISCOVERY_CRYPTO.find(c => c.coinId === coinId);
 
-  const { data: priceData, isLoading: priceLoading } = useQuery({
+  const { data: rawPriceData, isLoading: priceLoading } = useQuery({
     queryKey: ['crypto-price', coinId],
     queryFn: () => api.crypto.price(coinId),
     staleTime: 5 * 60 * 1000,
@@ -2534,7 +2669,16 @@ function CryptoDetailPanel({ coinId, period, periodChangePercent, onAddToPortfol
   const isStale = historyResponse?.stale || false;
   const staleMessage = historyResponse?.message;
 
-  if (priceLoading) {
+  // Same reasoning as StockDetailPanel - don't let the price query block the
+  // whole panel when the page already loaded this coin's row in bulk.
+  const cachedFallback = cachedCrypto.find((c) => c.coinId === coinId);
+  const priceData = rawPriceData ?? (cachedFallback?.price !== undefined ? {
+    usd: cachedFallback.price,
+    usd_24h_change: undefined,
+    lastUpdated: cachedFallback.lastUpdated,
+  } : undefined);
+
+  if (priceLoading && !priceData) {
     return (
       <div className="bg-gray-800 rounded-lg p-8 border border-gray-700 text-center">
         <div className="animate-spin w-8 h-8 border-4 border-primary border-t-transparent rounded-full mx-auto mb-4" />
@@ -2579,6 +2723,11 @@ function CryptoDetailPanel({ coinId, period, periodChangePercent, onAddToPortfol
           </span>
           <span className="text-sm text-gray-500">{periodLabel}</span>
         </div>
+        {priceData.lastUpdated && (
+          <div className="text-xs text-gray-500 mt-1">
+            Last updated {new Date(priceData.lastUpdated.replace(' ', 'T')).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+          </div>
+        )}
       </div>
 
       {/* Chart */}
