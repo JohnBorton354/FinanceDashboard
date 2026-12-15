@@ -208,8 +208,13 @@ class SecurityCache:
             '1d': 1, '5d': 7, '1w': 7, '1mo': 30, '3mo': 90,
             '6mo': 180, '1y': 365, '2y': 730, '5y': 1825,
         }
-        start_date = end_date - timedelta(days=period_days.get(period, 30))
-        start_str = start_date.strftime('%Y-%m-%d')
+        # 'all' means from inception - no lower bound needed, every row in
+        # the price table already satisfies date >= this sentinel.
+        if period == 'all':
+            start_str = '0001-01-01'
+        else:
+            start_date = end_date - timedelta(days=period_days.get(period, 30))
+            start_str = start_date.strftime('%Y-%m-%d')
 
         with self.get_connection() as conn:
             cursor = conn.cursor()

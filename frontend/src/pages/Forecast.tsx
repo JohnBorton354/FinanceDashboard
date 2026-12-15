@@ -1,5 +1,5 @@
-import { useState, useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useState, useMemo, useEffect, useRef } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   AreaChart,
   Area,
@@ -46,8 +46,40 @@ export default function Forecast() {
   const [investmentReturnRate, setInvestmentReturnRate] = useState(7);
   const [withdrawLowestRateFirst, setWithdrawLowestRateFirst] = useState(true);
 
-  // Editable overrides for each item
+  // Editable overrides for each item - persisted to the backend (see
+  // savedOverrides/seeding effect and persistOverride below) so they
+  // survive a reload instead of living only in this component's state.
   const [itemOverrides, setItemOverrides] = useState<Record<string, { rate?: number; contribution?: number }>>({});
+  const queryClient = useQueryClient();
+
+  const { data: savedOverrides } = useQuery({
+    queryKey: ['forecast-overrides'],
+    queryFn: () => api.forecast.overrides(),
+  });
+
+  // Seed local state from the saved overrides exactly once, when they
+  // first load - after that, local state is the live source of truth for
+  // rendering (so typing stays instant) and persistOverride is what pushes
+  // a given edit back to the backend.
+  const seededOverridesRef = useRef(false);
+  useEffect(() => {
+    if (savedOverrides && !seededOverridesRef.current) {
+      seededOverridesRef.current = true;
+      const seeded: Record<string, { rate?: number; contribution?: number }> = {};
+      Object.entries(savedOverrides).forEach(([key, v]) => {
+        seeded[key] = { rate: v.rate ?? undefined, contribution: v.contribution ?? undefined };
+      });
+      setItemOverrides(seeded);
+    }
+  }, [savedOverrides]);
+
+  const saveOverrideMutation = useMutation({
+    mutationFn: ({ key, rate, contribution }: { key: string; rate?: number; contribution?: number }) =>
+      api.forecast.saveOverride(key, { rate, contribution }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['forecast-overrides'] });
+    },
+  });
 
   const { data: loans = [] } = useQuery({
     queryKey: ['loans'],
@@ -158,6 +190,15 @@ export default function Forecast() {
         [field]: value,
       },
     }));
+  };
+
+  // Pushes the current (already-updated-by-onChange) override for one item
+  // to the backend - called on blur rather than on every keystroke so
+  // typing stays responsive and persistence doesn't fire mid-edit.
+  const persistOverride = (key: string) => {
+    const override = itemOverrides[key];
+    if (!override) return;
+    saveOverrideMutation.mutate({ key, rate: override.rate, contribution: override.contribution });
   };
 
   const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -733,6 +774,7 @@ export default function Forecast() {
                           step="0.1"
                           value={item.interestRate}
                           onChange={(e) => updateItemOverride(key, 'rate', parseFloat(e.target.value) || 0)}
+                          onBlur={() => persistOverride(key)}
                           className="text-sm"
                         />
                       </div>
@@ -742,6 +784,7 @@ export default function Forecast() {
                           type="number"
                           value={item.monthlyContribution}
                           onChange={(e) => updateItemOverride(key, 'contribution', parseFloat(e.target.value) || 0)}
+                          onBlur={() => persistOverride(key)}
                           className="text-sm"
                         />
                       </div>
@@ -780,6 +823,7 @@ export default function Forecast() {
                           step="0.1"
                           value={item.interestRate}
                           onChange={(e) => updateItemOverride(key, 'rate', parseFloat(e.target.value) || 0)}
+                          onBlur={() => persistOverride(key)}
                           className="text-sm"
                         />
                       </div>
@@ -789,6 +833,7 @@ export default function Forecast() {
                           type="number"
                           value={item.monthlyContribution}
                           onChange={(e) => updateItemOverride(key, 'contribution', parseFloat(e.target.value) || 0)}
+                          onBlur={() => persistOverride(key)}
                           className="text-sm"
                         />
                       </div>
@@ -827,6 +872,7 @@ export default function Forecast() {
                           step="0.1"
                           value={item.interestRate}
                           onChange={(e) => updateItemOverride(key, 'rate', parseFloat(e.target.value) || 0)}
+                          onBlur={() => persistOverride(key)}
                           className="text-sm"
                         />
                       </div>
@@ -836,6 +882,7 @@ export default function Forecast() {
                           type="number"
                           value={item.monthlyContribution}
                           onChange={(e) => updateItemOverride(key, 'contribution', parseFloat(e.target.value) || 0)}
+                          onBlur={() => persistOverride(key)}
                           className="text-sm"
                         />
                       </div>
@@ -861,16 +908,15 @@ export default function Forecast() {
               {forecastItems.filter(i => i.type === 'homeEquity').map(item => {
                 const key = `homeEquity-${item.id}`;
                 const loan = loans.find((l: Loan) => l.id === item.id);
-                const netEquity = item.currentBalance - (loan?.remaining_balance || 0);
                 return (
                   <div key={key} className="bg-gray-700/50 rounded p-3">
                     <div className="font-medium mb-2">{item.name}</div>
                     <div className="text-sm text-gray-400 mb-1">
-                      Equity: {formatMoney(netEquity)}
+                      Equity: {formatMoney(item.currentBalance - (loan?.remaining_balance || 0))}
                     </div>
                     {!!loan?.remaining_balance && (
                       <div className="text-xs text-gray-500 mb-2">
-                        Home value: {formatMoney(item.currentBalance)} · Mortgage: {formatMoney(loan.remaining_balance)}
+                        Home value: {formatMoney(loan.home_value || 0)} · Mortgage: {formatMoney(loan.remaining_balance)}
                       </div>
                     )}
                     <div>
@@ -880,6 +926,7 @@ export default function Forecast() {
                         step="0.1"
                         value={item.interestRate}
                         onChange={(e) => updateItemOverride(key, 'rate', parseFloat(e.target.value) || 0)}
+                        onBlur={() => persistOverride(key)}
                         className="text-sm"
                       />
                     </div>

@@ -377,6 +377,17 @@ export const api = {
       }),
   },
 
+  // Forecast page's per-item rate/contribution overrides
+  forecast: {
+    overrides: () => fetchJson<Record<string, { rate: number | null; contribution: number | null }>>(`${API_BASE}/forecast/overrides`),
+
+    saveOverride: (itemKey: string, data: { rate?: number | null; contribution?: number | null }) =>
+      fetchJson<{ status: string }>(`${API_BASE}/forecast/overrides/${itemKey}`, {
+        method: 'PUT',
+        body: JSON.stringify(data),
+      }),
+  },
+
   // Stock Holdings
   stockHoldings: {
     list: (portfolioId?: number, includeArchived?: boolean) => {

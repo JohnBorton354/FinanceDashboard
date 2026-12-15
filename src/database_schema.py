@@ -333,6 +333,22 @@ TABLES["portfolios"] = Table(
     ]
 )
 
+TABLES["forecast_overrides"] = Table(
+    name="forecast_overrides",
+    columns=[
+        id_column(),
+        # e.g. "loan-5", "investment-unassigned" - matches the Forecast
+        # page's own `${type}-${id}` item key, not a FK to any one table
+        # since a single override row can point at a loan, savings
+        # account, portfolio investment, or home-equity item.
+        Column("item_key", ColumnType.TEXT, nullable=False, unique=True),
+        Column("rate", ColumnType.REAL),
+        Column("contribution", ColumnType.REAL),
+        created_at_column(),
+        updated_at_column(),
+    ]
+)
+
 TABLES["stock_holdings"] = Table(
     name="stock_holdings",
     columns=[
@@ -972,6 +988,7 @@ TABLE_CREATION_ORDER: List[str] = [
     "savings_accounts",
     "loans",
     "portfolios",
+    "forecast_overrides",
     "user_profile",
     "custom_categories",
     "hidden_categories",

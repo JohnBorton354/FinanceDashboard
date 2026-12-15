@@ -505,6 +505,11 @@ class PortfolioValue(BaseModel):
     total_value: float
 
 
+class ForecastOverrideUpdate(BaseModel):
+    rate: Optional[float] = None
+    contribution: Optional[float] = None
+
+
 class StockHoldingCreate(BaseModel):
     symbol: str
     shares: float

@@ -784,6 +784,10 @@ export default function Loans() {
   const [refinanceRate, setRefinanceRate] = useState(0);
   const [refinanceTermYears, setRefinanceTermYears] = useState(15);
   const [refinanceClosingCosts, setRefinanceClosingCosts] = useState(0);
+  // General inflation assumption, not loan-specific - persists across
+  // whichever loan's refinance dialog is open, unlike rate/term/closing
+  // costs above which reset per loan.
+  const [refinanceInflationRate, setRefinanceInflationRate] = useState(2.5);
 
   const [showArchived, setShowArchived] = useState(false);
   const { data: loans, isLoading } = useQuery({
@@ -980,6 +984,18 @@ export default function Loans() {
   const refinanceMonthlyDelta = refinanceLoan ? refinanceNewPayment - (refinanceLoan.monthly_payment || 0) : 0;
   const refinanceInterestSaved = refinanceHasBaseline ? refinanceBaselineInterest - refinanceNewInterest : 0;
   const refinanceNetSavings = refinanceInterestSaved - refinanceClosingCosts;
+
+  // Inflation-adjusted (today's-dollars) interest totals - a dollar of
+  // interest paid years from now costs less in today's purchasing power
+  // than a dollar paid next month, which matters here since the current
+  // and refinanced plans usually run for different lengths of time.
+  // Closing costs are already paid today, so they're never discounted.
+  const refinancePresentValue = (points: AmortizationPoint[]) =>
+    points.reduce((sum, p) => sum + p.interest / Math.pow(1 + refinanceInflationRate / 100, p.month / 12), 0);
+  const refinanceBaselineInterestReal = refinancePresentValue(refinanceBaseline);
+  const refinanceNewInterestReal = refinancePresentValue(refinanceNew);
+  const refinanceInterestSavedReal = refinanceHasBaseline ? refinanceBaselineInterestReal - refinanceNewInterestReal : 0;
+  const refinanceNetSavingsReal = refinanceInterestSavedReal - refinanceClosingCosts;
   // Only meaningful when the new plan actually lowers the monthly payment -
   // if it doesn't, there's no monthly cash flow to recoup the closing costs
   // from (the loan might still save money overall via total interest, just
@@ -1290,7 +1306,7 @@ export default function Loans() {
           <p className="text-green-400 text-sm">This loan is already paid off - nothing to refinance.</p>
         ) : (
           <div className="space-y-6">
-            <div className="grid grid-cols-3 gap-4 max-w-xl">
+            <div className="grid grid-cols-4 gap-4 max-w-2xl">
               <Input
                 label="New Rate (%)"
                 type="number"
@@ -1315,6 +1331,14 @@ export default function Loans() {
                 value={refinanceClosingCosts}
                 onChange={(e) => setRefinanceClosingCosts(Math.max(0, parseFloat(e.target.value) || 0))}
               />
+              <Input
+                label="Inflation Rate (%)"
+                type="number"
+                step="0.1"
+                min="0"
+                value={refinanceInflationRate}
+                onChange={(e) => setRefinanceInflationRate(Math.max(0, parseFloat(e.target.value) || 0))}
+              />
             </div>
 
             <div className={`grid gap-4 ${refinanceHasBaseline ? 'grid-cols-2' : 'grid-cols-1'}`}>
@@ -1325,6 +1349,7 @@ export default function Loans() {
                     <div>{refinanceLoan!.interest_rate}% · {formatMoney(refinanceLoan!.monthly_payment!)}/mo</div>
                     <div>Debt-free in <span className="text-white font-medium">{formatPayoffTime(refinanceBaselineMonths)}</span></div>
                     <div>Total interest: <span className="text-white font-medium">{formatMoney(refinanceBaselineInterest)}</span></div>
+                    <div className="text-xs text-gray-500">{formatMoney(refinanceBaselineInterestReal)} in today's dollars</div>
                   </div>
                 </div>
               )}
@@ -1334,6 +1359,7 @@ export default function Loans() {
                   <div>{refinanceRate}% · {formatMoney(refinanceNewPayment)}/mo</div>
                   <div>Debt-free in <span className="text-white font-medium">{formatPayoffTime(refinanceNewMonths)}</span></div>
                   <div>Total interest: <span className="text-white font-medium">{formatMoney(refinanceNewInterest)}</span></div>
+                  <div className="text-xs text-gray-500">{formatMoney(refinanceNewInterestReal)} in today's dollars</div>
                   {refinanceClosingCosts > 0 && (
                     <div>Closing costs: <span className="text-white font-medium">{formatMoney(refinanceClosingCosts)}</span></div>
                   )}
@@ -1364,6 +1390,13 @@ export default function Loans() {
                       {' '}overall
                     </>
                   )}.
+                </p>
+                <p className="text-gray-400">
+                  In today's dollars (at {refinanceInflationRate}% inflation), that's{' '}
+                  <span className={refinanceNetSavingsReal >= 0 ? 'text-green-400 font-medium' : 'text-red-400 font-medium'}>
+                    {refinanceNetSavingsReal >= 0 ? '+' : '-'}{formatMoney(Math.abs(refinanceNetSavingsReal))}
+                  </span>
+                  {' '}net{refinanceClosingCosts > 0 ? '' : ' in interest saved'}.
                 </p>
                 {refinanceBreakEvenMonths !== null && (
                   <p className="text-gray-400">

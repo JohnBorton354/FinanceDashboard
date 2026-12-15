@@ -53,6 +53,7 @@ from repositories.crypto_price_cache import CryptoPriceCacheMixin
 from repositories.import_history import ImportHistoryMixin
 from repositories.cashback import CashbackMixin
 from repositories.reimbursements import ReimbursementsMixin
+from repositories.forecast import ForecastMixin
 
 # Valid date range options
 
@@ -108,7 +109,7 @@ class DataManager(
     CategoriesMixin, TransactionsMixin, NetWorthMixin,
     StockPriceCacheMixin, CryptoPriceCacheMixin, ImportHistoryMixin,
     AccountTransactionsMixin, NetWorthHistoryMixin, CashbackMixin,
-    ReimbursementsMixin,
+    ReimbursementsMixin, ForecastMixin,
 ):
     """Manages transaction data using SQLite database"""
 

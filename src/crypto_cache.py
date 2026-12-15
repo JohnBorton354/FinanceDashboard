@@ -36,8 +36,8 @@ def _get_data_manager():
     if _data_manager_instance is None:
         import os
         from data_manager import DataManager
-        # Use absolute path to root finance_data.db to match API
-        db_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'finance_data.db'))
+        # Use absolute path to Database/finance_data.db to match API
+        db_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'Database', 'finance_data.db'))
         _data_manager_instance = DataManager(db_file=db_path)
     return _data_manager_instance
 

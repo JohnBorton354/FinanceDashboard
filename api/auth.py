@@ -18,7 +18,7 @@ class AuthManager:
 
     def __init__(self, db_file: str = None):
         if db_file is None:
-            db_file = os.path.join(os.path.dirname(__file__), '..', 'finance_data.db')
+            db_file = os.path.join(os.path.dirname(__file__), '..', 'Database', 'finance_data.db')
         self.db_file = db_file
         self._init_tables()
 

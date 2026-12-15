@@ -5,3 +5,4 @@ pydantic>=2.5.0
 pyotp>=2.9.0
 pandas>=1.5.0
 numpy>=1.21.0
+yfinance>=0.2.40

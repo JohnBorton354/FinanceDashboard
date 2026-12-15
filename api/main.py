@@ -41,6 +41,7 @@ from models import (
     SubscriptionSpendingPoint, SubscriptionPriceChange, RecurringChargeSuggestion,
     DismissSuggestionRequest,
     PortfolioCreate, PortfolioUpdate, PortfolioResponse, PortfolioValue,
+    ForecastOverrideUpdate,
     StockHoldingCreate, StockHoldingResponse,
     CryptoHoldingCreate, CryptoHoldingResponse,
     BudgetCreate, BudgetResponse,
@@ -848,6 +849,28 @@ def delete_portfolio(portfolio_id: int, delete_holdings: bool = False):
     return {"status": "deleted", "id": portfolio_id}
 
 
+# =============================================================================
+# FORECAST OVERRIDES
+# =============================================================================
+
+@app.get("/api/forecast/overrides")
+def get_forecast_overrides():
+    """Every saved per-item rate/contribution override for the Forecast
+    page, keyed by its `${type}-${id}` item key."""
+    return data_manager.get_forecast_overrides()
+
+
+@app.put("/api/forecast/overrides/{item_key}")
+def save_forecast_override(item_key: str, override: ForecastOverrideUpdate):
+    """Create or update one forecast item's override."""
+    success = data_manager.save_forecast_override(
+        item_key, rate=override.rate, contribution=override.contribution
+    )
+    if not success:
+        raise HTTPException(status_code=400, detail="Failed to save forecast override")
+    return {"status": "saved", "item_key": item_key}
+
+
 @app.get("/api/stock-holdings", response_model=List[StockHoldingResponse])
 def get_stock_holdings(portfolio_id: Optional[int] = None, include_archived: bool = False):
     """Get stock holdings, optionally filtered by portfolio. Fully-sold
@@ -1131,36 +1154,48 @@ def get_crypto_history(coin_id: str, period: str = "1y"):
         if not history_all:
             return {"data": [], "stale": True, "message": "No data - please refresh"}
 
-        # Use current date as end_date
-        end_date = datetime.now()
-
-        # Check if data is stale
+        # Check if data is stale, relative to the real current date
         dates = sorted(history_all.keys())
         latest_data_date = datetime.strptime(dates[-1], '%Y-%m-%d')
-        days_old = (end_date - latest_data_date).days
+        days_old = (datetime.now() - latest_data_date).days
         is_stale = days_old > 5
 
-        # Calculate start date based on period
-        if period == '1d':
-            start_date = end_date - timedelta(days=1)
-        elif period == '5d' or period == '1w':
-            start_date = end_date - timedelta(days=7)
-        elif period == '1mo':
-            start_date = end_date - timedelta(days=30)
-        elif period == '3mo':
-            start_date = end_date - timedelta(days=90)
-        elif period == '6mo':
-            start_date = end_date - timedelta(days=180)
-        elif period == '1y':
-            start_date = end_date - timedelta(days=365)
-        elif period == '2y':
-            start_date = end_date - timedelta(days=730)
-        elif period == '5y':
-            start_date = end_date - timedelta(days=1825)
-        else:
-            start_date = end_date - timedelta(days=365)
+        # Period windows are anchored to the latest date we actually have
+        # cached, not to "now" - weekends/holidays (and any refresh lag)
+        # mean the newest close is routinely a few days behind today, and
+        # anchoring to "now" would make short periods (1mo, 1w) come back
+        # empty even right after a successful refresh.
+        end_date = latest_data_date
 
-        start_str = start_date.strftime('%Y-%m-%d')
+        # Calculate start date based on period - 'all' means from inception,
+        # i.e. the earliest date actually cached, no filtering needed. Every
+        # other period fetches one extra day beyond what was asked for, so
+        # the plot always has one point *before* the requested window as a
+        # baseline to compare against - without it, "1 Day" would often
+        # render a single dangling point with nothing to show the move
+        # against.
+        if period == 'all':
+            start_str = dates[0]
+        else:
+            if period == '1d':
+                start_date = end_date - timedelta(days=2)
+            elif period == '5d' or period == '1w':
+                start_date = end_date - timedelta(days=8)
+            elif period == '1mo':
+                start_date = end_date - timedelta(days=31)
+            elif period == '3mo':
+                start_date = end_date - timedelta(days=91)
+            elif period == '6mo':
+                start_date = end_date - timedelta(days=181)
+            elif period == '1y':
+                start_date = end_date - timedelta(days=366)
+            elif period == '2y':
+                start_date = end_date - timedelta(days=731)
+            elif period == '5y':
+                start_date = end_date - timedelta(days=1826)
+            else:
+                start_date = end_date - timedelta(days=366)
+            start_str = start_date.strftime('%Y-%m-%d')
 
         # Filter to the period
         filtered = {d: p for d, p in history_all.items() if d >= start_str}
@@ -2005,36 +2040,49 @@ def get_stock_history(symbol: str, period: str = "1y"):
         if not history_all:
             return {"data": [], "stale": True, "message": "No data - please refresh"}
 
-        # Use current date as end_date
-        end_date = datetime.now()
-
-        # Check if data is stale (more than 5 days old for market data)
+        # Check if data is stale (more than 5 days old for market data),
+        # relative to the real current date
         dates = sorted(history_all.keys())
         latest_data_date = datetime.strptime(dates[-1], '%Y-%m-%d')
-        days_old = (end_date - latest_data_date).days
+        days_old = (datetime.now() - latest_data_date).days
         is_stale = days_old > 5  # Data older than 5 days is considered stale
 
-        # Calculate start date based on period
-        if period == '1d':
-            start_date = end_date - timedelta(days=1)
-        elif period == '5d' or period == '1w':
-            start_date = end_date - timedelta(days=7)
-        elif period == '1mo':
-            start_date = end_date - timedelta(days=30)
-        elif period == '3mo':
-            start_date = end_date - timedelta(days=90)
-        elif period == '6mo':
-            start_date = end_date - timedelta(days=180)
-        elif period == '1y':
-            start_date = end_date - timedelta(days=365)
-        elif period == '2y':
-            start_date = end_date - timedelta(days=730)
-        elif period == '5y':
-            start_date = end_date - timedelta(days=1825)
-        else:
-            start_date = end_date - timedelta(days=365)
+        # Period windows are anchored to the latest date we actually have
+        # cached, not to "now" - weekends/holidays (and any refresh lag)
+        # mean the newest close is routinely a few days behind today, and
+        # anchoring to "now" would make short periods (1mo, 1w) come back
+        # empty even right after a successful refresh.
+        end_date = latest_data_date
 
-        start_str = start_date.strftime('%Y-%m-%d')
+        # Calculate start date based on period - 'all' means from inception,
+        # i.e. the earliest date actually cached, no filtering needed. Every
+        # other period fetches one extra day beyond what was asked for, so
+        # the plot always has one point *before* the requested window as a
+        # baseline to compare against - without it, "1 Day" would often
+        # render a single dangling point with nothing to show the move
+        # against.
+        if period == 'all':
+            start_str = dates[0]
+        else:
+            if period == '1d':
+                start_date = end_date - timedelta(days=2)
+            elif period == '5d' or period == '1w':
+                start_date = end_date - timedelta(days=8)
+            elif period == '1mo':
+                start_date = end_date - timedelta(days=31)
+            elif period == '3mo':
+                start_date = end_date - timedelta(days=91)
+            elif period == '6mo':
+                start_date = end_date - timedelta(days=181)
+            elif period == '1y':
+                start_date = end_date - timedelta(days=366)
+            elif period == '2y':
+                start_date = end_date - timedelta(days=731)
+            elif period == '5y':
+                start_date = end_date - timedelta(days=1826)
+            else:
+                start_date = end_date - timedelta(days=366)
+            start_str = start_date.strftime('%Y-%m-%d')
 
         # Filter to the period
         filtered = {d: p for d, p in history_all.items() if d >= start_str}
@@ -2185,7 +2233,7 @@ def refresh_stocks(symbols: List[str]):
                     continue
 
                 ticker = yf.Ticker(symbol)
-                hist = ticker.history(period="5y")
+                hist = ticker.history(period="max")
 
                 if hist.empty:
                     continue

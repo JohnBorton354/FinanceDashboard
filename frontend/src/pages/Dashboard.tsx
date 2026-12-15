@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useCallback, useMemo, useState } from 'react';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   LineChart,
   Line,
@@ -14,7 +14,7 @@ import {
   Cell,
   Legend,
 } from 'recharts';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { api } from '../api/client';
 import { KPICard } from '../components/KPICard';
 import { TrackedAccountCard } from '../components/TrackedAccountCard';
@@ -267,6 +267,32 @@ export default function Dashboard() {
     queryFn: () => api.crypto.cached(),
     enabled: chartType === 'portfolio',
   });
+
+  // Manual-only price refresh for the portfolio tab - never runs on mount,
+  // only when the user clicks the button below. Mirrors the batch-refresh
+  // pattern already proven on the Investments page, scoped down to just
+  // this dashboard's own holdings (no discovery-universe symbols to warm).
+  const queryClient = useQueryClient();
+  const [isRefreshingPrices, setIsRefreshingPrices] = useState(false);
+  const handleRefreshPrices = useCallback(async () => {
+    if (isRefreshingPrices) return;
+    setIsRefreshingPrices(true);
+    try {
+      const symbols = [...new Set((stockHoldings || []).map((h) => h.symbol))];
+      const coinIds = [...new Set((cryptoHoldings || []).map((h) => h.coin_id))];
+      if (symbols.length > 0) await api.stocks.refresh(symbols);
+      if (coinIds.length > 0) await api.crypto.refresh(coinIds);
+      queryClient.invalidateQueries({ queryKey: ['cached-stocks'] });
+      queryClient.invalidateQueries({ queryKey: ['cached-crypto'] });
+      queryClient.invalidateQueries({ queryKey: ['stock-history-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['crypto-history-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+    } catch (error) {
+      console.error('Failed to refresh prices:', error);
+    } finally {
+      setIsRefreshingPrices(false);
+    }
+  }, [isRefreshingPrices, stockHoldings, cryptoHoldings, queryClient]);
 
   const period = periodForDateRange(dateRange);
 
@@ -821,6 +847,17 @@ export default function Dashboard() {
               </button>
             </div>
           )}
+          {chartType === 'portfolio' && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleRefreshPrices}
+              disabled={isRefreshingPrices || (!stockHoldings?.length && !cryptoHoldings?.length)}
+            >
+              <RefreshCw size={16} className={`mr-1 ${isRefreshingPrices ? 'animate-spin' : ''}`} />
+              {isRefreshingPrices ? 'Refreshing...' : 'Refresh Prices'}
+            </Button>
+          )}
         </div>
 
         {chartType === 'networth' && (
@@ -972,7 +1009,7 @@ export default function Dashboard() {
               </ResponsiveContainer>
             ) : (
               <p className="text-gray-400 text-sm">
-                No cached price history yet for your holdings - refresh prices from the Investments page to populate this chart.
+                No cached price history yet for your holdings - click "Refresh Prices" above to populate this chart.
               </p>
             )}
 

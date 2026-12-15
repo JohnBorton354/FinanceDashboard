@@ -1,8 +1,9 @@
 import { useState, useMemo, useCallback, useRef } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2, RefreshCw, TrendingUp, TrendingDown, Edit2, Briefcase, Bitcoin, BarChart3, Settings, Search, WifiOff, ChevronUp, ChevronDown, Square } from 'lucide-react';
 import {
   Tooltip,
+  Legend,
   ResponsiveContainer,
   XAxis,
   YAxis,
@@ -10,6 +11,7 @@ import {
   Area,
   LineChart,
   Line,
+  Treemap,
 } from 'recharts';
 import { api } from '../api/client';
 import { Button } from '../components/Button';
@@ -34,6 +36,30 @@ const SECTOR_COLORS: Record<string, string> = {
   'Other': '#7f8c8d',
 };
 
+// Validated 8-slot categorical palette (dark-surface variant), fixed order -
+// identity colors are assigned to holdings in this order and never cycled or
+// reassigned by rank (see holdingColors below). A 9th+ distinct holding folds
+// into "Other" (muted gray) rather than reusing or generating a hue.
+const HOLDING_PALETTE = ['#3987e5', '#199e70', '#c98500', '#008300', '#9085e9', '#e66767', '#d55181', '#d95926'];
+const HOLDING_OTHER_COLOR = '#898781';
+
+// Diverging performance scale for the Industry Performance treemap - this
+// app's own established gain/loss convention (green up, red down, already
+// used by every other chart here) rather than the dataviz skill's generic
+// blue/red default, validated for the dark surface via
+// validate_palette.js. Gray at zero, saturating toward each pole with
+// |avgChange| so magnitude reads through color intensity, not just sign.
+const PERFORMANCE_POSITIVE = [0x0c, 0xa3, 0x0c] as const; // #0ca30c
+const PERFORMANCE_NEGATIVE = [0xd0, 0x3b, 0x3b] as const; // #d03b3b
+const PERFORMANCE_NEUTRAL = [0x89, 0x87, 0x81] as const; // #898781
+
+function performanceColor(change: number, maxAbsChange: number): string {
+  const pole = change >= 0 ? PERFORMANCE_POSITIVE : PERFORMANCE_NEGATIVE;
+  const t = maxAbsChange > 0 ? Math.min(1, Math.abs(change) / maxAbsChange) : 0;
+  const mix = (a: number, b: number) => Math.round(a + (b - a) * t);
+  const [r, g, b] = [mix(PERFORMANCE_NEUTRAL[0], pole[0]), mix(PERFORMANCE_NEUTRAL[1], pole[1]), mix(PERFORMANCE_NEUTRAL[2], pole[2])];
+  return `rgb(${r}, ${g}, ${b})`;
+}
 
 function formatMoney(amount: number): string {
   return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -357,6 +383,70 @@ export default function Investments() {
   const holdingSymbols = useMemo(() => [...new Set(stockHoldings.map((h: StockHolding) => h.symbol))], [stockHoldings]);
   const holdingCryptoIds = useMemo(() => [...new Set(cryptoHoldings.map((h: CryptoHolding) => h.coin_id))], [cryptoHoldings]);
 
+  // Filter and sort discovery stocks - moved above the refresh handlers
+  // below (which need it, in their dependency arrays, to order refreshes
+  // to match what's on screen) since a useCallback's dependency array is
+  // evaluated eagerly every render, unlike the callback body itself.
+  const filteredStocks = useMemo(() => {
+    const filtered = discoveryStocks.filter((stock) => {
+      const matchesSearch = !stockSearch ||
+        stock.symbol.toLowerCase().includes(stockSearch.toLowerCase()) ||
+        stock.name.toLowerCase().includes(stockSearch.toLowerCase());
+      const matchesSector = stockSectorFilter === 'All' || stock.sector === stockSectorFilter;
+      return matchesSearch && matchesSector;
+    });
+
+    return filtered.sort((a, b) => {
+      let aVal: string | number | undefined;
+      let bVal: string | number | undefined;
+
+      switch (stockSortColumn) {
+        case 'symbol': aVal = a.symbol; bVal = b.symbol; break;
+        case 'name': aVal = a.name; bVal = b.name; break;
+        case 'sector': aVal = a.sector; bVal = b.sector; break;
+        case 'price': aVal = a.price ?? 0; bVal = b.price ?? 0; break;
+        case 'changePercent': aVal = a.changePercent ?? 0; bVal = b.changePercent ?? 0; break;
+        case 'marketCap': aVal = a.marketCap ?? 0; bVal = b.marketCap ?? 0; break;
+      }
+
+      if (typeof aVal === 'string' && typeof bVal === 'string') {
+        return stockSortDirection === 'asc' ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
+      }
+      const numA = Number(aVal) || 0;
+      const numB = Number(bVal) || 0;
+      return stockSortDirection === 'asc' ? numA - numB : numB - numA;
+    });
+  }, [discoveryStocks, stockSearch, stockSectorFilter, stockSortColumn, stockSortDirection]);
+
+  // Filter and sort discovery crypto (use discoveryCrypto which combines cached + live data)
+  const filteredCrypto = useMemo(() => {
+    const filtered = discoveryCrypto.filter((crypto) => {
+      return !cryptoSearch ||
+        crypto.symbol.toLowerCase().includes(cryptoSearch.toLowerCase()) ||
+        crypto.name.toLowerCase().includes(cryptoSearch.toLowerCase());
+    });
+
+    return filtered.sort((a, b) => {
+      let aVal: string | number | undefined;
+      let bVal: string | number | undefined;
+
+      switch (cryptoSortColumn) {
+        case 'symbol': aVal = a.symbol; bVal = b.symbol; break;
+        case 'name': aVal = a.name; bVal = b.name; break;
+        case 'price': aVal = a.price ?? 0; bVal = b.price ?? 0; break;
+        case 'change': aVal = a.change ?? 0; bVal = b.change ?? 0; break;
+        case 'marketCap': aVal = a.marketCap ?? 0; bVal = b.marketCap ?? 0; break;
+      }
+
+      if (typeof aVal === 'string' && typeof bVal === 'string') {
+        return cryptoSortDirection === 'asc' ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
+      }
+      const numA = Number(aVal) || 0;
+      const numB = Number(bVal) || 0;
+      return cryptoSortDirection === 'asc' ? numA - numB : numB - numA;
+    });
+  }, [discoveryCrypto, cryptoSearch, cryptoSortColumn, cryptoSortDirection]);
+
   // Stop refresh handler
   const handleStopRefresh = useCallback(() => {
     cancelRefreshRef.current = true;
@@ -369,11 +459,17 @@ export default function Investments() {
     cancelRefreshRef.current = false;
     setIsRefreshingStocks(true);
     try {
-      // Get ALL symbols to refresh, sorted by market cap (highest first)
+      // Refresh whatever's currently visible in the table first, in the
+      // exact order it's sorted/filtered to right now - that's what the
+      // user is looking at, so that's the order rows should visibly update
+      // in as the progress bar advances, rather than some other ordering
+      // that doesn't match what's on screen. Holdings and the rest of the
+      // discovery universe (anything filtered out of the current table
+      // view) still get refreshed too, just appended after.
+      const visibleSymbols = filteredStocks.map((s) => s.symbol);
       const sortedDiscoveryStocks = [...discoveryStocks].sort((a, b) => (b.marketCap || 0) - (a.marketCap || 0));
       const allDiscoverySymbols = sortedDiscoveryStocks.map((s) => s.symbol);
-      // Holdings first (user's stocks), then discovery stocks by market cap
-      const allSymbols = [...new Set([...holdingSymbols, ...allDiscoverySymbols])];
+      const allSymbols = [...new Set([...visibleSymbols, ...holdingSymbols, ...allDiscoverySymbols])];
 
       // Refresh in chunks to show progress
       const chunkSize = 10;
@@ -393,6 +489,12 @@ export default function Investments() {
         totalSkipped += result.skipped;
         const completedCount = Math.min(i + chunkSize, allSymbols.length);
         setRefreshProgress({ current: completedCount, total: allSymbols.length, type: 'stocks' });
+        // Invalidate after every chunk (not just once at the end) so the
+        // table's rows actually update as the refresh progresses, instead
+        // of the user staring at stale numbers until the whole thing
+        // finishes.
+        queryClient.invalidateQueries({ queryKey: ['cached-stocks'] });
+        queryClient.invalidateQueries({ queryKey: ['stock-period-changes'] });
       }
 
       if (!cancelRefreshRef.current) {
@@ -400,7 +502,8 @@ export default function Investments() {
       }
       console.log(`Refresh complete: ${totalRefreshed} updated, ${totalSkipped} skipped (already refreshed today)`);
 
-      // Invalidate all stock-related queries to get fresh data
+      // Final invalidation covers history/quote too, for whichever stock is
+      // currently selected in the detail panel
       queryClient.invalidateQueries({ queryKey: ['cached-stocks'] });
       queryClient.invalidateQueries({ queryKey: ['stock-period-changes'] });
       queryClient.invalidateQueries({ queryKey: ['stock-history'] });
@@ -412,7 +515,7 @@ export default function Investments() {
       setRefreshProgress({ current: 0, total: 0, type: '' });
       cancelRefreshRef.current = false;
     }
-  }, [isOfflineMode, isRefreshingStocks, discoveryStocks, holdingSymbols, queryClient]);
+  }, [isOfflineMode, isRefreshingStocks, discoveryStocks, filteredStocks, holdingSymbols, queryClient]);
 
   // Batch refresh crypto prices and history
   const handleRefreshCrypto = useCallback(async () => {
@@ -421,9 +524,13 @@ export default function Investments() {
     cancelRefreshRef.current = false;
     setIsRefreshingCrypto(true);
     try {
-      // Get all crypto coin IDs to refresh
+      // Same reasoning as handleRefreshStocks above: whatever's currently
+      // visible in the table, in its current sort/filter order, goes
+      // first - holdings and the rest of the cached universe (anything
+      // filtered out of view) are appended after.
+      const visibleCoinIds = filteredCrypto.map((c) => c.coinId);
       const cachedCryptoIds = cachedCrypto.map((c) => c.coinId);
-      const allCoinIds = [...new Set([...holdingCryptoIds, ...cachedCryptoIds])];
+      const allCoinIds = [...new Set([...visibleCoinIds, ...holdingCryptoIds, ...cachedCryptoIds])];
 
       if (allCoinIds.length === 0) {
         return;
@@ -447,6 +554,10 @@ export default function Investments() {
         totalSkipped += result.skipped;
         const completedCount = Math.min(i + chunkSize, allCoinIds.length);
         setRefreshProgress({ current: completedCount, total: allCoinIds.length, type: 'crypto' });
+        // Invalidate after every chunk so the table's rows update as the
+        // refresh progresses, not just once at the very end.
+        queryClient.invalidateQueries({ queryKey: ['cached-crypto'] });
+        queryClient.invalidateQueries({ queryKey: ['crypto-period-changes'] });
       }
 
       if (!cancelRefreshRef.current) {
@@ -454,7 +565,8 @@ export default function Investments() {
       }
       console.log(`Crypto refresh complete: ${totalRefreshed} updated, ${totalSkipped} skipped`);
 
-      // Invalidate all crypto-related queries to get fresh data
+      // Final invalidation covers history/price too, for whichever coin is
+      // currently selected in the detail panel
       queryClient.invalidateQueries({ queryKey: ['cached-crypto'] });
       queryClient.invalidateQueries({ queryKey: ['crypto-period-changes'] });
       queryClient.invalidateQueries({ queryKey: ['crypto-history'] });
@@ -466,7 +578,7 @@ export default function Investments() {
       setRefreshProgress({ current: 0, total: 0, type: '' });
       cancelRefreshRef.current = false;
     }
-  }, [isOfflineMode, isRefreshingCrypto, cachedCrypto, holdingCryptoIds, queryClient]);
+  }, [isOfflineMode, isRefreshingCrypto, cachedCrypto, filteredCrypto, holdingCryptoIds, queryClient]);
 
   // Build price maps for holdings from live prices or cached data
   const holdingStockPrices = useMemo(() => {
@@ -539,14 +651,137 @@ export default function Investments() {
     return { stockValue, stockCost, cryptoValue, cryptoCost, totalValue, totalCost, totalGain, totalGainPercent };
   }, [filteredStockHoldings, filteredCryptoHoldings, holdingStockPrices, holdingCryptoPrices]);
 
+  // Per-holding value-over-time for the Portfolio Summary chart. Fetches
+  // history for every distinct symbol/coin the user holds (across all
+  // portfolios, not just the filtered one) once, gated to the portfolio
+  // tab - switching the portfolio filter then just re-slices the same
+  // cached history instead of re-fetching.
+  const allHeldSymbols = useMemo(() => [...new Set(stockHoldings.map((h: StockHolding) => h.symbol))], [stockHoldings]);
+  const allHeldCoinIds = useMemo(() => [...new Set(cryptoHoldings.map((h: CryptoHolding) => h.coin_id))], [cryptoHoldings]);
+
+  const holdingStockHistoryResults = useQueries({
+    queries: allHeldSymbols.map((symbol) => ({
+      queryKey: ['stock-history', symbol, globalPeriod],
+      queryFn: () => api.stocks.history(symbol, globalPeriod),
+      enabled: activeTab === 'portfolio',
+      staleTime: 5 * 60 * 1000,
+    })),
+  });
+  const holdingCryptoHistoryResults = useQueries({
+    queries: allHeldCoinIds.map((coinId) => ({
+      queryKey: ['crypto-history', coinId, globalPeriod],
+      queryFn: () => api.crypto.history(coinId, globalPeriod),
+      enabled: activeTab === 'portfolio',
+      staleTime: 5 * 60 * 1000,
+    })),
+  });
+
+  // Stable identity -> color assignment, independent of the portfolio
+  // filter or which holdings currently sort to the top - computed once
+  // from every distinct symbol/coin the user holds, in a fixed
+  // (alphabetical) order, so a given holding is always the same color.
+  // Only the first 8 (the palette's token ceiling) get a real hue; any
+  // further holdings always fold into "Other" rather than reuse one.
+  const holdingColors = useMemo(() => {
+    const allKeys = [...allHeldSymbols, ...allHeldCoinIds].sort();
+    const colors: Record<string, string> = {};
+    allKeys.forEach((key, i) => {
+      colors[key] = i < HOLDING_PALETTE.length ? HOLDING_PALETTE[i] : HOLDING_OTHER_COLOR;
+    });
+    return colors;
+  }, [allHeldSymbols, allHeldCoinIds]);
+
+  // Merge every (filtered) holding's forward-filled price history into one
+  // by-date series, combining same-symbol lots, capping the individually
+  // plotted entities at the palette's token ceiling and folding the
+  // smallest remainder into "Other" so the chart never grows an unbounded
+  // number of series.
+  const portfolioProgression = useMemo(() => {
+    if (activeTab !== 'portfolio') return { data: [], entities: [] as { key: string; name: string; color: string }[] };
+
+    type Entity = { key: string; name: string; shares: number; series: { date: string; close: number }[] };
+    const entities = new Map<string, Entity>();
+
+    filteredStockHoldings.forEach((h: StockHolding) => {
+      const idx = allHeldSymbols.indexOf(h.symbol);
+      const series = holdingStockHistoryResults[idx]?.data?.data || [];
+      const existing = entities.get(h.symbol);
+      if (existing) {
+        existing.shares += h.shares;
+      } else {
+        entities.set(h.symbol, { key: h.symbol, name: h.symbol, shares: h.shares, series });
+      }
+    });
+    filteredCryptoHoldings.forEach((h: CryptoHolding) => {
+      const idx = allHeldCoinIds.indexOf(h.coin_id);
+      const series = holdingCryptoHistoryResults[idx]?.data?.data || [];
+      const existing = entities.get(h.coin_id);
+      if (existing) {
+        existing.shares += h.amount;
+      } else {
+        entities.set(h.coin_id, { key: h.coin_id, name: h.symbol.toUpperCase(), shares: h.amount, series });
+      }
+    });
+
+    if (entities.size === 0) return { data: [], entities: [] };
+
+    const allDates = new Set<string>();
+    entities.forEach((e) => e.series.forEach((p) => allDates.add(p.date)));
+    const sortedDates = Array.from(allDates).sort();
+
+    const pointers: Record<string, number> = {};
+    const lastPrice: Record<string, number> = {};
+    const entityList = Array.from(entities.values());
+
+    const rawData = sortedDates.map((date) => {
+      const point: Record<string, number | string> = { date };
+      let total = 0;
+      entityList.forEach((e) => {
+        let p = pointers[e.key] ?? 0;
+        while (p < e.series.length && e.series[p].date <= date) {
+          lastPrice[e.key] = e.series[p].close;
+          p += 1;
+        }
+        pointers[e.key] = p;
+        const value = e.shares * (lastPrice[e.key] ?? 0);
+        point[e.key] = value;
+        total += value;
+      });
+      point.total = total;
+      return point;
+    });
+
+    // Rank by current (latest) value to decide which holdings get their own
+    // band vs fold into "Other" - the color assignment itself stays keyed
+    // to identity (holdingColors), never to this rank.
+    const latest = rawData[rawData.length - 1];
+    const ranked = [...entityList].sort((a, b) => (Number(latest?.[b.key]) || 0) - (Number(latest?.[a.key]) || 0));
+    const shown = ranked.slice(0, HOLDING_PALETTE.length);
+    const folded = ranked.slice(HOLDING_PALETTE.length);
+
+    const data = folded.length === 0 ? rawData : rawData.map((point) => {
+      const otherTotal = folded.reduce((sum, e) => sum + (Number(point[e.key]) || 0), 0);
+      const next: Record<string, number | string> = { ...point, other: otherTotal };
+      folded.forEach((e) => delete next[e.key]);
+      return next;
+    });
+
+    const resultEntities = shown.map((e) => ({ key: e.key, name: e.name, color: holdingColors[e.key] || HOLDING_OTHER_COLOR }));
+    if (folded.length > 0) {
+      resultEntities.push({ key: 'other', name: `Other (${folded.length})`, color: HOLDING_OTHER_COLOR });
+    }
+
+    return { data, entities: resultEntities };
+  }, [activeTab, filteredStockHoldings, filteredCryptoHoldings, allHeldSymbols, allHeldCoinIds, holdingStockHistoryResults, holdingCryptoHistoryResults, holdingColors]);
+
   // Calculate sector performance from cached stocks
   const sectorPerformance = useMemo(() => {
-    const sectors: Record<string, { count: number; totalChange: number; avgPE: number; peCount: number }> = {};
+    const sectors: Record<string, { count: number; totalChange: number; avgPE: number; peCount: number; totalMarketCap: number }> = {};
 
     cachedStocks.forEach((s) => {
       if (!s.sector) return;
       if (!sectors[s.sector]) {
-        sectors[s.sector] = { count: 0, totalChange: 0, avgPE: 0, peCount: 0 };
+        sectors[s.sector] = { count: 0, totalChange: 0, avgPE: 0, peCount: 0, totalMarketCap: 0 };
       }
       sectors[s.sector].count++;
       if (stockPeriodChanges[s.symbol] !== undefined) {
@@ -556,6 +791,7 @@ export default function Investments() {
         sectors[s.sector].avgPE += s.pe;
         sectors[s.sector].peCount++;
       }
+      sectors[s.sector].totalMarketCap += s.marketCap || 0;
     });
 
     return Object.entries(sectors)
@@ -564,9 +800,29 @@ export default function Investments() {
         count: data.count,
         avgChange: data.count > 0 ? data.totalChange / data.count : 0,
         avgPE: data.peCount > 0 ? data.avgPE / data.peCount : null,
+        totalMarketCap: data.totalMarketCap,
       }))
       .sort((a, b) => b.avgChange - a.avgChange);
   }, [cachedStocks, stockPeriodChanges]);
+
+  // Treemap input for Industry Performance - tile area is each sector's
+  // total market cap (the "by market cap" axis), tile color is avgChange
+  // (the performance axis), replacing the flat %-card grid with a single
+  // plot that shows both at once.
+  const sectorTreemapData = useMemo(
+    () => sectorPerformance.filter((s) => s.totalMarketCap > 0).map((s) => ({
+      name: s.sector,
+      size: s.totalMarketCap,
+      avgChange: s.avgChange,
+      count: s.count,
+      avgPE: s.avgPE,
+    })),
+    [sectorPerformance]
+  );
+  const sectorMaxAbsChange = useMemo(
+    () => sectorTreemapData.reduce((max, s) => Math.max(max, Math.abs(s.avgChange)), 0),
+    [sectorTreemapData]
+  );
 
   // Group crypto by market cap tier
   const cryptoByTier = useMemo(() => {
@@ -669,67 +925,6 @@ export default function Investments() {
       .sort((a, b) => b.score - a.score)
       .slice(0, 10);
   }, [discoveryCrypto]);
-
-  // Filter and sort discovery stocks
-  const filteredStocks = useMemo(() => {
-    const filtered = discoveryStocks.filter((stock) => {
-      const matchesSearch = !stockSearch ||
-        stock.symbol.toLowerCase().includes(stockSearch.toLowerCase()) ||
-        stock.name.toLowerCase().includes(stockSearch.toLowerCase());
-      const matchesSector = stockSectorFilter === 'All' || stock.sector === stockSectorFilter;
-      return matchesSearch && matchesSector;
-    });
-
-    return filtered.sort((a, b) => {
-      let aVal: string | number | undefined;
-      let bVal: string | number | undefined;
-
-      switch (stockSortColumn) {
-        case 'symbol': aVal = a.symbol; bVal = b.symbol; break;
-        case 'name': aVal = a.name; bVal = b.name; break;
-        case 'sector': aVal = a.sector; bVal = b.sector; break;
-        case 'price': aVal = a.price ?? 0; bVal = b.price ?? 0; break;
-        case 'changePercent': aVal = a.changePercent ?? 0; bVal = b.changePercent ?? 0; break;
-        case 'marketCap': aVal = a.marketCap ?? 0; bVal = b.marketCap ?? 0; break;
-      }
-
-      if (typeof aVal === 'string' && typeof bVal === 'string') {
-        return stockSortDirection === 'asc' ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
-      }
-      const numA = Number(aVal) || 0;
-      const numB = Number(bVal) || 0;
-      return stockSortDirection === 'asc' ? numA - numB : numB - numA;
-    });
-  }, [discoveryStocks, stockSearch, stockSectorFilter, stockSortColumn, stockSortDirection]);
-
-  // Filter and sort discovery crypto (use discoveryCrypto which combines cached + live data)
-  const filteredCrypto = useMemo(() => {
-    const filtered = discoveryCrypto.filter((crypto) => {
-      return !cryptoSearch ||
-        crypto.symbol.toLowerCase().includes(cryptoSearch.toLowerCase()) ||
-        crypto.name.toLowerCase().includes(cryptoSearch.toLowerCase());
-    });
-
-    return filtered.sort((a, b) => {
-      let aVal: string | number | undefined;
-      let bVal: string | number | undefined;
-
-      switch (cryptoSortColumn) {
-        case 'symbol': aVal = a.symbol; bVal = b.symbol; break;
-        case 'name': aVal = a.name; bVal = b.name; break;
-        case 'price': aVal = a.price ?? 0; bVal = b.price ?? 0; break;
-        case 'change': aVal = a.change ?? 0; bVal = b.change ?? 0; break;
-        case 'marketCap': aVal = a.marketCap ?? 0; bVal = b.marketCap ?? 0; break;
-      }
-
-      if (typeof aVal === 'string' && typeof bVal === 'string') {
-        return cryptoSortDirection === 'asc' ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
-      }
-      const numA = Number(aVal) || 0;
-      const numB = Number(bVal) || 0;
-      return cryptoSortDirection === 'asc' ? numA - numB : numB - numA;
-    });
-  }, [discoveryCrypto, cryptoSearch, cryptoSortColumn, cryptoSortDirection]);
 
   // Sort handler helpers
   const handleStockSort = (column: typeof stockSortColumn) => {
@@ -1005,6 +1200,7 @@ export default function Investments() {
                 { value: '1y', label: '1 Year' },
                 { value: '2y', label: '2 Years' },
                 { value: '5y', label: '5 Years' },
+                { value: 'all', label: 'All Time' },
               ]}
             />
           </div>
@@ -1100,27 +1296,27 @@ export default function Investments() {
                   globalPeriod === '3mo' ? '3 Months' :
                   globalPeriod === '6mo' ? '6 Months' :
                   globalPeriod === '1y' ? '1 Year' :
-                  globalPeriod === '2y' ? '2 Years' : '5 Years'
+                  globalPeriod === '2y' ? '2 Years' :
+                  globalPeriod === '5y' ? '5 Years' : 'All Time'
                 }</span>
               </span>
             </div>
-            <div className="grid grid-cols-3 gap-4">
-              {sectorPerformance.map((sector) => (
-                <div key={sector.sector} className="bg-gray-700/50 rounded-lg p-3">
-                  <div className="flex justify-between items-start">
-                    <div>
-                      <div className="font-semibold">{sector.sector}</div>
-                      <div className="text-xs text-gray-400">{sector.count} stocks</div>
-                    </div>
-                    <div className={`text-lg font-bold ${sector.avgChange >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-                      {sector.avgChange >= 0 ? '+' : ''}{sector.avgChange.toFixed(1)}%
-                    </div>
-                  </div>
-                  {sector.avgPE && (
-                    <div className="text-xs text-gray-400 mt-1">Avg P/E: {sector.avgPE.toFixed(1)}</div>
-                  )}
-                </div>
-              ))}
+            <ResponsiveContainer width="100%" height={420}>
+              <Treemap
+                data={sectorTreemapData}
+                dataKey="size"
+                stroke="#1f2937"
+                fill="#374151"
+                content={<SectorTreemapCell maxAbsChange={sectorMaxAbsChange} />}
+              >
+                <Tooltip content={<SectorTreemapTooltip />} />
+              </Treemap>
+            </ResponsiveContainer>
+            <div className="flex items-center justify-center gap-4 mt-3 text-xs text-gray-400">
+              <span className="flex items-center gap-1.5"><span className="inline-block w-3 h-3 rounded-sm" style={{ backgroundColor: performanceColor(-sectorMaxAbsChange, sectorMaxAbsChange) }} /> Declining</span>
+              <span className="flex items-center gap-1.5"><span className="inline-block w-3 h-3 rounded-sm" style={{ backgroundColor: performanceColor(0, sectorMaxAbsChange) }} /> Flat</span>
+              <span className="flex items-center gap-1.5"><span className="inline-block w-3 h-3 rounded-sm" style={{ backgroundColor: performanceColor(sectorMaxAbsChange, sectorMaxAbsChange) }} /> Rising</span>
+              <span className="text-gray-500">· Tile size = total market cap</span>
             </div>
           </div>
 
@@ -1250,6 +1446,64 @@ export default function Investments() {
               })}
             </div>
           )}
+
+          {/* Portfolio Progression - each held stock/crypto's value over
+              time, stacked so the top of the stack reads as the combined
+              total for whichever portfolio is selected above. */}
+          <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+            <h2 className="text-lg font-semibold mb-4">Portfolio Progression</h2>
+            {portfolioProgression.data.length === 0 ? (
+              <p className="text-gray-400 text-sm py-16 text-center">
+                No price history yet for these holdings - use the Refresh buttons above to populate this chart.
+              </p>
+            ) : (
+              <ResponsiveContainer width="100%" height={380}>
+                <AreaChart data={portfolioProgression.data}>
+                  <defs>
+                    {portfolioProgression.entities.map((e) => (
+                      <linearGradient key={e.key} id={`holding-gradient-${e.key}`} x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={e.color} stopOpacity={0.1} />
+                        <stop offset="100%" stopColor={e.color} stopOpacity={0.1} />
+                      </linearGradient>
+                    ))}
+                  </defs>
+                  <XAxis
+                    dataKey="date"
+                    stroke="#898781"
+                    tick={{ fill: '#898781', fontSize: 12 }}
+                    tickFormatter={(val) => {
+                      const d = parseLocalDate(val);
+                      return `${d.getMonth() + 1}/${d.getDate()}`;
+                    }}
+                  />
+                  <YAxis
+                    stroke="#898781"
+                    tick={{ fill: '#898781', fontSize: 12 }}
+                    tickFormatter={(val) => {
+                      const absVal = Math.abs(val);
+                      if (absVal >= 1000000) return `$${(val / 1000000).toFixed(1)}M`;
+                      if (absVal >= 1000) return `$${(val / 1000).toFixed(0)}K`;
+                      return `$${val}`;
+                    }}
+                  />
+                  <Tooltip content={<PortfolioProgressionTooltip entities={portfolioProgression.entities} />} />
+                  <Legend wrapperStyle={{ fontSize: '0.8rem' }} formatter={(value) => <span className="text-gray-300">{value}</span>} />
+                  {portfolioProgression.entities.map((e) => (
+                    <Area
+                      key={e.key}
+                      type="monotone"
+                      dataKey={e.key}
+                      name={e.name}
+                      stackId="holdings"
+                      stroke={e.color}
+                      strokeWidth={2}
+                      fill={`url(#holding-gradient-${e.key})`}
+                    />
+                  ))}
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
+          </div>
 
           {/* Portfolio Value Cards */}
           <div className="grid grid-cols-5 gap-4">
@@ -1743,7 +1997,7 @@ export default function Investments() {
               <div className="p-3 border-b border-gray-700 bg-gray-700/50">
                 <span className="text-sm text-gray-400">{filteredStocks.length} stocks</span>
               </div>
-              <div className="max-h-[calc(100vh-350px)] overflow-y-auto">
+              <div className="max-h-[calc(100vh-200px)] overflow-y-auto">
                 <table className="w-full">
                   <thead className="bg-gray-700 sticky top-0">
                     <tr>
@@ -1819,7 +2073,7 @@ export default function Investments() {
           </div>
 
           {/* Right Panel - Stock Detail */}
-          <div className="w-[450px] sticky top-6 self-start">
+          <div className="w-[700px] sticky top-6 self-start">
             {selectedStock ? (
               <StockDetailPanel
                 symbol={selectedStock}
@@ -2383,6 +2637,86 @@ export default function Investments() {
   );
 }
 
+// One tile of the Industry Performance treemap - a 2px surface-color gap
+// outlines every tile (Recharts draws tiles edge-to-edge otherwise), and
+// the sector name + avg change are direct-labeled on the tile itself
+// (not just color) since the diverging scale alone sits in the CVD floor
+// band. Labels are skipped below a size threshold rather than clipped -
+// those tiles still carry their value via the tooltip.
+function SectorTreemapCell(props: {
+  x?: number; y?: number; width?: number; height?: number;
+  name?: string; avgChange?: number; count?: number; maxAbsChange: number;
+}) {
+  const { x = 0, y = 0, width = 0, height = 0, name = '', avgChange = 0, count = 0, maxAbsChange } = props;
+  const fill = performanceColor(avgChange, maxAbsChange);
+  const canLabel = width > 70 && height > 40;
+  return (
+    <g>
+      <rect x={x + 1} y={y + 1} width={Math.max(0, width - 2)} height={Math.max(0, height - 2)} fill={fill} rx={2} />
+      {canLabel && (
+        <>
+          <text x={x + 8} y={y + 20} fill="#fff" fontSize={13} fontWeight={600}>{name}</text>
+          <text x={x + 8} y={y + 38} fill="#fff" fontSize={12} fillOpacity={0.9}>
+            {avgChange >= 0 ? '+' : ''}{avgChange.toFixed(1)}% · {count} stock{count === 1 ? '' : 's'}
+          </text>
+        </>
+      )}
+    </g>
+  );
+}
+
+function SectorTreemapTooltip({ active, payload }: {
+  active?: boolean;
+  payload?: Array<{ payload: { name: string; size: number; avgChange: number; count: number; avgPE: number | null } }>;
+}) {
+  if (!active || !payload || payload.length === 0) return null;
+  const d = payload[0].payload;
+  return (
+    <div className="bg-gray-800 border border-gray-600 rounded-lg p-3 shadow-lg">
+      <div className="font-semibold text-white mb-1">{d.name}</div>
+      <div className="text-sm text-gray-300">Market cap: <span className="text-white font-medium">{formatMarketCap(d.size)}</span></div>
+      <div className="text-sm text-gray-300">
+        Change: <span className={`font-medium ${d.avgChange >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+          {d.avgChange >= 0 ? '+' : ''}{d.avgChange.toFixed(1)}%
+        </span>
+      </div>
+      <div className="text-sm text-gray-300">{d.count} stock{d.count === 1 ? '' : 's'}{d.avgPE ? ` · Avg P/E: ${d.avgPE.toFixed(1)}` : ''}</div>
+    </div>
+  );
+}
+
+// Tooltip for the Portfolio Progression chart - lists every held entity at
+// the hovered date (line-key, not a filled box, per each row) with a bold
+// Total beneath, since the stacked areas' combined height isn't otherwise
+// labeled anywhere else on the chart.
+function PortfolioProgressionTooltip({ active, payload, label, entities }: {
+  active?: boolean;
+  payload?: Array<{ payload: Record<string, number | string> }>;
+  label?: string;
+  entities: { key: string; name: string; color: string }[];
+}) {
+  if (!active || !payload || payload.length === 0) return null;
+  const point = payload[0].payload;
+  return (
+    <div className="bg-gray-800 border border-gray-600 rounded-lg p-3 shadow-lg min-w-[200px]">
+      <div className="text-gray-400 text-xs mb-2">{parseLocalDate(label as string).toLocaleDateString()}</div>
+      {entities.map((e) => (
+        <div key={e.key} className="flex justify-between items-center gap-3 text-sm py-0.5">
+          <span className="flex items-center gap-2 text-gray-300">
+            <span className="inline-block w-3 h-0.5" style={{ backgroundColor: e.color }} />
+            {e.name}
+          </span>
+          <span className="text-white font-medium">{formatMoney(Number(point[e.key]) || 0)}</span>
+        </div>
+      ))}
+      <div className="border-t border-gray-600 mt-2 pt-2 flex justify-between text-sm font-semibold">
+        <span className="text-gray-300">Total</span>
+        <span className="text-white">{formatMoney(Number(point.total) || 0)}</span>
+      </div>
+    </div>
+  );
+}
+
 // Stock Discovery Row Component - uses pre-fetched data, no individual queries
 function StockDiscoveryRow({ stock, isSelected, onClick }: {
   stock: { symbol: string; name: string; sector: string; price?: number; change?: number; changePercent?: number; marketCap?: number };
@@ -2461,6 +2795,8 @@ function StockDetailPanel({ symbol, period, periodChangePercent, cachedStocks, o
   cachedStocks: { symbol: string; name: string; price?: number; marketCap?: number; pe?: number; sector?: string; lastUpdated?: string }[];
   onAddToPortfolio: (symbol: string, price: number) => void;
 }) {
+  const queryClient = useQueryClient();
+
   const { data: rawQuote, isLoading: quoteLoading } = useQuery({
     queryKey: ['stock-quote', symbol],
     queryFn: () => api.stocks.quote(symbol),
@@ -2473,6 +2809,17 @@ function StockDetailPanel({ symbol, period, periodChangePercent, cachedStocks, o
     queryFn: () => api.stocks.history(symbol, period),
     staleTime: 5 * 60 * 1000,
     retry: 1,
+  });
+
+  // Refresh just this one symbol instead of the full batch refresh.
+  const refreshSymbolMutation = useMutation({
+    mutationFn: () => api.stocks.refresh([symbol]),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['stock-quote', symbol] });
+      queryClient.invalidateQueries({ queryKey: ['stock-history', symbol] });
+      queryClient.invalidateQueries({ queryKey: ['cached-stocks'] });
+      queryClient.invalidateQueries({ queryKey: ['stock-period-changes'] });
+    },
   });
 
   const history = historyResponse?.data || [];
@@ -2519,7 +2866,7 @@ function StockDetailPanel({ symbol, period, periodChangePercent, cachedStocks, o
 
   const periodLabel = period === '1d' ? '1D' : period === '5d' ? '1W' : period === '1mo' ? '1M' :
     period === '3mo' ? '3M' : period === '6mo' ? '6M' : period === '1y' ? '1Y' :
-    period === '2y' ? '2Y' : '5Y';
+    period === '2y' ? '2Y' : period === '5y' ? '5Y' : 'ALL';
 
   return (
     <div className="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
@@ -2530,9 +2877,19 @@ function StockDetailPanel({ symbol, period, periodChangePercent, cachedStocks, o
             <h2 className="text-2xl font-bold">{symbol}</h2>
             <p className="text-gray-400 text-sm">{quote.name}</p>
           </div>
-          <Button onClick={() => onAddToPortfolio(symbol, quote.price)}>
-            <Plus size={18} className="mr-1" /> Add to Portfolio
-          </Button>
+          <div className="flex gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => refreshSymbolMutation.mutate()}
+              disabled={refreshSymbolMutation.isPending}
+              title={`Refresh just ${symbol}`}
+            >
+              <RefreshCw size={18} className={refreshSymbolMutation.isPending ? 'animate-spin' : ''} />
+            </Button>
+            <Button onClick={() => onAddToPortfolio(symbol, quote.price)}>
+              <Plus size={18} className="mr-1" /> Add to Portfolio
+            </Button>
+          </div>
         </div>
         <div className="flex items-baseline gap-3">
           <span className="text-3xl font-bold">{formatMoney(quote.price)}</span>
@@ -2559,9 +2916,9 @@ function StockDetailPanel({ symbol, period, periodChangePercent, cachedStocks, o
           )}
         </div>
         {historyLoading ? (
-          <div className="h-[200px] flex items-center justify-center text-gray-400">Loading chart...</div>
+          <div className="h-[360px] flex items-center justify-center text-gray-400">Loading chart...</div>
         ) : history && history.length > 0 ? (
-          <ResponsiveContainer width="100%" height={200}>
+          <ResponsiveContainer width="100%" height={360}>
             <AreaChart data={history}>
               <defs>
                 <linearGradient id={`gradient-${symbol}`} x1="0" y1="0" x2="0" y2="1">
@@ -2600,7 +2957,7 @@ function StockDetailPanel({ symbol, period, periodChangePercent, cachedStocks, o
             </AreaChart>
           </ResponsiveContainer>
         ) : (
-          <div className="h-[200px] flex flex-col items-center justify-center text-gray-400">
+          <div className="h-[360px] flex flex-col items-center justify-center text-gray-400">
             <p>No data available</p>
             <p className="text-sm text-yellow-400 mt-1">Please refresh to load price history</p>
           </div>
@@ -2650,6 +3007,7 @@ function CryptoDetailPanel({ coinId, period, periodChangePercent, cachedCrypto, 
   onAddToPortfolio: (coinId: string, symbol: string, price: number) => void;
 }) {
   const cryptoInfo = DISCOVERY_CRYPTO.find(c => c.coinId === coinId);
+  const queryClient = useQueryClient();
 
   const { data: rawPriceData, isLoading: priceLoading } = useQuery({
     queryKey: ['crypto-price', coinId],
@@ -2663,6 +3021,16 @@ function CryptoDetailPanel({ coinId, period, periodChangePercent, cachedCrypto, 
     queryFn: () => api.crypto.history(coinId, period),
     staleTime: 5 * 60 * 1000,
     retry: 1,
+  });
+
+  // Refresh just this one coin instead of the full batch refresh.
+  const refreshCoinMutation = useMutation({
+    mutationFn: () => api.crypto.refresh([coinId]),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['crypto-price', coinId] });
+      queryClient.invalidateQueries({ queryKey: ['crypto-history', coinId] });
+      queryClient.invalidateQueries({ queryKey: ['cached-crypto'] });
+    },
   });
 
   const history = historyResponse?.data || [];
@@ -2701,7 +3069,7 @@ function CryptoDetailPanel({ coinId, period, periodChangePercent, cachedCrypto, 
 
   const periodLabel = period === '1d' ? '1D' : period === '5d' ? '1W' : period === '1mo' ? '1M' :
     period === '3mo' ? '3M' : period === '6mo' ? '6M' : period === '1y' ? '1Y' :
-    period === '2y' ? '2Y' : '5Y';
+    period === '2y' ? '2Y' : period === '5y' ? '5Y' : 'ALL';
 
   return (
     <div className="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
@@ -2712,9 +3080,19 @@ function CryptoDetailPanel({ coinId, period, periodChangePercent, cachedCrypto, 
             <h2 className="text-2xl font-bold">{cryptoInfo?.symbol || coinId.toUpperCase()}</h2>
             <p className="text-gray-400 text-sm">{cryptoInfo?.name || coinId}</p>
           </div>
-          <Button onClick={() => onAddToPortfolio(coinId, cryptoInfo?.symbol || '', priceData.usd)}>
-            <Plus size={18} className="mr-1" /> Add to Portfolio
-          </Button>
+          <div className="flex gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => refreshCoinMutation.mutate()}
+              disabled={refreshCoinMutation.isPending}
+              title={`Refresh just ${cryptoInfo?.symbol || coinId}`}
+            >
+              <RefreshCw size={18} className={refreshCoinMutation.isPending ? 'animate-spin' : ''} />
+            </Button>
+            <Button onClick={() => onAddToPortfolio(coinId, cryptoInfo?.symbol || '', priceData.usd)}>
+              <Plus size={18} className="mr-1" /> Add to Portfolio
+            </Button>
+          </div>
         </div>
         <div className="flex items-baseline gap-3">
           <span className="text-3xl font-bold">{formatMoney(priceData.usd)}</span>
