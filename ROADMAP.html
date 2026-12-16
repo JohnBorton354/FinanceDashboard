@@ -1,0 +1,1024 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roadmap — FinanceDashboard</title>
+<style>
+  :root {
+    --bg: #0f1420;
+    --bg-panel: #161d2e;
+    --bg-panel-2: #1c2538;
+    --border: #2a3450;
+    --text: #e6e9f0;
+    --text-dim: #9aa4bc;
+    --text-faint: #6b7592;
+    --accent: #5b8def;
+    --idea: #5b8def;
+    --bugfix: #e0894f;
+    --high: #4caf7d;
+    --medhigh: #7cb87d;
+    --medium: #d9b94e;
+    --lowmed: #8b93ab;
+    --low: #6b7592;
+    --shipped: #4caf7d;
+    --deferred: #b05c5c;
+    --code-bg: #1a2133;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f6fa;
+      --bg-panel: #ffffff;
+      --bg-panel-2: #eef0f6;
+      --border: #d7dce8;
+      --text: #1b2236;
+      --text-dim: #4b5468;
+      --text-faint: #7a8296;
+      --code-bg: #eef0f6;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1420; --bg-panel: #161d2e; --bg-panel-2: #1c2538; --border: #2a3450;
+    --text: #e6e9f0; --text-dim: #9aa4bc; --text-faint: #6b7592; --code-bg: #1a2133;
+  }
+  :root[data-theme="light"] {
+    --bg: #f5f6fa; --bg-panel: #ffffff; --bg-panel-2: #eef0f6; --border: #d7dce8;
+    --text: #1b2236; --text-dim: #4b5468; --text-faint: #7a8296; --code-bg: #eef0f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.55;
+    margin: 0;
+    padding: 0 1.25rem 4rem;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; }
+  h1 { font-size: 1.8rem; margin: 2rem 0 0.25rem; }
+  h2 { font-size: 1.3rem; margin: 2.5rem 0 0.75rem; padding-top: 0.5rem; border-top: 1px solid var(--border); }
+  h3 { font-size: 1.05rem; margin: 0 0 0.5rem; }
+  .subtitle { color: var(--text-dim); margin: 0 0 1.5rem; }
+  code { background: var(--code-bg); border-radius: 4px; padding: 0.1em 0.4em; font-size: 0.9em; }
+  pre { background: var(--code-bg); border-radius: 8px; padding: 0.9rem 1rem; overflow-x: auto; border: 1px solid var(--border); }
+  pre code { background: none; padding: 0; }
+  a { color: var(--accent); }
+
+  .panel {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 1.1rem 1.3rem;
+    margin-bottom: 1rem;
+  }
+  .field-list { margin: 0.5rem 0 0; }
+  .field-list dt {
+    font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em;
+    color: var(--text-faint); margin-top: 0.7rem;
+  }
+  .field-list dt:first-child { margin-top: 0; }
+  .field-list dd { margin: 0.15rem 0 0; color: var(--text); }
+
+  .badge {
+    display: inline-block; font-size: 0.72rem; font-weight: 600;
+    padding: 0.15rem 0.55rem; border-radius: 999px; margin-right: 0.35rem;
+    text-transform: uppercase; letter-spacing: 0.03em;
+  }
+  .badge-idea { background: color-mix(in srgb, var(--idea) 22%, transparent); color: var(--idea); }
+  .badge-bugfix { background: color-mix(in srgb, var(--bugfix) 22%, transparent); color: var(--bugfix); }
+  .badge-shipped { background: color-mix(in srgb, var(--shipped) 22%, transparent); color: var(--shipped); }
+  .badge-deferred { background: color-mix(in srgb, var(--deferred) 22%, transparent); color: var(--deferred); }
+  .impact-high { color: var(--high); font-weight: 600; }
+  .impact-medhigh { color: var(--medhigh); font-weight: 600; }
+  .impact-medium { color: var(--medium); font-weight: 600; }
+  .impact-lowmed { color: var(--lowmed); font-weight: 600; }
+  .impact-low { color: var(--low); font-weight: 600; }
+
+  details.item {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 0.85rem 1.1rem;
+    margin-bottom: 0.7rem;
+  }
+  details.item[open] { padding-bottom: 1rem; }
+  details.item summary {
+    cursor: pointer; list-style: none; display: flex; flex-wrap: wrap;
+    align-items: center; gap: 0.5rem;
+  }
+  details.item summary::-webkit-details-marker { display: none; }
+  details.item summary .title { font-weight: 600; flex: 1 1 auto; min-width: 200px; }
+  details.item summary .meta { font-size: 0.8rem; color: var(--text-dim); white-space: nowrap; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+  caption { caption-side: top; text-align: left; color: var(--text-dim); margin-bottom: 0.5rem; font-size: 0.85rem; }
+  th, td { text-align: left; padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); }
+  th { color: var(--text-faint); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.03em; }
+  tr:hover td { background: var(--bg-panel-2); }
+  .note-list { padding-left: 1.2rem; }
+  .note-list li { margin-bottom: 0.5rem; }
+  .toc { display: flex; flex-wrap: wrap; gap: 0.4rem 0.8rem; font-size: 0.85rem; margin-bottom: 1rem; }
+  .toc a { color: var(--text-dim); text-decoration: none; }
+  .toc a:hover { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Roadmap</h1>
+<p class="subtitle">
+  Working backlog for FinanceDashboard, organized by app section (mirrors the sidebar in <code>App.tsx</code>).
+  See <a href="ARCHITECTURE.html">ARCHITECTURE.html</a> for how the codebase is built.
+</p>
+
+<nav class="toc">
+  <a href="#how-to-use">How to use</a>
+  <a href="#prioritization">Prioritization</a>
+  <a href="#infrastructure">Infrastructure</a>
+  <a href="#home">Home</a>
+  <a href="#investments">Investments</a>
+  <a href="#savings">Savings</a>
+  <a href="#assets">Assets</a>
+  <a href="#loans">Loans</a>
+  <a href="#forecast">Forecast</a>
+  <a href="#taxes">Taxes</a>
+  <a href="#data">Data</a>
+  <a href="#profile">Profile / Auth</a>
+</nav>
+
+<section id="how-to-use">
+<h2>How to use this file</h2>
+<div class="panel">
+<p>Add a new item as a <code>&lt;details class="item"&gt;</code> block (copy the template at the bottom of this
+section) under the right domain heading below. Only <code>outline</code> is required — write it in your own words,
+as short or long as you want. When we sit down to plan it together, the assistant fills in
+<code>design</code>/<code>plan</code>/<code>files</code>/<code>open-qs</code> directly in this file during the
+conversation, and flips the status badge as it moves.</p>
+
+<p><strong>Type vs status</strong> — two independent badges, shown together:</p>
+<ul>
+  <li><span class="badge badge-idea">Idea</span> / <span class="badge badge-bugfix">Bugfix</span> — permanent,
+    never changes. <strong>Idea</strong> = net-new capability that doesn't exist in any form today.
+    <strong>Bugfix</strong> = something that already exists but is broken, incomplete, disconnected, or badly
+    underperforming (includes what's often called "technical debt").</li>
+  <li><strong>Status</strong> — changes over time: <code>Idea</code>/<code>Bugfix</code> (not started) →
+    <code>Planned</code> → <code>Building</code> → <span class="badge badge-shipped">Shipped</span> (leave
+    shipped items in place as a changelog) or <code>Dropped</code> (leave the reasoning so it isn't
+    re-litigated later).</li>
+</ul>
+
+<p>Both types live under whichever domain heading they actually affect (Home, Investments, etc.) — Bugfix isn't
+automatically "Infrastructure." <strong>Infrastructure / Technical Debt</strong> is reserved specifically for
+issues that cut across multiple domains at once (the data layer, auth, a pattern duplicated between otherwise-
+unrelated pages) rather than belonging to one page/feature.</p>
+
+<p><strong>Fields</strong> (fixed order; omit ones that don't apply yet): <code>outline</code> (what you want, in
+your own words) · <code>points</code> (story points, Fibonacci 1/2/3/5/8/13/21, estimating implementation
+complexity/effort in this codebase) · <code>impact</code> (Low / Medium / Medium-High / High — overall improvement
+to the application if built/fixed) · <code>why</code> (the motivation/problem this solves) · <code>design</code>
+(key decisions from planning: UX choices, data model, edge cases, explicitly what was decided <em>not</em> to do
+and why) · <code>plan</code> (ordered implementation steps: schema → repository → API → frontend, per the pattern
+in ARCHITECTURE.html §3.8) · <code>files</code> (concrete file paths touched) · <code>open-qs</code> (unresolved
+questions blocking a move to Planned).</p>
+
+<p>Template to copy for a new item (set <code>data-type</code> to <code>idea</code> or <code>bugfix</code>,
+<code>data-status</code> to the current status, fill in <code>data-domain</code>/<code>data-points</code>/
+<code>data-impact</code>):</p>
+<pre><code>&lt;details class="item" data-type="idea" data-status="idea" data-domain="Home" data-points="?" data-impact="?"&gt;
+  &lt;summary&gt;
+    &lt;span class="badge badge-idea"&gt;Idea&lt;/span&gt;
+    &lt;span class="title"&gt;Title&lt;/span&gt;
+    &lt;span class="meta"&gt;? pts · ? impact&lt;/span&gt;
+  &lt;/summary&gt;
+  &lt;dl class="field-list"&gt;
+    &lt;dt&gt;outline&lt;/dt&gt;&lt;dd&gt;...&lt;/dd&gt;
+  &lt;/dl&gt;
+&lt;/details&gt;</code></pre>
+</div>
+</section>
+
+<section id="prioritization">
+<h2>Prioritization <span style="font-weight:400;color:var(--text-dim);font-size:0.9rem;">(2026-10-28)</span></h2>
+<div class="panel">
+<table>
+<caption>
+  All current items, ranked by <strong>impact-to-effort ratio</strong> (best bang-for-buck first) — not pure
+  impact and not pure complexity alone. Re-sort mentally by whichever column matters more to you — both are
+  shown for every row. Re-run this ranking any time the backlog changes meaningfully. Points are Fibonacci story
+  points (1=trivial, 2-3=small, 5=medium, 8=large, 13=very large/invasive, 21=major initiative) estimated against
+  this codebase's established patterns, not absolute hours.
+</caption>
+<thead>
+<tr><th>#</th><th>Item</th><th>Type</th><th>Domain</th><th>Points</th><th>Impact</th></tr>
+</thead>
+<tbody>
+<tr><td>1</td><td>Extra-payment what-if calculator <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Loans</td><td>2</td><td class="impact-medhigh">Medium-High</td></tr>
+<tr><td>2</td><td>Amount-range filter on Transactions <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Home</td><td>1</td><td class="impact-low">Low</td></tr>
+<tr><td>3</td><td>Per-card transaction history view + export <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Data</td><td>2</td><td class="impact-medium">Medium</td></tr>
+<tr><td>4</td><td>Wire up existing category-prediction matcher <span class="badge badge-shipped">Shipped</span></td><td>Bugfix</td><td>Home</td><td>2</td><td class="impact-medium">Medium</td></tr>
+<tr><td>5</td><td>Bulk transaction editing <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Home</td><td>3</td><td class="impact-medhigh">Medium-High</td></tr>
+<tr><td>6</td><td>Refinance comparison <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Loans</td><td>3</td><td class="impact-medhigh">Medium-High</td></tr>
+<tr><td>7</td><td>Traditional vs Roth what-if comparison <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Taxes</td><td>3</td><td class="impact-medhigh">Medium-High</td></tr>
+<tr><td>8</td><td>WAL mode + connection hygiene</td><td>Bugfix</td><td>Infrastructure</td><td>2</td><td class="impact-lowmed">Low-Medium</td></tr>
+<tr><td>9</td><td>Round-up savings simulator</td><td>Idea</td><td>Savings</td><td>2</td><td class="impact-lowmed">Low-Medium</td></tr>
+<tr><td>10</td><td>Insurance policy tracking</td><td>Idea</td><td>Assets</td><td>2</td><td class="impact-lowmed">Low-Medium</td></tr>
+<tr><td>11</td><td>Watchlist</td><td>Idea</td><td>Investments</td><td>3</td><td class="impact-medium">Medium</td></tr>
+<tr><td>12</td><td>Tax-loss harvesting finder <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Investments</td><td>3</td><td class="impact-medium">Medium</td></tr>
+<tr><td>13</td><td>Savings rate over time <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Savings</td><td>3</td><td class="impact-medium">Medium</td></tr>
+<tr><td>14</td><td>Asset expense log <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Assets</td><td>3</td><td class="impact-medium">Medium</td></tr>
+<tr><td>15</td><td>Estimated quarterly payment helper</td><td>Idea</td><td>Taxes</td><td>3</td><td class="impact-medium">Medium</td></tr>
+<tr><td>16</td><td>Transaction tags/labels</td><td>Idea</td><td>Home</td><td>5</td><td class="impact-high">High</td></tr>
+<tr><td>17</td><td>Dividend income tracking</td><td>Idea</td><td>Investments</td><td>5</td><td class="impact-high">High</td></tr>
+<tr><td>18</td><td>Financial health score <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Home</td><td>5</td><td class="impact-medhigh">Medium-High</td></tr>
+<tr><td>19</td><td>Benchmark comparison</td><td>Idea</td><td>Investments</td><td>5</td><td class="impact-medhigh">Medium-High</td></tr>
+<tr><td>20</td><td>Multiple goals per account</td><td>Idea</td><td>Savings</td><td>5</td><td class="impact-medhigh">Medium-High</td></tr>
+<tr><td>21</td><td>Cash-back category tracking per card <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Data</td><td>5</td><td class="impact-medhigh">Medium-High</td></tr>
+<tr><td>22</td><td>Spending anomaly alerts</td><td>Idea</td><td>Home</td><td>5</td><td class="impact-medium">Medium</td></tr>
+<tr><td>23</td><td>Year-in-review summary</td><td>Idea</td><td>Home</td><td>5</td><td class="impact-medium">Medium</td></tr>
+<tr><td>24</td><td>Shared /api/forecast endpoint</td><td>Bugfix</td><td>Infrastructure</td><td>5</td><td class="impact-medium">Medium</td></tr>
+<tr><td>25</td><td>OFX/QFX import support</td><td>Idea</td><td>Data</td><td>5</td><td class="impact-medium">Medium</td></tr>
+<tr><td>26</td><td>Smarter category/subcategory prediction (ML)</td><td>Idea</td><td>Home</td><td>8</td><td class="impact-high">High</td></tr>
+<tr><td>27</td><td>Scenario comparison</td><td>Idea</td><td>Forecast</td><td>8</td><td class="impact-high">High</td></tr>
+<tr><td>28</td><td>Lazy-load stock/crypto data</td><td>Bugfix</td><td>Investments</td><td>8</td><td class="impact-high">High</td></tr>
+<tr><td>29</td><td>Variable-return projection</td><td>Idea</td><td>Forecast</td><td>8</td><td class="impact-medhigh">Medium-High</td></tr>
+<tr><td>30</td><td>Enable SQLite foreign-key enforcement</td><td>Bugfix</td><td>Infrastructure</td><td>8</td><td class="impact-medium">Medium</td></tr>
+<tr><td>31</td><td>Enforce auth on data routes</td><td>Bugfix</td><td>Infrastructure</td><td>5</td><td class="impact-low">Low <em>(deprioritized — not deploying externally yet)</em></td></tr>
+<tr><td>32</td><td>Unify stock_cache.py / crypto_cache.py</td><td>Bugfix</td><td>Infrastructure</td><td>8</td><td class="impact-lowmed">Low-Medium</td></tr>
+<tr><td>33</td><td>Cost-basis lot method (FIFO/LIFO)</td><td>Idea</td><td>Investments</td><td>13</td><td class="impact-medhigh">Medium-High</td></tr>
+<tr><td>34</td><td>Plaid integration</td><td>Idea</td><td>Data</td><td>21</td><td class="impact-high">High, but <span class="badge badge-deferred">Deferred</span></td></tr>
+<tr><td>35</td><td>Compare Jobs tool <span class="badge badge-shipped">Shipped</span></td><td>Idea</td><td>Taxes</td><td>5</td><td class="impact-medhigh">Medium-High</td></tr>
+</tbody>
+</table>
+
+<p style="margin-top:1.2rem;">A few calls worth flagging explicitly, since the table alone won't show the reasoning:</p>
+<ul class="note-list">
+  <li><strong>#28 Lazy-load stock/crypto data</strong> is the one flagged as actively felt pain
+    ("drastically slows the frontend setup"), not latent risk like most of the Infrastructure list — treat its
+    High impact as more certain than the others at the same rank. See its entry under <a href="#investments">Investments</a>
+    for the concrete numbers behind it (2.2M+ rows, repeated full-table scans on every page load).</li>
+  <li><strong>#4 Wire up existing category-prediction matcher</strong> was split out from what used to be one
+    combined "smarter prediction" idea — this half is cheap because the matching logic
+    (<code>predict_transaction_type</code>) already exists and works, it's just never called from any route.
+    #26 is the bigger, separate bet (make the matching itself smarter than substring matching).</li>
+  <li><strong>#1 Extra-payment what-if</strong> was the single best ratio on the list, and shipped first —
+    cheap because it mostly reuses amortization math that already exists.</li>
+  <li><strong>#16 Transaction tags</strong> and <strong>#17 Dividend tracking</strong> are both High impact but
+    rank mid-table purely because they're medium effort — don't read their rank as "not important," read it as
+    "not the cheapest win."</li>
+  <li><strong>#24 Shared /api/forecast endpoint</strong> is a soft prerequisite for #27/#29 (Scenario comparison,
+    Variable-return projection) — doing it first makes those two meaningfully cheaper than their standalone
+    points suggest.</li>
+  <li><strong>#33 Cost-basis lots</strong> is the most invasive non-deferred item (changes the core buy/sell
+    data model) — worth a standalone scoping conversation before committing, independent of where it ranks.</li>
+  <li><strong>#34 Plaid</strong> ranks last on effort alone (21 points — by far the largest estimate here) and is
+    explicitly out of scope for now; its impact would be High whenever it's eventually built.</li>
+</ul>
+</div>
+</section>
+
+<section id="infrastructure">
+<h2>Infrastructure / Technical Debt</h2>
+<p class="subtitle">Cross-cutting items that aren't any single domain's problem — they touch the data layer, auth,
+or a pattern duplicated across otherwise-unrelated pages. (Domain-specific bugfixes, like the Investments-page
+loading issue, live under their own domain heading instead — see Prioritization notes.)</p>
+
+<details class="item" data-type="bugfix" data-status="bugfix" data-domain="Infrastructure" data-points="8" data-impact="Medium">
+<summary><span class="badge badge-bugfix">Bugfix</span><span class="title">Enable SQLite foreign-key enforcement</span><span class="meta">8 pts · Medium impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Turn on <code>PRAGMA foreign_keys = ON</code> in <code>get_connection()</code> so the <code>ON DELETE CASCADE</code> relationships already declared in <code>database_schema.py</code> actually fire.</dd>
+<dt>why</dt><dd>Confirmed this session that deleting a tax year leaves orphaned <code>tax_jobs</code> rows behind (cleaned up by hand twice during testing) — the cascade is declared in the schema but SQLite never enforces it because the pragma is never set per-connection.</dd>
+<dt>open-qs</dt><dd>Needs a deliberate audit of every <code>ForeignKey(on_delete=...)</code> in <code>database_schema.py</code> to confirm the cascade behavior is actually correct once enforcement is turned on, not just for <code>tax_jobs</code> — e.g. what should happen to <code>stock_holdings</code>/<code>stock_transactions</code> if a <code>portfolio</code> is deleted, to <code>account_transactions</code> if a <code>savings_account</code>/<code>loan</code> is deleted, etc. Turning the pragma on is a one-line change; verifying it's safe everywhere is the real work (why this is 8 points, not 1).</dd>
+</dl>
+</details>
+
+<details class="item" data-type="bugfix" data-status="bugfix" data-domain="Infrastructure" data-points="2" data-impact="Low-Medium">
+<summary><span class="badge badge-bugfix">Bugfix</span><span class="title">WAL mode + connection hygiene</span><span class="meta">2 pts · Low-Medium impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Set <code>journal_mode=WAL</code> and a busy timeout when opening connections in <code>get_connection()</code>; consider whether a pooled/shared connection makes more sense than one-per-call.</dd>
+<dt>why</dt><dd><code>api/main.py</code> holds one long-lived <code>DataManager</code> across FastAPI's request threads with no WAL mode and no busy timeout, so concurrent writes can hit "database is locked" under load.</dd>
+</dl>
+</details>
+
+<details class="item" data-type="bugfix" data-status="bugfix" data-domain="Infrastructure" data-points="5" data-impact="Low">
+<summary><span class="badge badge-bugfix">Bugfix</span><span class="title">Enforce auth on data routes</span><span class="meta">5 pts · Low impact (deprioritized)</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Wire the existing <code>get_current_user</code> (<code>api/auth.py</code>) into the actual data routes (transactions, loans, etc.), and have the frontend attach an <code>Authorization</code> header.</dd>
+<dt>impact note</dt><dd>Deprioritized while this stays a local, single-machine app — would become High impact the moment it's ever exposed beyond your machine.</dd>
+<dt>why</dt><dd>Right now <code>AuthManager</code> is fully built (register/login/MFA) but unused outside <code>/api/auth/*</code> — anyone who can reach the API has full read/write access regardless of login state.</dd>
+<dt>open-qs</dt><dd>Also swap hand-rolled SHA256+salt password hashing for bcrypt/scrypt/argon2 if this is ever going further than local-single-user.</dd>
+</dl>
+</details>
+
+<details class="item" data-type="bugfix" data-status="bugfix" data-domain="Infrastructure" data-points="8" data-impact="Low-Medium">
+<summary><span class="badge badge-bugfix">Bugfix</span><span class="title">Unify stock_cache.py / crypto_cache.py</span><span class="meta">8 pts · Low-Medium impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Apply the same generic-engine pattern already used for the DB-backed price-history mixins (<code>security_cache.py</code>'s <code>SecurityCache</code>, shared by <code>stock_price_cache.py</code>/<code>crypto_price_cache.py</code>) to the live-fetch layer (<code>src/stock_cache.py</code>/<code>src/crypto_cache.py</code>), which is still ~1:1 duplicated between stock and crypto.</dd>
+<dt>why</dt><dd>Two separate ~750-line copies of the same yfinance/CoinGecko wrapping logic (caching, refresh, period-change math) can silently drift apart.</dd>
+</dl>
+</details>
+
+<details class="item" data-type="bugfix" data-status="bugfix" data-domain="Infrastructure" data-points="5" data-impact="Medium">
+<summary><span class="badge badge-bugfix">Bugfix</span><span class="title">Shared /api/forecast endpoint</span><span class="meta">5 pts · Medium impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Move <code>Forecast.tsx</code>'s client-side net-worth/retirement projection math, and <code>Loans.tsx</code>'s amortization math, into the backend behind a real endpoint; call it from both places instead of duplicating.</dd>
+<dt>why</dt><dd><code>src/data_manager.py</code>/<code>loans.py</code> already has amortization logic that <code>Loans.tsx</code> separately reimplements in TypeScript; no shared source of truth means the two can diverge.</dd>
+<dt>open-qs</dt><dd>Worth doing before Forecast's "Scenario comparison" and "Variable-return projection" ideas below — both get meaningfully cheaper if the projection math already lives in one shared backend place first.</dd>
+</dl>
+</details>
+</section>
+
+<section id="home">
+<h2>Home (Transactions / Spending / Budgets / Account Activity)</h2>
+
+<details class="item" data-type="bugfix" data-status="shipped" data-domain="Home" data-points="2" data-impact="Medium">
+<summary><span class="badge badge-bugfix">Bugfix</span><span class="badge badge-shipped">Shipped</span><span class="title">Wire up existing category-prediction matcher</span><span class="meta">2 pts · Medium impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd><code>predict_transaction_type</code> (<code>src/repositories/transactions.py</code>) already does substring matching of a new description against previously categorized ones and returns a type/category/subcategory guess — but it isn't called from any API route today. Wire it into the add-transaction form and the CSV-import preview so it actually suggests a category instead of sitting disconnected.</dd>
+<dt>why</dt><dd>Cheap, immediate win — the matching logic already exists and works, it's just never invoked anywhere in the live app.</dd>
+<dt>plan</dt><dd>
+  Backend: made the match bidirectional (a short recurring label like "Liberty" and a long one-off string with a
+  unique suffix like an Amazon order ID can now match each other either direction, not just one) via
+  <code>_predict_transaction_type_with_cursor</code>, a shared helper used by both the existing single-description
+  <code>predict_transaction_type</code> and a new <code>predict_transaction_types_batch</code> (one connection,
+  many descriptions - used by CSV import preview, which may need dozens of guesses at once). New routes:
+  <code>GET /api/transactions/predict</code> and <code>POST /api/transactions/predict-batch</code>.<br><br>
+  Frontend: Add Transaction form shows a "Suggested: Category / Subcategory" chip below the description field
+  (debounced, via the new shared <code>frontend/src/hooks/useDebouncedValue.ts</code>) with a one-click Apply
+  that writes directly into the (uncontrolled) category/subcategory fields via a form ref - same imperative-DOM
+  pattern the form's existing "Add Another" reset already used, so no broader controlled-state refactor was
+  needed. CSV import preview auto-fills blank categories via the batch endpoint and marks those cells
+  "predicted" with an editable dropdown (CSV-provided categories stay plain text, unchanged) so a wrong guess
+  can be corrected before confirming the import rather than silently trusted.
+</dd>
+<dt>bug-found-and-fixed</dt><dd>
+  The bidirectional match had a real regression during its own verification: <code>transaction_types</code> has
+  a row with an empty <code>description</code> (a "Manual Deposit" contribution type), and
+  <code>description LIKE '%' || stored_description || '%'</code> degrades to <code>LIKE '%%'</code> when
+  <code>stored_description</code> is empty - which matches <em>every</em> incoming description in SQLite.
+  Combined with <code>ORDER BY LENGTH(description) ASC</code>, that row won every single prediction regardless
+  of input. Fixed with a <code>LENGTH(description) &gt;= 3</code> guard excluding trivial/empty stored
+  descriptions from matching at all, verified against the exact case that broke (and against real "Liberty" →
+  Bills &amp; Utilities/Gas, and a made-up merchant correctly returning no match).
+</dd>
+<dt>files</dt><dd><code>src/repositories/transactions.py</code>, <code>api/models.py</code>, <code>api/main.py</code>,
+<code>frontend/src/hooks/useDebouncedValue.ts</code>, <code>frontend/src/types/index.ts</code>,
+<code>frontend/src/api/client.ts</code>, <code>frontend/src/pages/Transactions.tsx</code>,
+<code>frontend/src/pages/Import.tsx</code>, <code>frontend/src/pages/Taxes.tsx</code> (switched to the
+newly-shared debounce hook instead of its own inline copy)</dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="idea" data-domain="Home" data-points="5" data-impact="High">
+<summary><span class="badge badge-idea">Idea</span><span class="title">Transaction tags/labels</span><span class="meta">5 pts · High impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>A free-form, cross-cutting label system independent of category/subcategory (e.g. <code>tax-deductible</code>, <code>reimbursable</code>, <code>trip:hawaii-2026</code>) that a transaction can have several of at once.</dd>
+<dt>why</dt><dd>Category is a single taxonomic slot; plenty of real groupings (a trip, a reimbursable work expense, a tax-deductible item) cut across categories and need their own filter/total, not a fake subcategory.</dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="shipped" data-domain="Home" data-points="3" data-impact="Medium-High" open>
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Bulk transaction editing</span><span class="meta">3 pts · Medium-High impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Select multiple rows in the Transactions table and recategorize/retag/delete them in one action.</dd>
+<dt>why</dt><dd>Today the only "apply to many" path is <code>update_all_similar_transactions</code> (same description, everywhere) — there's no way to multi-select an arbitrary set and edit them together.</dd>
+<dt>design</dt><dd>
+  Checkbox column (header select-all-visible + per-row) feeding a <code>Set&lt;number&gt;</code> of selected ids
+  that persists across filter changes - a row that scrolls out of the current filter stays selected, same as
+  e.g. Gmail, rather than silently dropping from the selection. A bulk action bar appears above the table
+  whenever the set is non-empty ("N selected" · Edit Selected · Delete Selected · Clear).<br><br>
+  The edit modal exposes exactly the three fields <code>update_transaction</code> already treats as optional
+  (type, category, subcategory), each defaulted to "Don't change" - omitted fields are left untouched on every
+  selected row, reusing <code>update_transaction</code>'s existing "falsy means don't touch" convention
+  one-for-one instead of inventing a new partial-update shape. The Category dropdown's option list follows
+  whichever Type is picked in the same modal (defaulting to Expense's categories when Type is left at "Don't
+  change", since recategorizing mis-tagged Expense rows after an import is the common case) rather than
+  showing every category across every type at once.<br><br>
+  Deliberately reused the server as the batching boundary instead of firing one PUT/DELETE per selected row
+  from the client: <code>bulk_update_transactions</code> loops <code>update_transaction</code> inside the
+  repository layer, and <code>bulk_delete_transactions</code> is a single <code>DELETE ... WHERE id IN (...)</code>
+  - one request and one invalidation either way, regardless of how many rows are selected. Since
+  <code>transaction_types</code> maps description→category (not transaction→category), bulk-recategorizing
+  rows that happen to share a description also updates every other transaction with that description, same as
+  a single edit already does - not a new sharp edge, just the existing data model applied to more rows at once.
+</dd>
+<dt>plan</dt><dd>
+  1) <code>src/repositories/transactions.py</code>: <code>bulk_update_transactions(transaction_ids, type,
+  category, subcategory)</code> and <code>bulk_delete_transactions(transaction_ids)</code>.<br>
+  2) <code>api/models.py</code>: <code>TransactionBulkUpdateRequest</code>, <code>TransactionBulkDeleteRequest</code>.<br>
+  3) <code>api/main.py</code>: <code>POST /api/transactions/bulk-update</code>, <code>POST
+  /api/transactions/bulk-delete</code> - registered as literal paths ahead of the existing
+  <code>/api/transactions/{transaction_id}</code> routes.<br>
+  4) <code>frontend/src/api/client.ts</code>: <code>api.transactions.bulkUpdate(ids, updates)</code> /
+  <code>bulkDelete(ids)</code>.<br>
+  5) <code>frontend/src/pages/Transactions.tsx</code>: selection state, checkbox column, bulk action bar, Edit
+  Selected modal (Type/Category/Subcategory, each optional), Delete Selected confirm modal
+  (<code>confirmOnClose={false}</code>, matching every other destructive-confirm modal in this app).<br>
+  6) Verified via curl against disposable test rows (bulk-update applied category+subcategory to 2 rows at
+  once; bulk-delete removed 2 real ids while silently skipping a third nonexistent id, matching
+  <code>WHERE id IN (...)</code> semantics; both endpoints no-op cleanly on an empty id list) and in-browser
+  with Playwright: filtered to 3 disposable test rows, selected all via the header checkbox, bulk-edited
+  category+subcategory, confirmed the table reflected the change, bulk-deleted all 3, and confirmed zero
+  matching rows remained anywhere in the real database afterward.
+</dd>
+<dt>files</dt><dd><code>src/repositories/transactions.py</code>, <code>api/models.py</code>,
+<code>api/main.py</code>, <code>frontend/src/api/client.ts</code>, <code>frontend/src/pages/Transactions.tsx</code></dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="idea" data-domain="Home" data-points="5" data-impact="Medium">
+<summary><span class="badge badge-idea">Idea</span><span class="title">Spending anomaly alerts</span><span class="meta">5 pts · Medium impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Flag a transaction or a month that's a meaningful outlier against that category's own trailing average (not just the existing budget vs. actual comparison).</dd>
+<dt>why</dt><dd>Catches one-off oddities (a miscategorized big purchase, a double-charge, a price hike) that a monthly budget limit wouldn't.</dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="shipped" data-domain="Home" data-points="1" data-impact="Low">
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Amount-range filter on Transactions page</span><span class="meta">1 pt · Low impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Filter by min/max amount, alongside the existing date/type/category/description filters.</dd>
+<dt>why</dt><dd>Sorting by amount exists; filtering by a range doesn't — small gap, easy win.</dd>
+<dt>plan</dt><dd>Frontend-only, client-side filter — matches the existing <code>description</code> filter's pattern (filtered in the same <code>useMemo</code> after the already-fetched transactions come back, rather than adding new backend query params). Added <code>minAmount</code>/<code>maxAmount</code> to filter state, two new number inputs in the filter bar.</dd>
+<dt>files</dt><dd><code>frontend/src/pages/Transactions.tsx</code> (no backend changes)</dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="shipped" data-domain="Home" data-points="5" data-impact="Medium-High" open>
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Financial health score</span><span class="meta">5 pts · Medium-High impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>A single composite Dashboard stat blending savings rate, emergency-fund months-covered, debt-to-income, and budget adherence into one trackable number, charted over time like net worth.</dd>
+<dt>why</dt><dd>Ties together several stats that already exist individually (emergency fund runway, budget vs actual, net worth) into one "how am I doing" number instead of making the user synthesize it.</dd>
+<dt>design</dt><dd>
+  New "Financial Health Score" card on the Home dashboard, right before the existing Emergency Fund Runway
+  card: a headline 0-100 score + qualitative label (Poor/Needs Attention/Fair/Good/Excellent), the four
+  sub-scores, and a line chart of the combined score over time. Entirely client-side in
+  <code>Dashboard.tsx</code> - no new backend endpoint, since every sub-metric's source data was already
+  exposed by existing endpoints (three of the four already built earlier this session): monthly savings rate
+  (<code>GET /api/savings-accounts/rate-history</code>), combined debt/savings-over-time
+  (<code>GET /api/dashboard/net-worth-history</code>, unfiltered - a second, date-range-independent fetch
+  alongside the chart's own filtered one, matching how Emergency Fund Runway already ignores the page's date
+  controls), and budgets-by-year (<code>GET /api/budgets?year=</code>, one per year spanned by the savings-rate
+  history, mirroring <code>Budgets.tsx</code>'s own <code>budgetsByYear</code> pattern exactly - budget
+  <code>amount</code> is already treated as a flat monthly limit per category there, so no
+  <code>period_type</code> handling was needed here either).<br><br>
+  Each of the four sub-scores is 0-100 on its own documented scale: savings rate scored against a 20%-of-income
+  benchmark (20%+ = 100); debt-to-income scored against trailing (up to 12-month, annualized if less is
+  available) income, 0 debt = 100 down to 0 at a full year's income in debt; emergency-fund coverage scored
+  against the user's own <code>emergency_fund_months</code> profile target (defaulting to 6); budget adherence
+  = % of that year's budgeted categories whose spending stayed under their monthly limit that month. The
+  combined score is an equal-weight average of whichever sub-scores have enough data for that month - a month
+  with no budget set, for instance, averages the remaining three instead of being dragged toward 0, since a
+  missing budget isn't the same as blowing one.<br><br>
+  Deliberate scope choice: the historical emergency-fund sub-score uses the net-worth-history's total combined
+  savings balance, not the one specific account the headline Emergency Fund Runway stat tracks - fetching that
+  one account's full balance history separately would be the more literally-matching definition, but the total
+  balance is both already-available from data already being fetched and arguably more appropriate for an
+  overall health metric anyway (a cushion spread across multiple accounts still counts).
+</dd>
+<dt>plan</dt><dd>
+  1) <code>frontend/src/pages/Dashboard.tsx</code>: <code>valueAtOrBefore</code> helper (latest point at-or-before
+  a date, for reading debt/savings as of a given month from the per-event net-worth-history series),
+  <code>healthScoreLabel</code>/<code>healthScoreColor</code>, new queries (full net-worth-history,
+  savings-rate-history, all-time Expense transactions, per-year budgets), the <code>healthScoreHistory</code>
+  memo computing all four sub-scores + combined score per month, and the new card (headline score, sub-score
+  grid, recharts <code>LineChart</code> matching the existing Net Worth Over Time chart's styling).<br>
+  2) Verified in-browser with Playwright against real data: score computed to 75/100 ("Good"), with sub-scores
+  that independently reconciled against other real numbers already visible elsewhere on the same dashboard -
+  Debt-to-Income scored 100 matching the page's own $0.00 Total Debt stat, Emergency Fund scored 100 matching
+  the Emergency Fund Runway card's own 7.9-of-6-month coverage (131% capped at 100), and Savings Rate scored 0
+  matching the most recent month's $0 contributions - confirming the sub-scores are reading the same underlying
+  data other parts of the dashboard already display, not a disconnected recomputation.
+</dd>
+<dt>files</dt><dd><code>frontend/src/pages/Dashboard.tsx</code></dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="idea" data-domain="Home" data-points="8" data-impact="High">
+<summary><span class="badge badge-idea">Idea</span><span class="title">Smarter category/subcategory prediction (ML)</span><span class="meta">8 pts · High impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Go beyond the plain substring matching in <code>predict_transaction_type</code> — e.g. a lightweight classifier trained on the user's own historical description → category/subcategory assignments — so new, never-before-seen descriptions still get a reasonable suggestion.</dd>
+<dt>why</dt><dd>Substring matching only works for descriptions very similar to ones already categorized before; a generalizing model would catch far more.</dd>
+<dt>open-qs</dt><dd>"ML model" could mean anything from a simple TF-IDF/nearest-neighbor match (no new dependency, runs fine locally) up to a real trained classifier (adds a dependency, needs a training step) — worth deciding the complexity budget before planning; points above assume the lighter option.</dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="idea" data-domain="Home" data-points="5" data-impact="Medium">
+<summary><span class="badge badge-idea">Idea</span><span class="title">Year-in-review summary</span><span class="meta">5 pts · Medium impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>An annual recap view (or local export) — total spent by category, net worth change, biggest single expenses, savings-rate trend, milestones crossed that year.</dd>
+<dt>why</dt><dd>The data for this already exists scattered across Spending/Dashboard/net-worth-history; nothing currently packages it as a yearly look-back.</dd>
+</dl>
+</details>
+</section>
+
+<section id="investments">
+<h2>Investments</h2>
+
+<details class="item" data-type="bugfix" data-status="bugfix" data-domain="Investments" data-points="8" data-impact="High">
+<summary><span class="badge badge-bugfix">Bugfix</span><span class="title">Lazy-load stock/crypto data</span><span class="meta">8 pts · High impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>The Investments page eagerly fetches a full market-data summary for every cached security (not just the user's own holdings) on every page mount, via <code>/api/stocks/cached</code> and <code>/api/crypto/cached</code>. Restructure so only the user's actual holdings load eagerly when the page opens, and the broader discovery/watchlist universe plus any per-symbol detail/graph loads lazily — on tab switch, on search, or on selection — matching the pattern the per-symbol detail modal already correctly uses today (<code>api.stocks.quote</code>/<code>api.stocks.history</code> only fire once a specific stock is selected, which is the right shape; the summary/discovery list is what needs to change).</dd>
+<dt>why</dt><dd>Confirmed concretely against the real database — <code>stock_price_history</code> alone has <strong>2,236,263 rows</strong>, and the query behind <code>/api/stocks/cached</code> (<code>get_all_securities_with_data</code> in <code>src/repositories/stock_price_cache.py</code>) runs three separate full-table <code>GROUP BY stock_id</code> aggregate subqueries (latest price, latest market cap, latest daily metrics) plus a fourth scan for previous-close — <strong>unconditionally, on every single Investments page load</strong>, regardless of whether the user has 2 holdings or needs the full 2,600+-security discovery universe at all. This is the concrete, measured source of the "drastically slows the frontend setup" symptom, not a vague guess.</dd>
+<dt>open-qs</dt><dd>Need to decide how "Stock Discovery"/"Crypto Discovery" should work once not eagerly loaded in full — a paginated backend query, a search-triggered fetch, or a lighter "summary-only" query with detail fetched per-row on expand are all reasonable; worth a real design pass rather than just adding a <code>LIMIT</code> to the existing query. Also worth checking whether indexes alone (the three history tables already have <code>(stock_id, date)</code> indexes) can make the existing query cheap enough before assuming a full rewrite is required.</dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="idea" data-domain="Investments" data-points="5" data-impact="High">
+<summary><span class="badge badge-idea">Idea</span><span class="title">Dividend income tracking</span><span class="meta">5 pts · High impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Log dividends received per stock holding, separate from the realized-gains ledger, feeding its own "dividend income" stat/chart.</dd>
+<dt>why</dt><dd><code>stock_securities.dividend_yield</code> is only a cached market-data metric today (what a stock currently pays) — there's no record of dividends actually received, so dividend income isn't tracked anywhere.</dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="idea" data-domain="Investments" data-points="13" data-impact="Medium-High">
+<summary><span class="badge badge-idea">Idea</span><span class="title">Cost-basis lot method (FIFO/LIFO/specific-lot)</span><span class="meta">13 pts · Medium-High impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd><code>sell_stock_holding</code> currently uses a single <code>purchase_price</code> per holding as cost basis; support multiple buy lots per holding and let a sell choose which lot(s) it's selling against.</dd>
+<dt>why</dt><dd>Real brokerage accounts track cost basis per lot, and which lot you sell changes the realized gain/loss and the tax owed on it — matters for the realized-gains and tax-accuracy work already built.</dd>
+<dt>open-qs</dt><dd>Fairly invasive to <code>stock_holdings</code>/<code>stock_transactions</code> — worth scoping carefully before committing, since it changes the core buy/sell data model, not just adds a field (this is why it's the highest-effort non-deferred item on the whole list).</dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="idea" data-domain="Investments" data-points="5" data-impact="Medium-High">
+<summary><span class="badge badge-idea">Idea</span><span class="title">Benchmark comparison</span><span class="meta">5 pts · Medium-High impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Plot portfolio return against a reference index (e.g. S&amp;P 500) on the same chart as portfolio value, using the existing cached price-history infrastructure (a benchmark symbol can be tracked the same way any other security is cached).</dd>
+<dt>why</dt><dd>"Is my portfolio actually doing well" currently has no answer beyond the portfolio's own numbers — no reference point.</dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="idea" data-domain="Investments" data-points="3" data-impact="Medium">
+<summary><span class="badge badge-idea">Idea</span><span class="title">Watchlist</span><span class="meta">3 pts · Medium impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Track symbols you don't own yet, reusing the existing stock/crypto cache/quote infrastructure, for research before buying.</dd>
+<dt>why</dt><dd><code>stock_cache</code>/<code>crypto_cache</code> already fetch and cache quotes for owned holdings; extending that to un-owned symbols is a small, natural step.</dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="shipped" data-domain="Investments" data-points="3" data-impact="Medium" open>
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Tax-loss harvesting finder</span><span class="meta">3 pts · Medium impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Surface currently-unrealized losing positions that could be sold to offset this year's realized gains.</dd>
+<dt>why</dt><dd>Directly complements the realized-gains tracking and tax-withholding work already shipped — the data (current price vs. purchase price) is already there, just not surfaced as an actionable suggestion.</dd>
+<dt>design</dt><dd>
+  New panel on the Investments page's Portfolio Summary tab, right after Realized Gains/Losses. Backend:
+  <code>get_stock_tax_loss_candidates()</code> / <code>get_crypto_tax_loss_candidates()</code> join
+  <code>stock_holdings</code>/<code>crypto_holdings</code> directly to the latest cached price for just the
+  symbols actually held, rather than reusing <code>get_all_securities_with_data()</code>/
+  <code>get_all_crypto_with_data()</code> (the full cached-universe query the existing Investments page already
+  uses, and the one flagged elsewhere on this roadmap as a slow full-table scan) - a holdings-scoped query is
+  both cheaper and the correct shape for this feature regardless of that other performance issue. A candidate
+  is any held position where current price &lt; average cost basis; new <code>GET
+  /api/investments/tax-loss-harvesting</code> returns the candidate list plus three summary numbers:
+  total harvestable losses, this year's realized gains (filtering the existing realized-gains query by
+  transaction date, since it was previously all-time only), and the net of the two. Explicitly does not
+  attempt wash-sale detection (disallowing a loss if the same security was rebought within 30 days) - flagged
+  as a disclaimer in the UI rather than modeled, since correctly tracking it needs lot-level purchase history
+  this app's weighted-average cost basis doesn't keep.<br><br>
+  Found and fixed a real, pre-existing bug while building this: <code>frontend/src/pages/Investments.tsx</code>'s
+  <code>holdingCryptoPrices</code> map had no fallback to <code>cachedCrypto</code> (unlike its stock
+  counterpart, <code>holdingStockPrices</code>), and <code>liveCryptoPrices</code> - the state it was reading
+  from - has no setter called anywhere in the file. Every crypto holding's current price was silently always 0,
+  so crypto unrealized gain/loss has been showing $0 everywhere on the Investments page (portfolio totals, the
+  Crypto Holdings table, etc.) regardless of actual price movement. Fixed by mirroring the stock price map's
+  fallback chain (live price → cached price → 0).
+</dd>
+<dt>plan</dt><dd>
+  1) <code>src/repositories/stock_holdings.py</code> / <code>crypto_holdings.py</code>:
+  <code>get_stock_tax_loss_candidates()</code> / <code>get_crypto_tax_loss_candidates()</code>.<br>
+  2) <code>api/models.py</code>: <code>TaxLossCandidate</code>, <code>TaxLossHarvestingResponse</code>.<br>
+  3) <code>api/main.py</code>: <code>GET /api/investments/tax-loss-harvesting</code>, combining both asset
+  types and computing the three summary numbers (filtering the existing realized-gains lists to the current
+  calendar year for the "this year" figure).<br>
+  4) <code>frontend/src/api/client.ts</code> + <code>types/index.ts</code>: <code>api.investments.taxLossHarvesting()</code>.<br>
+  5) <code>frontend/src/pages/Investments.tsx</code>: new panel (summary cards + candidate table) on Portfolio
+  Summary; fixed the <code>holdingCryptoPrices</code> bug described above.<br>
+  6) Verified via curl against the real portfolio (correctly returned zero candidates - one real holding has no
+  cached price data, the other is at breakeven - and $500 in real realized gains this year) and against a
+  disposable test holding (10 shares at a $200 cost basis vs. a real $136.50 cached price): confirmed
+  -$635.00/-31.75% unrealized loss, correct $635 total, and a -$135 net-after-harvesting figure
+  ($500 real gains − $635 loss); re-verified in-browser with Playwright, then deleted the test holding and
+  confirmed the endpoint and database returned to the original clean state.
+</dd>
+<dt>files</dt><dd><code>src/repositories/stock_holdings.py</code>, <code>src/repositories/crypto_holdings.py</code>,
+<code>api/models.py</code>, <code>api/main.py</code>, <code>frontend/src/api/client.ts</code>,
+<code>frontend/src/types/index.ts</code>, <code>frontend/src/pages/Investments.tsx</code></dd>
+</dl>
+</details>
+</section>
+
+<section id="savings">
+<h2>Savings</h2>
+
+<details class="item" data-type="idea" data-status="idea" data-domain="Savings" data-points="5" data-impact="Medium-High">
+<summary><span class="badge badge-idea">Idea</span><span class="title">Multiple goals per account</span><span class="meta">5 pts · Medium-High impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd><code>savings_accounts.goal_amount</code> is a single column today — support several named goals (e.g. "emergency fund" and "vacation") against one account, or against a virtual bucket not tied 1:1 to a bank account, each with independent progress.</dd>
+<dt>why</dt><dd>Real savings often share one physical account across multiple goals; the current model can't represent that.</dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="shipped" data-domain="Savings" data-points="3" data-impact="Medium" open>
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Savings rate over time</span><span class="meta">3 pts · Medium impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>% of income saved per month/year, tracked as its own trend chart.</dd>
+<dt>why</dt><dd>Distinct from the existing goal-projection feature (which projects toward a target) — this tracks the underlying behavior (how much of income gets saved) regardless of any specific goal.</dd>
+<dt>design</dt><dd>
+  New bar chart on the Savings page, above the accounts grid: monthly <code>Contribution ÷ Income</code> (the
+  same ratio <code>TransactionsMixin.get_financial_summary</code> already computes, but only as a single
+  all-time aggregate - never exposed via any API route, in fact unused/dead code entirely). New
+  <code>get_savings_rate_history()</code> reuses the same <code>get_transactions_df("All Time")</code> pandas
+  DataFrame and groups it by calendar month instead, returning <code>{month, income, contributions,
+  savings_rate}</code> per month.<br><br>
+  Deliberately sourced from <code>transactions</code> (Income vs Contribution-type rows), not
+  <code>account_transactions</code> (the per-account activity ledger behind the existing goal-projection
+  feature and each account's History chart) - account balance deltas also reflect interest/market movement,
+  not just how much of income actually got set aside, and the two tables aren't linked (logging a Contribution
+  transaction doesn't create a matching account_transactions row). This is what makes the new chart a genuinely
+  different question from the existing goal projections, not a restyled duplicate.<br><br>
+  Headline "overall average" stat is income-weighted (<code>total contributions ÷ total income</code> across
+  all months) rather than a simple average of each month's rate, so a single low-income or zero-activity month
+  doesn't distort it.
+</dd>
+<dt>plan</dt><dd>
+  1) <code>src/repositories/transactions.py</code>: <code>get_savings_rate_history()</code>.<br>
+  2) <code>api/models.py</code>: <code>SavingsRatePoint</code>.<br>
+  3) <code>api/main.py</code>: <code>GET /api/savings-accounts/rate-history</code> (registered as a literal
+  path ahead of the existing <code>/api/savings-accounts/{account_id}</code> routes).<br>
+  4) <code>frontend/src/api/client.ts</code> + <code>types/index.ts</code>: <code>api.savingsAccounts.rateHistory()</code>.<br>
+  5) <code>frontend/src/pages/Savings.tsx</code>: new bar chart section (recharts <code>BarChart</code>, matching
+  this app's existing dark-theme chart styling) with an income-weighted average-rate headline stat.<br>
+  6) Verified via curl against the real transaction history (24 months, correctly computed per-month rates
+  from $0 up to ~78%) and in-browser with Playwright. The first full-page screenshot showed an apparently
+  empty chart despite correct axis scaling and correct headline numbers; inspected the live DOM directly
+  (bar `&lt;path&gt;` elements, computed opacity/fill/clipPath) and confirmed every bar had correct geometry,
+  full opacity, and the intended fill color - then captured a screenshot cropped to just the chart element and
+  confirmed all 24 bars render correctly. Concluded the empty appearance was a <code>fullPage: true</code>
+  screenshot-stitching artifact in headless Chromium on a long scrolled page, not an application bug.
+</dd>
+<dt>files</dt><dd><code>src/repositories/transactions.py</code>, <code>api/models.py</code>, <code>api/main.py</code>,
+<code>frontend/src/api/client.ts</code>, <code>frontend/src/types/index.ts</code>, <code>frontend/src/pages/Savings.tsx</code></dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="idea" data-domain="Savings" data-points="2" data-impact="Low-Medium">
+<summary><span class="badge badge-idea">Idea</span><span class="title">Round-up savings simulator</span><span class="meta">2 pts · Low-Medium impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Simulate "what if every purchase rounded up to the next dollar and the difference went to savings" using real transaction history, to size a realistic round-up transfer before committing to one.</dd>
+<dt>why</dt><dd>A common real savings tactic; the transaction data to simulate it against already exists.</dd>
+</dl>
+</details>
+</section>
+
+<section id="assets">
+<h2>Assets</h2>
+
+<details class="item" data-type="idea" data-status="shipped" data-domain="Assets" data-points="3" data-impact="Medium" open>
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Asset expense log</span><span class="meta">3 pts · Medium impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Maintenance/repair/insurance costs per asset, rolled into a "true cost of ownership" stat alongside the depreciation projection already built.</dd>
+<dt>why</dt><dd>Depreciation alone understates what an asset (especially a car) actually costs to keep — upkeep spend isn't tracked anywhere today.</dd>
+<dt>design</dt><dd>
+  New <code>asset_expenses</code> table (id, possession_id FK CASCADE, date, category, amount, notes,
+  created_at) mirroring the existing <code>asset_value_events</code> table structurally, but deliberately
+  <strong>without</strong> its "update current_value on insert" side effect - a maintenance cost is a separate
+  running expense, not a change in what the asset is worth, so it must never feed back into the depreciation
+  numbers it's being compared against.<br><br>
+  The existing per-asset "Value History" modal became a two-tab "Value History / Expense Log" modal (same
+  modal, same <code>historyAsset</code> state) rather than a new modal, with a "True Cost of Ownership" stat
+  (<code>(purchase_price − current_value) + sum(expenses)</code>) shown above both tabs so it's visible
+  regardless of which one is open - this directly answers the roadmap item's framing (depreciation lost +
+  upkeep spent = what the asset has actually cost) using data from both tabs at once, without needing a new
+  combined backend endpoint.
+</dd>
+<dt>plan</dt><dd>
+  1) <code>src/database_schema.py</code>: new <code>asset_expenses</code> table + index, added to
+  <code>TABLE_CREATION_ORDER</code> (new tables are picked up automatically by <code>init_database()</code>'s
+  <code>CREATE TABLE IF NOT EXISTS</code> loop on next restart - no migration entry needed, those are only for
+  adding columns to existing tables).<br>
+  2) <code>src/repositories/possessions.py</code>: <code>add_asset_expense</code> / <code>delete_asset_expense</code>
+  / <code>get_asset_expenses</code>, mirroring the value-event methods in the same file minus the current_value
+  write-back.<br>
+  3) <code>api/models.py</code>: <code>AssetExpenseCreate</code>, <code>AssetExpenseResponse</code>.<br>
+  4) <code>api/main.py</code>: <code>GET/POST /api/assets/{asset_id}/expenses</code>,
+  <code>DELETE /api/assets/expenses/{expense_id}</code> - same shape as the existing value-events routes.<br>
+  5) <code>frontend/src/api/client.ts</code> + <code>types/index.ts</code>: <code>api.assets.expenses/addExpense/deleteExpense</code>.<br>
+  6) <code>frontend/src/pages/Assets.tsx</code>: tab switcher inside the renamed "Value & Expenses" modal, the
+  True Cost of Ownership stat, an expense table with per-row delete, and a "Log a Cost" form (date/category/amount/notes)
+  mirroring the existing "Log a Value Update" form's structure.<br>
+  7) Verified via curl against the real "2024 Corolla" asset (logged Maintenance + Insurance costs, confirmed
+  <code>current_value</code> stayed exactly 23000 unaffected by either, deleted one and confirmed a 404 on
+  re-deleting a nonexistent id) and in-browser with Playwright: logged an $85 Maintenance cost and watched True
+  Cost of Ownership update live from $5,000.00 to $5,085.00, then deleted it and confirmed it returned to
+  exactly $5,000.00 with the real database left clean.
+</dd>
+<dt>files</dt><dd><code>src/database_schema.py</code>, <code>src/repositories/possessions.py</code>,
+<code>api/models.py</code>, <code>api/main.py</code>, <code>frontend/src/api/client.ts</code>,
+<code>frontend/src/types/index.ts</code>, <code>frontend/src/pages/Assets.tsx</code></dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="idea" data-domain="Assets" data-points="2" data-impact="Low-Medium">
+<summary><span class="badge badge-idea">Idea</span><span class="title">Insurance policy tracking</span><span class="meta">2 pts · Low-Medium impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Policy number, premium, renewal date per asset, with a visible upcoming-renewals panel.</dd>
+<dt>why</dt><dd>Natural pairing with the existing asset/possession records; no email needed — just a local "renews soon" list is useful on its own.</dd>
+</dl>
+</details>
+</section>
+
+<section id="loans">
+<h2>Loans</h2>
+
+<details class="item" data-type="idea" data-status="shipped" data-domain="Loans" data-points="2" data-impact="Medium-High" open>
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Extra-payment what-if calculator</span><span class="meta">2 pts · Medium-High impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Ad-hoc "what if I paid an extra $X/month on this one loan" beyond the existing avalanche/snowball multi-loan comparison — a single-loan, single-scenario quick check.</dd>
+<dt>why</dt><dd>The avalanche/snowball comparison answers "what's the best strategy across all my loans"; this answers the narrower, more common question of "what does extra on this one loan actually buy me."</dd>
+<dt>plan</dt><dd>Frontend-only, reused the existing <code>calculateAmortization</code> helper (already used by each loan card's mini payoff chart) — ran it twice per loan (current <code>monthly_payment</code> vs <code>monthly_payment + extra</code>) and diffed the results. New Zap-icon button per loan card opens a modal with a side-by-side stat comparison + a two-line balance chart.</dd>
+<dt>files</dt><dd><code>frontend/src/pages/Loans.tsx</code> (no backend changes)</dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="idea" data-domain="Loans" data-points="3" data-impact="Medium-High">
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Refinance comparison</span><span class="meta">3 pts · Medium-High impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Enter a hypothetical new rate/term for a loan and see the payoff-date and total-interest delta against the current loan.</dd>
+<dt>why</dt><dd>Reuses the amortization math that already exists; answers a real decision ("is refinancing worth it") the app can't currently help with.</dd>
+<dt>design</dt><dd>
+  New "Refinance comparison" icon on each loan card (alongside the existing Extra Payment What-If and Payment
+  History icons), opening a modal with New Rate / New Term (years) / Closing Costs inputs. Entirely client-side,
+  no backend route - matches how the two most similar existing tools (Extra Payment What-If, Compare Payoff
+  Strategies) already work, both pure-frontend simulations against <code>calculateAmortization</code>, so this
+  is the third tool sharing that one payoff simulator rather than a fourth slightly-different implementation.
+  New monthly payment is derived from balance/rate/term via <code>calculateRequiredPayment</code> - the same
+  function the Add/Edit Loan form's "Target Payoff Date" helper already uses - rather than asking the user to
+  guess a payment amount.<br><br>
+  Closing costs are modeled as cash paid upfront, not rolled into the refinanced balance, so they can be
+  weighed directly against the interest saved: shows total-interest delta, a net-savings figure (interest saved
+  minus closing costs), and - when the new plan actually lowers the monthly payment - a break-even time
+  (closing costs ÷ monthly savings). The term defaults to the current loan's own remaining payoff time rounded
+  to the nearest year, so opening the modal starts from a "same payoff date, what does a different rate do"
+  comparison before the user adjusts anything.<br><br>
+  Verified the default-term math deliberately surfaces a real, non-obvious result: refinancing a loan at its
+  own current rate but a rounded-up term (17y6mo → 18y) lowers the monthly payment but still costs more in
+  total interest - exactly the kind of "is this actually worth it" nuance a flat payment-comparison would miss.
+</dd>
+<dt>plan</dt><dd>
+  1) <code>frontend/src/pages/Loans.tsx</code>: refinance state (rate/term/closing costs), a memoized
+  current-vs-refinanced comparison (reusing <code>calculateAmortization</code> + <code>calculateRequiredPayment</code>),
+  a refinance icon button per loan card, and a modal mirroring the Extra Payment What-If modal's layout
+  (two comparison cards, verdict sentence, dual-line balance chart).<br>
+  2) Verified via Playwright against a disposable test loan ($250k balance, 6.5%, $2,000/mo): confirmed the
+  default term/payment prefill, confirmed lowering the rate to 5% with $3,000 closing costs produced a
+  correct $242.41/mo savings, $38,856.83 interest savings, $35,856.83 net savings, and a 1y1mo break-even
+  (3000 / 242.41 ≈ 12.4 → 13 months); deleted the test loan afterward and confirmed the real loan list was
+  unaffected.
+</dd>
+<dt>files</dt><dd><code>frontend/src/pages/Loans.tsx</code></dd>
+</dl>
+</details>
+</section>
+
+<section id="forecast">
+<h2>Forecast</h2>
+
+<details class="item" data-type="idea" data-status="idea" data-domain="Forecast" data-points="8" data-impact="High">
+<summary><span class="badge badge-idea">Idea</span><span class="title">Scenario comparison</span><span class="meta">8 pts · High impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Save and compare multiple named projection scenarios side by side (e.g. "retire at 60" vs "retire at 65", or "with a house purchase in 2028" vs without) instead of one single projection you overwrite.</dd>
+<dt>why</dt><dd>Today's projection is a single what-if; real retirement/life planning is usually a comparison between a few concrete options.</dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="idea" data-domain="Forecast" data-points="8" data-impact="Medium-High">
+<summary><span class="badge badge-idea">Idea</span><span class="title">Variable-return projection (Monte Carlo-ish)</span><span class="meta">8 pts · Medium-High impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Instead of (or alongside) a single flat assumed growth rate, show a range of outcomes from varying the return rate — even a simple best/expected/worst-case band would help, short of a full Monte Carlo sim.</dd>
+<dt>why</dt><dd>A flat-rate projection overstates confidence; markets don't return a constant % every year, and the current projection doesn't communicate that uncertainty at all.</dd>
+</dl>
+</details>
+</section>
+
+<section id="taxes">
+<h2>Taxes</h2>
+
+<details class="item" data-type="idea" data-status="idea" data-domain="Taxes" data-points="3" data-impact="Medium">
+<summary><span class="badge badge-idea">Idea</span><span class="title">Estimated quarterly payment helper</span><span class="meta">3 pts · Medium impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Given the withholding-vs-estimate gap the Taxes tab already computes per job, suggest a quarterly estimated payment amount to close an under-withholding gap.</dd>
+<dt>why</dt><dd>Directly builds on the withholding-accuracy feature already shipped — it currently tells you you're under-withheld but not what to do about it.</dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="shipped" data-domain="Taxes" data-points="3" data-impact="Medium-High" open>
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Traditional vs Roth "what-if" comparison</span><span class="meta">3 pts · Medium-High impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Reuse <code>tax_calculator.py</code> to show the take-home/tax difference of shifting contribution % between traditional and Roth for the current year, as a side-by-side comparison rather than just the actual split already entered.</dd>
+<dt>why</dt><dd>Builds directly on the traditional/Roth split-contribution work already shipped — right now it reports the result of what you entered, not what a different split would have done.</dd>
+<dt>design</dt><dd>
+  Two halves, both on a new "Roth vs Traditional" tab: <strong>this year's split</strong> (uses the real,
+  already-saved jobs for the selected year — not a scratch scenario) and <strong>the withdrawal side</strong>
+  (what the deferred tax actually costs decades later), since the contribution-side number alone makes
+  Traditional look strictly better and doesn't show the other half of the trade-off.<br><br>
+  <em>This year:</em> a single 0–100% slider redistributes each real job's <em>existing</em> total retirement
+  % between traditional/Roth (e.g. a job contributing 10% stays at 10% total; only the traditional/Roth mix
+  moves) and re-evaluates via the same stateless <code>POST /api/tax/calculate</code> endpoint Compare Jobs
+  uses — which had to be generalized from one job to a <code>jobs: TaxJobCreate[]</code> list first, since a
+  real tax year can have more than one job and FICA/the SS wage base cap are computed on combined income, not
+  per job. The slider defaults to the jobs' actual current split (so it opens showing "no change") and the
+  "Current Split" column reuses the year's already-fetched real calculation — no extra request for the
+  baseline.<br><br>
+  <em>At retirement:</em> per the user's explicit request, added a second panel that asks for an expected
+  annual withdrawal (in today's dollars), years until retirement, and an assumed inflation rate, then projects
+  <strong>both</strong> the withdrawal and the federal/state brackets + standard deduction forward by that many
+  years at that rate (new <code>tax_calculator.calculate_retirement_withdrawal_tax</code>, scaling bracket
+  <em>limits</em> while leaving marginal rates unchanged — this is literally how the IRS cost-of-living-adjusts
+  brackets each year) from the latest year the module has real bracket data for (2027), rather than relying on
+  <code>get_federal_brackets</code>'s fallback-to-2024 behavior for out-of-range years. Traditional withdrawals
+  are taxed as ordinary income with <strong>no FICA</strong> (payroll tax doesn't apply to retirement plan
+  distributions — a real asymmetry worth surfacing, separate from the inflation math); Roth withdrawals are
+  qualified distributions of already-taxed money, so they're $0. New stateless <code>POST
+  /api/tax/retirement-withdrawal</code> endpoint.
+</dd>
+<dt>plan</dt><dd>
+  1) <code>src/tax_calculator.py</code>: <code>_inflate_brackets()</code> helper (scales bracket dollar limits
+  by a factor, keeps rates) and <code>calculate_retirement_withdrawal_tax(annual_withdrawal,
+  years_until_retirement, inflation_rate, filing_status, state)</code>.<br>
+  2) <code>api/models.py</code>: changed <code>TaxScenarioRequest.job: TaxJobCreate</code> to <code>jobs:
+  List[TaxJobCreate]</code> (breaking change, no external consumers); added
+  <code>RetirementWithdrawalRequest</code>.<br>
+  3) <code>api/main.py</code>: updated <code>POST /api/tax/calculate</code> for the list shape; added
+  <code>POST /api/tax/retirement-withdrawal</code>.<br>
+  4) <code>frontend/src/types/index.ts</code> + <code>client.ts</code>: <code>calculateScenario</code> now
+  takes <code>jobs: Omit&lt;TaxJob,'id'&gt;[]</code>; added <code>RetirementWithdrawalResult</code> +
+  <code>api.tax.calculateRetirementWithdrawal(...)</code>.<br>
+  5) <code>frontend/src/pages/Taxes.tsx</code>: updated Compare Jobs' two queries to send single-element
+  arrays; new "Roth vs Traditional" tab with the slider/comparison-table section and the
+  withdrawal-inputs/Traditional-vs-Roth-outcome section, both debounced (300/400ms) with
+  <code>keepPreviousData</code>, matching this app's established pattern for any query keyed on live-typed
+  state.<br>
+  6) Verified via curl (years=0 edge case returns unchanged base-year numbers; CA-state case cross-checked by
+  hand) and in-browser against the real 2026 BAE Systems job: moving the slider 0%→100% Roth increased AGI by
+  exactly the job's traditional contribution dollar amount and decreased Take Home/Net Worth Increase by
+  exactly the resulting tax increase, confirming the split math is internally consistent; Compare Jobs
+  re-verified with a $120k vs $135k scenario to confirm the array-shape change didn't regress it.
+</dd>
+<dt>files</dt><dd><code>src/tax_calculator.py</code>, <code>api/models.py</code>, <code>api/main.py</code>,
+<code>frontend/src/types/index.ts</code>, <code>frontend/src/api/client.ts</code>,
+<code>frontend/src/pages/Taxes.tsx</code></dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="shipped" data-domain="Taxes" data-points="5" data-impact="Medium-High" open>
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Compare Jobs tool (take-home / retirement / net-worth-increase, side by side)</span><span class="meta">5 pts · Medium-High impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Compare two hypothetical jobs (differing salary, retirement/HSA contributions, state/city) for the same year to see which results in more take-home pay, more retirement contributions, and a higher total "net worth increase" for the year — a decision-support tool for choosing between job offers, not a tracker of jobs you actually hold.</dd>
+<dt>why</dt><dd>The existing multi-job tax calculator answers "what do my real, currently-held jobs owe combined" — this answers a different, forward-looking question ("which offer should I take") that needs to stay ephemeral/hypothetical, not persisted into real tax history.</dd>
+<dt>design</dt><dd>
+  Stateless, not persisted: a new <code>POST /api/tax/calculate</code> route wraps the existing pure
+  <code>tax_calculator.calculate_combined_year_taxes(year_data, [job])</code> function directly — no DB write, no
+  <code>tax_jobs</code> row created, so comparing offers never pollutes real tax history with scratch entries.<br><br>
+  New derived stat, <code>net_worth_increase</code>, added to the calculator's return dict (available to every
+  caller, not just this tool): <code>gross_income − total_tax + employer_match + employer_hsa_contrib</code> —
+  proven algebraically (and verified via curl) to equal <code>take_home + retirement_contributions.total +
+  hsa_contributions.total</code>, i.e. "every dollar earned minus taxes, plus whatever the employer added on top,
+  regardless of which account (cash, 401k, HSA) it ends up in." Chose the gross-minus-tax form over re-summing
+  every pretax bucket by hand since it's simpler and provably equivalent.<br><br>
+  Two scenario columns (Job A / Job B), each: label, state, city, salary, bonus, other income, retirement %
+  traditional, retirement % roth, employer match %, HSA mine, HSA employer, IRA, other pre-tax. Deliberately
+  <strong>excludes</strong> itemized-deduction fields and withholding fields — itemized math would require the
+  same shared household inputs entered twice and apples-to-apples caps across two hypothetical-only jobs (real
+  complexity for a secondary concern), and withholding doesn't make sense for a job you don't have a paystub for
+  yet. Filing status/dependents/other credits are shared inputs (defaulted from the currently-selected year's
+  real settings) since those don't change based on which job offer you take.
+</dd>
+<dt>plan</dt><dd>
+  1) <code>src/tax_calculator.py</code>: add <code>net_worth_increase</code> to
+  <code>calculate_combined_year_taxes</code>'s return dict.<br>
+  2) <code>api/models.py</code>: add <code>TaxScenarioRequest</code> (year, settings, job).<br>
+  3) <code>api/main.py</code>: add stateless <code>POST /api/tax/calculate</code>.<br>
+  4) <code>frontend/src/types/index.ts</code> + <code>client.ts</code>: add <code>net_worth_increase</code> to
+  <code>TaxCalculation</code>, add <code>api.tax.calculateScenario(year, settings, job)</code>.<br>
+  5) <code>frontend/src/pages/Taxes.tsx</code>: new "Compare Jobs" tab — two job-scenario forms, live
+  side-by-side results (Take Home / Retirement Contributions / Net Worth Increase) with a winner highlight per
+  metric.<br>
+  6) Follow-up: surfaced the actual rates behind those numbers, not just the outputs — <code>POST
+  /api/tax/calculate</code> now also returns <code>federal_brackets</code> (scoped to the comparison's own
+  filing status, which can differ from the real selected year's settings, so it can't just reuse the
+  already-fetched year-level brackets); the response shape changed from a bare calculation to
+  <code>{calculation, federal_brackets}</code> (<code>TaxScenarioResult</code>). Frontend: a shared Federal
+  Brackets panel (shown once, since filing status is shared between both jobs), a live per-job State Rate
+  display reusing the existing <code>StateRateDisplay</code> component (right under each job's State field,
+  since state genuinely differs per job), and two new Comparison rows — "Federal + FICA Tax" and "State/City
+  Tax" (the actual dollar amounts, lower-is-better) alongside "Effective Tax Rate" (the blended %,
+  lower-is-better) — so the comparison shows not just which job nets more but exactly how much of the
+  difference is state-tax-driven vs. federal/FICA. Verified against California (progressive brackets) vs. New
+  Hampshire (no income tax) on identical $120k/10% scenarios: Federal+FICA tied exactly at $24,327 as expected
+  (identical salary/contributions/filing status), State/City Tax showed $5,265 vs $0, and Take Home/Effective
+  Rate deltas reconciled to the cent.
+</dd>
+<dt>files</dt><dd><code>src/tax_calculator.py</code>, <code>api/models.py</code>, <code>api/main.py</code>,
+<code>frontend/src/types/index.ts</code>, <code>frontend/src/api/client.ts</code>,
+<code>frontend/src/pages/Taxes.tsx</code></dd>
+</dl>
+</details>
+</section>
+
+<section id="data">
+<h2>Data (Subscriptions / Import &amp; Export)</h2>
+
+<details class="item" data-type="idea" data-status="shipped" data-domain="Data" data-points="2" data-impact="Medium">
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Per-card transaction history view + export</span><span class="meta">2 pts · Medium impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>A view (and CSV export) scoped to one <code>import_sources</code> entry (e.g. "just this credit card"), not just the global all-transactions table/export.</dd>
+<dt>why</dt><dd><code>transactions.import_source_id</code> and <code>import_sources.source_type = 'credit_card'</code> already exist and link every transaction to the card it came from, but nothing surfaces a per-card history, and <code>/api/export/csv</code> always exports everything with no source filter — the data model already supports this, the UI/route just don't expose it.</dd>
+<dt>plan</dt><dd>Added <code>import_source_id</code> filtering to <code>GET /api/transactions</code> and <code>GET /api/export/csv</code> (pandas-level filter on the already-joined <code>source</code> column, matching the existing style of those two routes). Scoped export derives a sanitized filename from the source name (e.g. <code>transactions_chase.csv</code>). Frontend: added a "Source" filter dropdown to the Transactions page (reusing the <code>importSources</code> query already fetched for the Add modal) and a dynamically-labeled "Export &lt;Source&gt; CSV" button that carries the current filter through to the export link.</dd>
+<dt>files</dt><dd><code>api/main.py</code>, <code>frontend/src/api/client.ts</code>, <code>frontend/src/pages/Transactions.tsx</code></dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="shipped" data-domain="Data" data-points="5" data-impact="Medium-High" open>
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-shipped">Shipped</span><span class="title">Cash-back category tracking per card</span><span class="meta">5 pts · Medium-High impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Let the user define cash-back rules on a credit-card import source (e.g. "2% on Groceries, 1% on everything else"), then compute total cash back earned over time by matching that card's transactions against the rules.</dd>
+<dt>why</dt><dd>Natural extension of <code>import_sources</code> (already typed as <code>credit_card</code>) + the existing category taxonomy — turns "which card should I use for this purchase" from a guess into a real number, and the spending-by-category math already exists to build on.</dd>
+<dt>design</dt><dd>
+  New <code>cashback_rules</code> table (import_source_id FK CASCADE, category TEXT nullable, rate REAL) - a row
+  with <code>category = NULL</code> is the catch-all "everything else" rate, matching how category is already
+  nullable/optional elsewhere in this schema rather than inventing a sentinel string. New dedicated
+  <code>CashbackMixin</code> (<code>src/repositories/cashback.py</code>) rather than folding into
+  <code>ImportHistoryMixin</code>, since this is CRUD plus a real calculation, not just source bookkeeping.<br><br>
+  <code>save_cashback_rule</code> is an upsert keyed on <code>(import_source_id, category)</code> - checked with
+  <code>category IS ?</code>, not <code>=</code>, since SQL's <code>=</code> never matches <code>NULL</code>
+  against itself and a naive equality check would let every edit to the catch-all rate insert a new duplicate
+  row instead of updating the one that exists. <code>calculate_cashback_earned</code> reuses
+  <code>TransactionsMixin.get_transactions_df</code> (available via the same composed <code>DataManager</code>
+  instance - mixins call across each other's methods here, not just within their own file) filtered to this
+  source's Expense transactions, grouped by category, each category's spend multiplied by its specific rule's
+  rate if one exists, else the catch-all rate if one exists, else reported separately as
+  <code>unmatched_spent</code> (spending that isn't earning tracked cash back, rather than silently
+  mis-reporting it as $0 earned).<br><br>
+  Frontend home is the existing Import page's Coverage tab, inside each source's already-existing expand row
+  (<code>SourceCoverageRow</code>) - a new "Cash-Back Rules" section appears only for <code>credit_card</code>
+  sources, showing each rule with live spent/earned figures, an "Earned so far" total, and an inline
+  category+rate add form. No new page or modal needed.
+</dd>
+<dt>plan</dt><dd>
+  1) <code>src/database_schema.py</code>: new <code>cashback_rules</code> table + index, added to
+  <code>TABLE_CREATION_ORDER</code>.<br>
+  2) <code>src/repositories/cashback.py</code> (new file): <code>get_cashback_rules</code>,
+  <code>save_cashback_rule</code>, <code>delete_cashback_rule</code>, <code>calculate_cashback_earned</code>;
+  wired into <code>DataManager</code> in <code>src/data_manager.py</code>.<br>
+  3) <code>api/models.py</code>: <code>CashbackRuleCreate/Response</code>, <code>CashbackCategoryEarned</code>,
+  <code>CashbackEarnedResponse</code>.<br>
+  4) <code>api/main.py</code>: <code>GET/POST /api/import-sources/{id}/cashback-rules</code>,
+  <code>DELETE /api/import-sources/cashback-rules/{rule_id}</code>,
+  <code>GET /api/import-sources/{id}/cashback-earned</code>.<br>
+  5) <code>frontend/src/api/client.ts</code> + <code>types/index.ts</code>: <code>api.importSources.cashbackRules/saveCashbackRule/deleteCashbackRule/cashbackEarned</code>.<br>
+  6) <code>frontend/src/pages/Import.tsx</code>: extended <code>SourceCoverageRow</code> with the Cash-Back
+  Rules section (gated to <code>source_type === 'credit_card'</code>), new per-source <code>useQueries</code>
+  for rules/earned alongside the existing stats/history/gaps ones, and two mutations wired to invalidate both
+  caches per source.<br>
+  7) Verified via curl against the real "Chase" source (its only 2 real transactions are both Travel, totaling
+  $1,715.76): added a 3% Travel rule, confirmed $51.4728 earned; confirmed the upsert path updates the existing
+  rule in place (not a duplicate) when re-saving the same category at a different rate; confirmed
+  <code>unmatched_spent</code> correctly reports the full amount when no rule matches; confirmed a 404 on
+  deleting a nonexistent rule id. Re-verified in-browser with Playwright (exact same $51.47 figure, correct
+  spent/earned breakdown per rule), deleted the test rule via the UI, and confirmed both the API and the real
+  database returned to a clean, rule-free state.
+</dd>
+<dt>files</dt><dd><code>src/database_schema.py</code>, <code>src/repositories/cashback.py</code>,
+<code>src/data_manager.py</code>, <code>api/models.py</code>, <code>api/main.py</code>,
+<code>frontend/src/api/client.ts</code>, <code>frontend/src/types/index.ts</code>, <code>frontend/src/pages/Import.tsx</code></dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="idea" data-domain="Data" data-points="5" data-impact="Medium">
+<summary><span class="badge badge-idea">Idea</span><span class="title">OFX/QFX import support</span><span class="meta">5 pts · Medium impact</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Support the OFX/QFX format many banks export alongside/instead of CSV.</dd>
+<dt>why</dt><dd>Still a local file the user downloads and picks, same trust model as today's CSV import — just a different, common, more-structured format.</dd>
+<dt>open-qs</dt><dd>No OFX parser in current dependencies — would add one (e.g. <code>ofxparse</code>), which is why this isn't cheaper despite being conceptually similar to the existing CSV import.</dd>
+</dl>
+</details>
+
+<details class="item" data-type="idea" data-status="idea" data-domain="Data" data-points="21" data-impact="High">
+<summary><span class="badge badge-idea">Idea</span><span class="badge badge-deferred">Deferred</span><span class="title">Plaid integration for automatic transaction import</span><span class="meta">21 pts · High impact, explicitly deferred</span></summary>
+<dl class="field-list">
+<dt>outline</dt><dd>Pull transactions automatically from linked bank/card accounts via Plaid instead of manual CSV export/import.</dd>
+<dt>why</dt><dd>Removes the recurring manual-export chore entirely.</dd>
+<dt>open-qs</dt><dd>This is a real shift in trust model from today's local-file-only import: external API credentials, a live network dependency, and Plaid's own account-linking/auth flow. Needs its own dedicated security/credential-storage review when it's actually time to build it — don't start this opportunistically alongside an unrelated change. The 21-point estimate reflects that this is closer to a new subsystem than a feature.</dd>
+</dl>
+</details>
+</section>
+
+<section id="profile">
+<h2>Profile / Auth</h2>
+<p class="subtitle"><em>No items yet — add one above this line using the template.</em></p>
+</section>
+
+</div>
+</body>
+</html>

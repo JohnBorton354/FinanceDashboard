@@ -48,6 +48,9 @@ frontend/dist/
 finance_data.db
 *.db
 
+# Dev server runtime state (written by start-dev.ps1 / stop-dev.ps1)
+.dev-pids.json
+
 # Dummy/test data
 dummy/
 

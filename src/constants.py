@@ -11,7 +11,7 @@ INCOME_CATEGORIES = [
 
 EXPENSE_CATEGORIES = [
     "Food & Dining", "Transportation", "Shopping", "Entertainment",
-    "Bills & Utilities", "Healthcare", "Education", "Travel", "Pet", "Other Expenses"
+    "Housing", "Utilities", "Insurance", "Healthcare", "Education", "Travel", "Pet", "Other Expenses"
 ]
 
 CONTRIBUTION_CATEGORIES = [
@@ -30,14 +30,31 @@ INCOME_SUBCATEGORIES = {
 EXPENSE_SUBCATEGORIES = {
     "Food & Dining": ["Groceries", "Restaurant", "Fast Food", "Coffee", "Delivery", "Cafeteria","Specialty"],
     "Transportation": ["Gas", "Public Transit", "Uber/Taxi", "Parking", "Maintenance"],
-    "Shopping": ["Clothing", "Electronics", "Home", "Books", "Gift", "Self-Care", "Unknown"],
-    "Entertainment": ["Events", "Movies", "Games", "Hobbies", "Subscriptions"],
-    "Bills & Utilities": ["Rent","Electricity", "Gas", "Water", "Internet", "Phone", "Insurance"],
+    # "Mixed/Multiple Items" is for a big-box run (Target/Walmart/etc.) that
+    # bundled several unrelated kinds of items into one transaction with no
+    # itemized breakdown - picking one "real" subcategory would just be a
+    # guess, so this names that state explicitly instead of forcing one.
+    "Shopping": ["Clothing", "Electronics", "Home", "Books", "Gift", "Self-Care", "Mixed/Multiple Items", "Unknown"],
+    "Entertainment": ["Events", "Movies", "Games", "Hobbies", "Subscriptions", "Sports & Recreation"],
+    # Split out of the old single "Bills & Utilities" category: Housing (what
+    # you pay to live somewhere), Utilities (metered/recurring home services),
+    # and Insurance (now its own top-level category below, not folded in here).
+    "Housing": ["Rent", "Mortgage", "HOA Fees", "Property Tax", "Maintenance", "Improvement"],
+    "Utilities": ["Electric", "Gas", "Water", "Trash & Sewer", "Internet", "Phone"],
+    "Insurance": ["Health", "Home/Renters", "Auto", "Life", "Other"],
     "Loans":["Interest","Principal"],
-    "Healthcare": ["Doctor", "Dentist", "Pharmacy", "Health Insurance", "Gym", "Vision"],
+    "Healthcare": ["Doctor", "Dentist", "Pharmacy", "Gym", "Vision"],
     "Education": ["Tuition", "Books", "Courses", "Training", "Certification"],
-    "Travel": ["Flights", "Hotels", "Car Rental", "Tours", "Food & Dining", "Logistics"],
-    "Pet":["Vet","Basic Needs & Toys"],
+    # Expanded beyond Flights/Hotels/Car Rental so day-to-day trip spending
+    # (food, local transit, incidental shopping) stays grouped under Travel
+    # instead of bleeding into the regular monthly categories, where it would
+    # look like an ordinary month suddenly overspent rather than a trip.
+    "Travel": ["Flights", "Hotels", "Car Rental", "Local Transportation", "Food & Dining", "Groceries", "Shopping", "Entertainment", "Tours", "Logistics", "Other"],
+    # Split "Basic Needs & Toys" into Food & Litter (recurring consumables)
+    # vs Toys & Accessories (occasional, non-consumable), and added
+    # Medication (prescriptions/flea-tick treatment bought on its own, not
+    # tied to a Vet visit) and Boarding/Sitting (cat-sitting, pet hotel).
+    "Pet": ["Vet", "Medication", "Food & Litter", "Boarding/Sitting", "Grooming", "Toys & Accessories", "Other"],
     "Other": ["Gifts", "Donations", "Fees", "Miscellaneous"]
 }
 
@@ -84,7 +101,9 @@ CATEGORY_COLORS = {
     "Transportation": '#4ECDC4',
     "Shopping": '#FFE66D',
     "Entertainment": '#C44DFF',
-    "Bills & Utilities": '#FF8C42',
+    "Housing": '#FF8C42',
+    "Utilities": '#FFA75E',
+    "Insurance": '#E85D75',
     "Healthcare": '#95E1D3',
     "Education": '#6BCB77',
     "Travel": '#4D96FF',

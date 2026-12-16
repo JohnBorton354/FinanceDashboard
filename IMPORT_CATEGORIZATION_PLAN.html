@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Import Categorization — Plan</title>
+<style>
+  :root {
+    --bg: #0f1420; --bg-panel: #161d2e; --bg-panel-2: #1c2538; --border: #2a3450;
+    --text: #e6e9f0; --text-dim: #9aa4bc; --text-faint: #6b7592;
+    --accent: #5b8def; --warn: #e0894f; --good: #4caf7d; --plan: #b48ead; --code-bg: #1a2133;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f6fa; --bg-panel: #ffffff; --bg-panel-2: #eef0f6; --border: #d7dce8;
+      --text: #1b2236; --text-dim: #4b5468; --text-faint: #7a8296; --code-bg: #eef0f6;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1420; --bg-panel: #161d2e; --bg-panel-2: #1c2538; --border: #2a3450;
+    --text: #e6e9f0; --text-dim: #9aa4bc; --text-faint: #6b7592; --code-bg: #1a2133;
+  }
+  :root[data-theme="light"] {
+    --bg: #f5f6fa; --bg-panel: #ffffff; --bg-panel-2: #eef0f6; --border: #d7dce8;
+    --text: #1b2236; --text-dim: #4b5468; --text-faint: #7a8296; --code-bg: #eef0f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.55; margin: 0; padding: 0 1.25rem 4rem;
+  }
+  .wrap { max-width: 940px; margin: 0 auto; }
+  h1 { font-size: 1.8rem; margin: 2rem 0 0.25rem; }
+  h2 { font-size: 1.3rem; margin: 2.5rem 0 0.75rem; padding-top: 0.5rem; border-top: 1px solid var(--border); }
+  h3 { font-size: 1.05rem; margin: 1.5rem 0 0.5rem; }
+  .subtitle { color: var(--text-dim); margin: 0 0 1.5rem; }
+  code { background: var(--code-bg); border-radius: 4px; padding: 0.1em 0.4em; font-size: 0.9em; }
+  pre { background: var(--code-bg); border-radius: 8px; padding: 0.9rem 1rem; overflow-x: auto; border: 1px solid var(--border); }
+  pre code { background: none; padding: 0; }
+  a { color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; font-size: 0.88rem; margin-bottom: 1rem; }
+  th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--text-faint); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.03em; }
+  tr:hover td { background: var(--bg-panel-2); }
+  .panel { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 10px; padding: 1.1rem 1.3rem; margin-bottom: 1rem; }
+  .flow { background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.2rem; font-family: ui-monospace, Consolas, monospace; font-size: 0.85rem; line-height: 1.8; overflow-x: auto; }
+  .tag { display: inline-block; font-size: 0.7rem; font-weight: 700; padding: 0.1rem 0.5rem; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.03em; margin-right: 0.4rem; }
+  .tag-open { background: color-mix(in srgb, var(--warn) 22%, transparent); color: var(--warn); }
+  .tag-fixed { background: color-mix(in srgb, var(--good) 22%, transparent); color: var(--good); }
+  .tag-plan { background: color-mix(in srgb, var(--plan) 25%, transparent); color: var(--plan); }
+  .tag-now { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); }
+  .toc { display: flex; flex-wrap: wrap; gap: 0.4rem 0.8rem; font-size: 0.85rem; margin-bottom: 1rem; }
+  .toc a { color: var(--text-dim); text-decoration: none; }
+  .toc a:hover { color: var(--accent); }
+  ul.phase-list > li { margin-bottom: 0.9rem; }
+  .scale { display: flex; gap: 1.5rem; flex-wrap: wrap; margin: 1rem 0; }
+  .stat { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 10px; padding: 0.8rem 1.1rem; min-width: 140px; }
+  .stat .n { font-size: 1.5rem; font-weight: 700; }
+  .stat .l { font-size: 0.78rem; color: var(--text-dim); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Import Categorization — Architecture Plan</h1>
+<p class="subtitle">
+  How CSV import should leverage the existing <code>transaction_types</code> description→category history,
+  infer categories for descriptions it has never seen, handle CSV column names that vary by bank/issuer, and
+  stop credit-card self-payments from ever landing as transactions. Companion to
+  <a href="ARCHITECTURE.html">ARCHITECTURE.html</a> (current-state reference) and
+  <a href="ROADMAP.html">ROADMAP.html</a> (feature backlog) — this file is the deep-dive plan for one
+  subsystem, written before building the phases below.
+</p>
+<p class="subtitle">Written: 2026-11-05. Reflects the codebase as of the <code>raw_type</code>/needs-category/
+needs-subcategory fix shipped earlier this session (see §1).</p>
+<p class="subtitle"><strong>Update 2026-11-05:</strong> Phases 2 and 3 (§4-5) shipped - the tiered matcher,
+confidence field, and fuzzy fallback are live.</p>
+<p class="subtitle"><strong>Update 2026-11-07:</strong> §3's quick win and Phase 4 (§6) shipped together -
+<code>transaction_date</code>/<code>posted_date</code> are now separate, explicitly-prioritized roles inside the
+same alias-based column-mapping system, rather than the quick win's narrower standalone fix. Dates are also now
+normalized to ISO at parse time (was silently assumed downstream already - see §6 "As shipped"). Phase 5 (§7,
+structural payment exclusion) remains open.</p>
+<p class="subtitle"><strong>Update 2026-11-09 - critical bug found &amp; fixed:</strong> confirming an import
+(<code>POST /api/import/csv/confirm</code>) silently returned <code>imported: 0</code> for an entire real Chase
+batch. Root cause: <code>add_transaction</code> rejects any negative <code>amount</code>
+(<code>transactions.amount</code> has a DB-level <code>&gt;= 0</code> check), but Chase - and most card issuers -
+sign a single Amount column negative for purchases. The preview was faithfully showing that signed value the
+whole time; nobody had actually run a real CSV through <em>confirm</em> this deep into the session, only
+through preview. Fixed by un-signing to a magnitude in <code>import_csv_preview</code>
+(<code>abs(amount)</code>), where direction is already carried by <code>type</code> instead. Compounding bug:
+the frontend unconditionally cleared the whole preview in <code>importMutation</code>'s <code>onSuccess</code>
+regardless of how many rows actually succeeded - a 200 response with <code>imported: 0</code> still wiped
+everything the user had just classified, with no way to recover. Confirm now returns
+<code>failed_indices</code>; the frontend keeps exactly those rows (nothing else) in the preview instead of
+clearing on any partial failure. Also added a client-side pre-check for malformed dates before submitting -
+unlike a backend-side per-row failure, <code>ImportConfirmRequest</code>'s <code>date</code> field is a strict
+Pydantic <code>date</code>, so one bad date string would 422 the <em>entire</em> request rather than fail just
+that row.</p>
+
+<nav class="toc">
+  <a href="#state">1. Current state</a>
+  <a href="#gaps">2. Gaps driving this plan</a>
+  <a href="#quickwin">3. Quick win: date-role priority</a>
+  <a href="#phase2">4. Phase 2: normalized merchant keys</a>
+  <a href="#phase3">5. Phase 3: fuzzy fallback + confidence</a>
+  <a href="#phase4">6. Phase 4: configurable column mapping</a>
+  <a href="#phase5">7. Phase 5: structural payment exclusion</a>
+  <a href="#schema">8. Schema changes, summarized</a>
+  <a href="#confidence">9. Confidence → UI taxonomy</a>
+  <a href="#nongoals">10. Non-goals</a>
+  <a href="#verification">11. Verification plan</a>
+</nav>
+
+<section id="state">
+<h2>1. Current state</h2>
+
+<div class="scale">
+  <div class="stat"><div class="n">556</div><div class="l">rows in <code>transaction_types</code> (unique descriptions ever seen)</div></div>
+  <div class="stat"><div class="n">1,376</div><div class="l">transactions on file</div></div>
+  <div class="stat"><div class="n">25</div><div class="l">distinct categories actually in use</div></div>
+</div>
+
+<p><code>transaction_types</code> (<code>src/database_schema.py:166-177</code>) is the existing memory: one row
+per unique <code>description</code> string (UNIQUE constraint), each carrying the <code>type</code>/
+<code>category</code>/<code>subcategory</code> it was last saved with. <code>get_or_create_transaction_type</code>
+(<code>src/repositories/transactions.py:16-58</code>) is <strong>last-write-wins</strong> per exact description:
+every time a transaction with that exact description is added, its row is <code>UPDATE</code>d in place, not
+versioned or counted. So the table already <em>is</em> the categorization history the user is asking to
+leverage — the gap is entirely in how aggressively it's queried, not in whether the data exists.</p>
+
+<p>Matching today (<code>_predict_transaction_type_with_cursor</code>,
+<code>src/repositories/transactions.py:633-684</code>) is a single SQL query:</p>
+<pre><code>SELECT description, type, category, subcategory FROM transaction_types
+WHERE LENGTH(description) >= 3
+  AND (LOWER(description) LIKE '%' || ? || '%' OR ? LIKE '%' || LOWER(description) || '%')
+ORDER BY LENGTH(description) ASC LIMIT 1</code></pre>
+<p>i.e. substring match in <em>either</em> direction, shortest historical description wins ties. This resolves
+exact repeats and simple prefix/suffix variants, but does nothing with punctuation/digit noise — a POS prefix
+(<code>SQ *</code>, <code>TST*</code>) or a store number that differs between two visits to the same merchant
+defeats it, because neither full string is a substring of the other.</p>
+
+<p>CSV column resolution (<code>api/main.py</code>, <code>import_csv_preview</code>) is a hand-written,
+per-field fallback chain, e.g.:</p>
+<pre><code>row.get('date', row.get('Date', row.get('Transaction Date', row.get('Posted Date', ''))))</code></pre>
+<p>— a fixed, hardcoded list of literal header strings tried in order, baked into Python. Every new bank/card
+format that uses a header spelling not already in the chain requires a code change.</p>
+
+<p>Payment detection (<code>frontend/src/pages/Import.tsx</code>, <code>looksLikeCardPayment</code>, shipped
+this session) flags a row as a likely card-issuer self-payment (raw CSV type <code>Payment</code>, or a
+description containing "thank you"/"autopay"/etc.) and defaults its checkbox to unchecked. It's a per-import,
+client-side heuristic with no persistence and no accounting — an excluded row today simply isn't sent as
+selected; there's no record that it was seen and deliberately skipped.</p>
+</section>
+
+<section id="gaps">
+<h2>2. Gaps driving this plan</h2>
+<table>
+<thead><tr><th>Ask</th><th>Why today's behavior falls short</th></tr></thead>
+<tbody>
+<tr><td>Leverage the existing mapping table better</td><td>Only exact/substring matching is tried; no
+normalization, so minor formatting differences (store numbers, POS prefixes) that a human would recognize as
+"same merchant" don't match.</td></tr>
+<tr><td>Infer unknown descriptions from known ones</td><td>There's no fallback beyond substring matching — a
+description with zero historical overlap gets no suggestion at all, even when it's obviously the same chain as
+something already categorized.</td></tr>
+<tr><td>New/unrecognized column names</td><td>Fallback chains are a fixed code list, not a configurable,
+inspectable mapping — a new bank format is a code change, and there's no way for the user to see or correct
+what got auto-detected.</td></tr>
+<tr><td>Transaction/payment date over posted date</td><td>Today it works for Chase by accident — "Transaction
+Date" happens to be tried before a "Posted Date" literal that doesn't even match Chase's real header ("Post
+Date"). There is no deliberate rule that transaction-date aliases must be tried before posted-date aliases.</td></tr>
+<tr><td>Credit card payments shouldn't be transactions</td><td>Current fix is a default-unchecked checkbox the
+user can still accidentally confirm, with no permanent memory and no reporting of what was excluded.</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="quickwin">
+<h2>3. Quick win: explicit date-role priority <span class="tag tag-fixed">Shipped 2026-11-07 (as part of Phase 4, §6)</span></h2>
+<p>Before any of the bigger phases below, fix the date field to encode the user's actual preference instead of
+relying on coincidence. Replace the single nested fallback with two explicit, ordered alias lists, resolved in
+the correct priority:</p>
+<pre><code>TRANSACTION_DATE_ALIASES = ['date', 'transaction date', 'trans date', 'purchase date']
+POSTED_DATE_ALIASES = ['posted date', 'post date', 'posting date']
+
+def resolve_date(row: dict) -> str:
+    lower_row = {k.lower(): v for k, v in row.items()}
+    for alias in TRANSACTION_DATE_ALIASES:
+        if lower_row.get(alias):
+            return lower_row[alias]
+    for alias in POSTED_DATE_ALIASES:
+        if lower_row.get(alias):
+            return lower_row[alias]
+    return ''</code></pre>
+<p>This guarantees "transaction/purchase date" is always preferred over "posted date" <em>by rule</em>, for any
+CSV that has both — not by luck of which literal string a given bank happens to use. Zero risk: for every CSV
+format already in use (Chase, Capital One, this app's own export), the resolved column doesn't change; it just
+stops being an accident. Ships standalone, ahead of Phase 4's full column-mapping system.</p>
+</section>
+
+<section id="phase2">
+<h2>4. Phase 2: normalized merchant keys <span class="tag tag-fixed">Shipped 2026-11-05</span></h2>
+<p>Biggest return for the least risk. Add a normalization step that strips the noise card-statement descriptions
+reliably contain, and match on the normalized key with an indexed exact lookup before ever falling back to
+substring/fuzzy matching.</p>
+<h3>4.1 Normalization rules (derived from the real data seen this session)</h3>
+<pre><code>def normalize_merchant(description: str) -> str:
+    s = description.upper().strip()
+    # POS aggregator / processor prefixes
+    s = re.sub(r'^(SQ|TST|PY|SP|PP|IC)\s*\*\s*', '', s)
+    # trailing store/location numbers, phone-style suffixes, repeated whitespace
+    s = re.sub(r'#?\d{3,}$', '', s)
+    s = re.sub(r'\s+', ' ', s).strip()
+    return s</code></pre>
+<p>Examples from the live Chase CSV tested this session: <code>SHELL 10001414001</code> →
+<code>SHELL</code>; <code>WAWA# 956</code> → <code>WAWA</code>; <code>TST*J.P. DOYLES RESTAUR</code> →
+<code>J.P. DOYLES RESTAUR</code>. The exact regex will need iterating against more real statements as they're
+imported — treat the list above as a seed, not a final spec.</p>
+<h3>4.2 Storage &amp; lookup</h3>
+<p>Add <code>normalized_key TEXT</code> to <code>transaction_types</code> (additive column + migration, per the
+established pattern in <code>CLAUDE.md</code>/<code>ARCHITECTURE.html §3.7</code>), backfilled once from
+existing <code>description</code> values, computed going forward in
+<code>get_or_create_transaction_type</code>. Add an index on it. Matching becomes tiered:</p>
+<ol>
+<li><strong>Exact description match</strong> (today's behavior, kept as-is — cheapest, highest confidence).</li>
+<li><strong>Exact normalized-key match</strong> (new) — <code>SELECT ... WHERE normalized_key = ?</code>, an
+indexed point lookup instead of a <code>LIKE '%...%'</code> scan. This is expected to resolve the majority of
+today's "no match" cases, since most of them are the same merchant with a different store number or POS prefix
+(confirmed directly: of 77 descriptions needing a match in the real test CSV, several of the 52 that came back
+unmatched — e.g. <code>SHELL 10001414001</code>, <code>WAWA# 956</code> — are near-certain repeats of chains the
+user has already categorized under a slightly different description).</li>
+<li><strong>Substring match</strong> (today's query, kept as a fallback for whatever normalization doesn't
+catch).</li>
+</ol>
+<p><strong>As shipped</strong> (<code>src/repositories/transactions.py</code>): the regex above gained one more
+step not in the original seed - stripping non-alphanumeric punctuation (<code>[^A-Z0-9 ]</code> → space) - after
+testing showed <code>SQ *BUCK'S HARBOR MARINE</code> and <code>TST*J.P. DOYLES RESTAUR</code> needed it to
+normalize cleanly (apostrophes/periods otherwise survived into the key and defeated exact-key matching between
+otherwise-identical merchants). Also discovered and handled: ~118 existing <code>transaction_types</code> rows
+in the real DB have a <strong>blank category</strong> (pre-existing data - saved that way before any
+category-prediction UI existed). Every matching tier now explicitly excludes blank-category candidates, so a
+new description never "confidently" matches into a historical row that itself was never actually categorized -
+it correctly falls through to the next tier, or to "needs category," instead.</p>
+<p><strong>Measured against the real Chase CSV</strong> used to validate this all session: of 77 descriptions
+that needed a match, the normalized-key tier alone (tiers 1-3 combined) resolved 32 — including every
+store-number/POS-prefix variant used as a motivating example above.</p>
+</section>
+
+<section id="phase3">
+<h2>5. Phase 3: fuzzy fallback + confidence <span class="tag tag-fixed">Shipped 2026-11-05</span></h2>
+<p>For descriptions that survive all three tiers above with no hit, add one more, explicitly lower-confidence
+tier before giving up and flagging "needs category": score the new normalized key against every existing
+normalized key already in the table and take the best match above a threshold.</p>
+<p><strong>No new dependency</strong> for a first pass — Python's stdlib
+<code>difflib.SequenceMatcher(None, a, b).ratio()</code> is adequate at this table size (556 rows today, growing
+slowly); run it in Python over the distinct normalized keys already loaded for the batch request, not in SQL.
+A threshold around <code>0.75</code> is a reasonable starting point to tune against real data once this ships.
+<code>rapidfuzz</code> (a real dependency add to <code>api/requirements.txt</code>) is the natural upgrade if
+<code>difflib</code> proves too slow or too loose/strict in practice — call this out as a deliberate future
+decision point, not something to reach for up front.</p>
+<p>Each prediction now carries a <strong>confidence tier</strong>, not just a category guess — this is the one
+piece of new API surface this phase needs: <code>CategoryPrediction</code> (<code>api/models.py</code>) gains a
+<code>confidence: Literal['exact', 'normalized', 'fuzzy']</code> field, returned by
+<code>predict_transaction_type(s)</code>. The frontend already distinguishes "predicted" vs "needs category"
+styling (shipped this session) — this phase extends that same mechanism with a third visual tier for fuzzy
+matches, which should look distinctly less certain than an exact/normalized hit (see §9).</p>
+<p><strong>As shipped</strong>: implemented with stdlib <code>difflib</code> as planned, threshold
+<code>0.75</code>, fuzzy candidates fetched once per batch call and reused across every description in it
+rather than re-querying per description. Spot-checked by hand per the verification plan (§11) before trusting
+it: <code>TST* BLACK MTN BURGER CO</code> fuzzy-matched (score 0.80) to a prior <code>Black Mountain Burger</code>
+row filed under category <strong>Travel</strong> (subcategory Food &amp; Dining) — looked surprising at first
+glance, but is in fact a correct match once you know "MTN" = "Mountain" and the user had already deliberately
+categorized that same restaurant as trip-dining. 7 of the 77 test descriptions resolved only at this tier; all
+scored matches inspected were genuine, no false positives found yet at the <code>0.75</code> threshold on this
+dataset. Frontend: fuzzy predictions render with an amber border and a "predicted (best guess)" label instead of
+the default blue "predicted," per §9.</p>
+</section>
+
+<section id="phase4">
+<h2>6. Phase 4: configurable column mapping <span class="tag tag-fixed">Shipped 2026-11-07</span></h2>
+<p>Replace the hardcoded nested-fallback chains in <code>import_csv_preview</code> with an explicit,
+inspectable, user-correctable mapping.</p>
+<h3>6.1 Alias table (code-level default, not user-facing)</h3>
+<pre><code>COLUMN_ALIASES = {
+  'transaction_date': ['date', 'transaction date', 'trans date', 'purchase date'],
+  'posted_date':      ['posted date', 'post date', 'posting date'],
+  'description':      ['description', 'memo', 'payee'],
+  'amount':           ['amount'],
+  'debit':            ['debit'],
+  'credit':           ['credit'],
+  'category':         ['category'],
+  'subcategory':      ['subcategory'],
+  'raw_type':         ['type'],
+}</code></pre>
+<p>Auto-detection walks each role's alias list against the CSV's actual headers (case-insensitive) and returns
+the first hit per role — this is the same priority-list idea as the quick win in §3, generalized to every
+field instead of just date.</p>
+<h3>6.2 User-facing override</h3>
+<p>Surface the detected mapping at the top of the Import preview as a compact row of role→column dropdowns,
+pre-filled with whatever was auto-detected, each offering every header actually present in the uploaded file.
+This turns "a bank renamed/added a column we don't recognize" from a code change into a one-time, in-the-UI
+correction — critical once normalization/fuzzy matching (§4–5) depend on getting the right column in the first
+place.</p>
+<h3>6.3 Persistence per source</h3>
+<p>Add <code>column_mapping TEXT</code> (JSON) to <code>import_sources</code> (additive column, same migration
+pattern). Once a user confirms/corrects a mapping for a source (e.g. "Chase"), save it there and auto-apply it
+silently on every future import from that same source — only re-prompt if a re-import's headers don't match the
+saved mapping at all (the bank changed its export format), not every time.</p>
+<p><strong>As shipped</strong>: matches the plan with two additions found necessary during implementation.
+(1) <code>'source': ['source']</code> was added as a tenth role, to keep this app's own CSV export round-trip
+working (its own <code>source_name</code> column needs a role too, not just the bank-facing fields). (2) Dates
+are now normalized to ISO (<code>YYYY-MM-DD</code>) at parse time via a small tried-in-order format list
+(<code>%Y-%m-%d</code>, <code>%m/%d/%Y</code>, <code>%m/%d/%y</code>, <code>%d/%m/%Y</code>, and two
+spelled-out-month formats) - this was <em>not</em> optional cosmetic polish: <code>gap_warning</code> detection
+already called <code>datetime.fromisoformat()</code> on the raw date string, which would have raised on any
+non-ISO CSV (e.g. Chase's <code>MM/DD/YYYY</code>) the moment a source was selected - a real, previously-latent
+crash this work incidentally fixed. The frontend's date cell is now a real <code>&lt;input type="date"&gt;</code>
+instead of free text, for the same reason. The per-call override path
+(<code>POST /api/import/csv</code>'s <code>column_mapping</code> form field) and the persisted-per-source path
+each needed to accept an explicit <code>null</code> as "clear this role," not just a header string - a bug
+where a saved <code>null</code> override was silently ignored (treated as "no override" instead of "clear it")
+was caught via a live round-trip test (save → re-preview → compare) before shipping, fixed by checking
+<code>header is None or header in headers</code> rather than filtering out <code>None</code> outright.</p>
+</section>
+
+<section id="phase5">
+<h2>7. Phase 5: structural credit-card payment exclusion <span class="tag tag-plan">Plan</span></h2>
+<p>Move payment detection from "default-unchecked, easy to accidentally override, no memory" to a real,
+accounted-for exclusion:</p>
+<ul class="phase-list">
+<li><strong>Scope the heuristic by source type.</strong> Only apply <code>looksLikeCardPayment</code>'s
+aggressive default-exclude behavior when the chosen/new <code>import_sources.source_type == 'credit_card'</code>
+— "Payment" has no special meaning for an <code>income_statement</code> or <code>other</code> source, and
+shouldn't silently exclude rows there.</li>
+<li><strong>Report exclusions explicitly.</strong> <code>POST /api/import/csv/confirm</code>'s response already
+returns <code>{"imported": N, "associated": M}</code> — add <code>"excluded_as_payment": P</code> so the
+summary alert the user sees after confirming (currently just "Imported N transactions...") says plainly "...,
+excluded P card payment(s)" instead of those rows just silently never having existed. This is the one concrete,
+low-risk improvement worth shipping even before the rest of this phase.</li>
+<li><strong>Keep the row user-overridable</strong> (today's checkbox) for the rare legitimate exception (a
+refund mis-tagged as <code>Payment</code> by the issuer) — this phase changes the default and the accounting,
+not the user's ability to override a specific row.</li>
+<li><strong>Optional, later:</strong> a per-source exclusion-rule table mirroring the existing
+<code>cashback_rules</code> pattern (<code>src/repositories/cashback.py</code>) — e.g. a user-editable list of
+description substrings/raw-type values to always exclude for a given source, rather than one hardcoded keyword
+list shared by every source. Not needed for v1; the source-type-scoped heuristic plus explicit accounting above
+covers the ask ("I do not want my payments towards credit cards to be reflected in transactions") without it.</li>
+</ul>
+</section>
+
+<section id="schema">
+<h2>8. Schema changes, summarized</h2>
+<table>
+<thead><tr><th>Table</th><th>Column</th><th>Type</th><th>Purpose</th><th>Phase</th></tr></thead>
+<tbody>
+<tr><td><code>transaction_types</code></td><td><code>normalized_key</code></td><td>TEXT (indexed)</td>
+<td>Noise-stripped merchant key for exact-match lookup</td><td>2 <span class="tag tag-fixed">Shipped</span></td></tr>
+<tr><td><code>import_sources</code></td><td><code>column_mapping</code></td><td>TEXT (JSON)</td>
+<td>Per-source saved role→header mapping</td><td>4 <span class="tag tag-plan">Open</span></td></tr>
+</tbody>
+</table>
+<p>Both are additive columns on existing tables — add to the <code>Table(columns=[...])</code> definition for
+fresh installs <em>and</em> a <code>Migration("table", "column", ColumnType.X, default)</code> entry for the
+real DB, per the pattern documented in <code>CLAUDE.md</code> and <code>ARCHITECTURE.html §3.7</code>. No new
+tables needed for Phases 2–5; Phase 5's optional per-source exclusion-rule table (if ever built) would be the
+only new table, deliberately deferred.</p>
+</section>
+
+<section id="confidence">
+<h2>9. Confidence → UI taxonomy</h2>
+<p>Extends the <code>predicted</code> / <code>needsCategory</code> styling already shipped in
+<code>frontend/src/pages/Import.tsx</code> this session with the new tiers from Phases 2–3:</p>
+<table>
+<thead><tr><th>Source</th><th>Badge today/planned</th><th>Row treatment</th></tr></thead>
+<tbody>
+<tr><td>CSV category already matches a configured category</td><td><em>(plain, no badge)</em></td><td>Trusted
+as-is, no dropdown shown</td></tr>
+<tr><td>Exact description match (existing)</td><td>"predicted"</td><td>Editable dropdown, primary-colored
+border</td></tr>
+<tr><td>Normalized-key match <span class="tag tag-plan">Phase 2</span></td><td>"predicted"</td><td>Same as
+above — normalization is an implementation detail, not a trust downgrade</td></tr>
+<tr><td>Fuzzy match <span class="tag tag-plan">Phase 3</span></td><td>"predicted (best guess)"</td><td>Editable
+dropdown, distinct (e.g. amber) border — visibly less certain than an exact/normalized hit</td></tr>
+<tr><td>No match at any tier</td><td>"needs category"</td><td>Blank, red-bordered dropdown (shipped)</td></tr>
+<tr><td>Category known but subcategory missing/unmatched</td><td>"needed"</td><td>Blank, orange-bordered
+subcategory dropdown (shipped)</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="nongoals">
+<h2>10. Non-goals (explicitly deferred)</h2>
+<ul>
+<li><strong>A trained ML classifier</strong> (TF-IDF + logistic regression/Naive Bayes over the growing
+<code>transaction_types</code> corpus) — the "proper" statistical approach, but a training pipeline, model
+artifact, and new dependency are disproportionate at 556 labeled rows for a single-user local app. Revisit only
+if Phases 2–3 prove insufficient in practice.</li>
+<li><strong>OFX/QFX import support</strong> — a real, already-tracked idea (<code>ROADMAP.html</code>, Data
+section) but orthogonal to categorization quality; CSV column-mapping work here doesn't block or get blocked by
+it.</li>
+<li><strong>A full per-source exclusion-rule editor</strong> (Phase 5's optional bullet) — the scoped heuristic
+plus explicit accounting is enough for the stated ask; build the editor only if a specific source's false
+positive/negative rate makes the hardcoded keyword list actually insufficient.</li>
+</ul>
+</section>
+
+<section id="verification">
+<h2>11. Verification plan</h2>
+<p>Same discipline as the rest of this project (<code>ARCHITECTURE.html §7</code>): no change ships without
+exercising it against the real <code>Database/finance_data.db</code> and a real bank CSV, not synthetic
+fixtures.</p>
+<ol>
+<li>Before each phase: snapshot current match/no-match counts against a real statement via the same curl-based
+simulation used to validate the <code>raw_type</code> fix this session (fetch preview → diff categories against
+<code>/api/categories/Expense</code> → batch-predict the remainder), so each phase's improvement is measured,
+not assumed.</li>
+<li>Phase 2: re-run that simulation after adding <code>normalized_key</code> and confirm the unmatched count
+drops specifically for store-number/POS-prefix variants identified in §4.1.</li>
+<li>Phase 3: spot-check a handful of fuzzy matches by hand against real descriptions before trusting the
+threshold; a wrong fuzzy "predicted" badge is worse than an honest "needs category" flag, since it's easier to
+miss.</li>
+<li>Phase 4: test the mapping UI against at least two real, structurally different CSVs (Chase's
+Transaction/Post Date + Category + Type layout, and a Debit/Credit-style layout like Capital One's) to confirm
+auto-detection and manual override both work, then confirm a saved mapping is silently reapplied on a second
+import from the same source.</li>
+<li>Phase 5: confirm the confirm-response's <code>excluded_as_payment</code> count matches the number of rows
+that were left unchecked by the heuristic, for a real statement containing at least one genuine "Payment Thank
+You" row.</li>
+<li>Standard gates throughout: <code>npx tsc --noEmit</code> after every frontend change,
+<code>stop-dev.ps1</code>/<code>start-dev.ps1</code> restart (not hot-reload trust) after every backend change,
+<code>Logs/api-dev.err.log</code> checked clean.</li>
+</ol>
+</section>
+
+</div>
+</body>
+</html>
